@@ -1,0 +1,227 @@
+# QueueFlow Data Model Specification
+
+This document serves as the authoritative source of truth for the QueueFlow data model. It defines the conceptual domain entities, their physical Firestore representation, and the strict transactional logic required to implement the system securely.
+
+## 1. Modeling Principles & Conceptual vs. Physical Distinction
+
+QueueFlow distinguishes strictly between the **logical domain model** (representing real-world business concepts like Events and Sessions) and the **physical Firestore model** (optimized for NoSQL read patterns and transactional limits). 
+
+* **Logical relationships** define business rules (e.g., a Ticket belongs to a Session).
+* **Physical nesting** defines access patterns and security boundaries (e.g., Tickets are physically stored under Events to simplify host authorization rules).
+* **The Academic ERD** (to be produced later) will reflect the *logical* domain model using standard Chen/UML notation, omitting Firestore-specific concurrency locks and physical embedding choices.
+
+## 2. Locked Logical Entities & Relationships
+
+* **User**: Represents a registered account (1 : N Events hosted, 1 : N Tickets participated).
+* **Event**: The reusable master listing for a service (1 : N Sessions, 1 : N Comments, 1 : N Announcements).
+* **Session**: A concrete occurrence of an Event on a specific date (1 : N Tickets).
+* **Ticket**: The unified participation entity for an attendee in a Session (1 : 1 Rating).
+* **Comment**: A user's public question or statement on an Event.
+* **Announcement**: A host's broadcast message.
+* **Reaction**: A user's LIKE/DISLIKE on an announcement.
+* **Rating**: Post-completion feedback on a Ticket.
+
+## 3. Firestore Physical Hierarchy
+
+```text
+/users/{userId}
+/usernames/{normalizedUsername}
+/events/{eventId}
+  /sessions/{sessionId}
+    /slots/{slotId}
+  /tickets/{ticketId}
+  /comments/{commentId}
+  /announcements/{announcementId}
+    /reactions/{userId}
+  /ratings/{ticketId}
+```
+
+## 4. Embedded Fields vs. Subcollections
+
+To prevent N+1 query problems, tightly coupled value objects are embedded:
+* **Embedded in Event**: Schedule, Schedule Exceptions, Default Queue Config, Default Appt Config, Location, Intake Form Schema.
+* **Embedded in Session**: Snapshotted Effective Configs, Queue State.
+* **Embedded in Ticket**: Attendee Snapshot, Intake Response Snapshot.
+* **Subcollections**: Sessions, Slots, Tickets, Comments, Announcements, Reactions, Ratings (due to unbounded growth or strict concurrency locking).
+
+## 5. Complete Firestore Document Schemas
+
+### 5.1. Users & Usernames
+* **`users/{userId}`**
+  * `displayName`: string
+  * `email`: string
+  * `phoneNumber`: string (optional)
+  * `createdAt`: timestamp
+* **`usernames/{normalizedUsername}`** (Uniqueness Registry)
+  * `uid`: string
+  * `createdAt`: timestamp
+
+### 5.2. Events
+* **`events/{eventId}`**
+  * `hostUserId`: string (Ref to users)
+  * `title`: string
+  * `description`: string
+  * `category`: string (Enum)
+  * `coverImageUrl`: string (Firebase Storage URL - REQ-13)
+  * `youtubeVideoUrl`: string (optional - REQ-09)
+  * `status`: string (DRAFT, ACTIVE, ARCHIVED)
+  * `supportedModes`: array<string> (LIVE_QUEUE, APPOINTMENT)
+  * `location`: map (lat, lng, address, placeName)
+  * `schedule`: map 
+    * `type`: string (ONE_TIME, RECURRING)
+    * `timezone`: string (IANA)
+    * `rules`: array<string>
+    * `exceptions`: array<map> (date: string YYYY-MM-DD, isClosed: boolean, operatingHours: map[start, end])
+  * `defaultQueueConfig`: map (tokenPrefix, startingSequence, defaultServiceTimeMins, capacity, gracePeriodMins)
+  * `defaultApptConfig`: map (slotDurationMins, capacityPerSlot, advanceBookingDays, allowCancellation, allowRescheduling)
+  * `intakeSchema`: array<map> (type, label, required, options)
+  * `createdAt`, `updatedAt`: timestamp
+
+### 5.3. Sessions & Slots
+* **`events/{eventId}/sessions/{sessionId}`** (ID = YYYY-MM-DD)
+  * `eventId`: string
+  * `date`: string (YYYY-MM-DD)
+  * `status`: string (SCHEDULED, ACTIVE, PAUSED, ENDED)
+  * `effectiveQueueConfig`: map (Snapshotted from Event)
+  * `effectiveApptConfig`: map (Snapshotted from Event)
+  * `queueState`: map (nextSequence, currentlyServingSequence, activeWaitingCount)
+  * `createdAt`, `updatedAt`: timestamp
+* **`events/{eventId}/sessions/{sessionId}/slots/{slotId}`** (ID = HHmm)
+  * `startTime`: timestamp
+  * `endTime`: timestamp
+  * `capacity`: number
+  * `currentOccupancy`: number
+
+### 5.4. Unified Ticket
+* **`events/{eventId}/tickets/{ticketId}`**
+  * `type`: string (LIVE_QUEUE | APPOINTMENT)
+  * `sessionId`: string
+  * `attendee`: map (userId [optional], name, phone)
+  * `recoverySecretHash`: string (SHA-256 hash for anon recovery)
+  * `intakeResponses`: array<map> (question, answer)
+  * `status`: string (See state machines below)
+  * `queueData`: map (tokenSequence, displayToken) - *null if Appt*
+  * `apptData`: map (slotId, startTime, endTime) - *null if Queue*
+  * `rescheduledFromTicketId`: string (optional)
+  * `rescheduledToTicketId`: string (optional)
+  * `createdAt`: timestamp
+  * `calledAt`: timestamp (Queue only)
+  * `checkedInAt`: timestamp (Appt only)
+  * `resolvedAt`: timestamp (Completed/Cancelled/No-show/Skipped/Rescheduled)
+
+### 5.5. Social & Feedback
+* **`events/{eventId}/comments/{commentId}`**
+  * `authorId`: string
+  * `authorDisplayName`: string
+  * `text`: string
+  * `createdAt`: timestamp
+* **`events/{eventId}/announcements/{announcementId}`**
+  * `authorId`: string
+  * `targetSessionId`: string (optional)
+  * `text`: string
+  * `metrics`: map (likeCount, dislikeCount)
+  * `createdAt`: timestamp
+* **`events/{eventId}/announcements/{announcementId}/reactions/{userId}`**
+  * `type`: string (LIKE | DISLIKE)
+* **`events/{eventId}/ratings/{ticketId}`** (ID strictly = ticketId)
+  * `userId`: string
+  * `score`: number (1-5)
+  * `comment`: string (optional)
+  * `createdAt`: timestamp
+
+## 6. Ticket State Machines
+
+**Live Queue:**
+`WAITING` $\rightarrow$ `NEXT` $\rightarrow$ `CALLED` $\rightarrow$ (`COMPLETED` | `SKIPPED`)
+*Terminal alternative:* `WAITING/NEXT` $\rightarrow$ `CANCELLED`
+
+**Appointment:**
+`BOOKED` $\rightarrow$ `CHECKED_IN` $\rightarrow$ (`COMPLETED` | `NO_SHOW`)
+*Terminal alternatives:* `BOOKED` $\rightarrow$ `CANCELLED` | `RESCHEDULED`
+
+## 7. Anonymous Ticket Recovery Mechanism
+To prevent PII exposure in URLs while supporting transient anonymous users:
+1. Client generates a 32-character `rawSecret`.
+2. Backend stores SHA-256 `recoverySecretHash` on the Ticket.
+3. Client stores `rawSecret` in `localStorage`.
+4. To recover, client submits a **POST request via tRPC** containing the `ticketId` and `rawSecret`.
+5. Backend hashes the secret, verifies it against the DB, and securely attaches the Ticket to the new anonymous Firebase Auth UID.
+
+## 8. Concurrency & Transactions
+
+**Queue Concurrency:**
+tRPC transaction reads `Session.queueState`. It increments `nextSequence` and `activeWaitingCount`, writes the updated Session, and creates the Ticket. The soft limit is ~1 write/sec per session, which is highly acceptable for university-scale applications (clinics, offices, local events).
+
+**Appointment Booking Concurrency:**
+tRPC transaction reads the deterministic slot document (`slots/HHmm`). If `currentOccupancy < capacity`, it increments the occupancy and writes the Ticket. This physically guarantees zero double-bookings.
+
+**Appointment Rescheduling:**
+A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledToTicketId = newTicketId`. It creates the New Ticket as `BOOKED` and sets `rescheduledFromTicketId = oldTicketId`.
+
+## 9. Server-Side Authorization & Security Boundaries
+* **Firestore Rules:**
+  * `events`: Public read. Write restricted to `hostUserId`.
+  * `tickets`, `slots`, `ratings`: `allow write: if false;` (Mutations strictly via backend tRPC / Admin SDK).
+  * `tickets` read: `request.auth.uid == attendee.userId` OR `request.auth.uid == hostUserId`.
+* **tRPC Validation:**
+  * **Ratings:** Server verifies user owns the ticket, ticket is `COMPLETED`, and rating doesn't already exist.
+  * **Joining:** Server verifies session is `ACTIVE` and slot has capacity.
+
+## 10. Query Patterns, Indexes, & Pagination
+* **My Tickets:** Collection Group Query on `tickets` where `attendee.userId == uid`. (Requires index).
+* **Host Active Tickets:** Query `events/{eventId}/tickets` where `sessionId == S1` and `status == WAITING`.
+* **Pagination:** Cursor-based (`startAfter`) for comments, ratings, and ticket history. Offset pagination is prohibited.
+
+## 11. Denormalization Rules
+* **No Event Data on Ticket:** Event `title` and `coverImage` are NOT denormalized onto the Ticket. The UI will rely on React Query / client-side caching to fetch Event details, avoiding backend sync complexity.
+* **Author Name on Comment:** `authorDisplayName` is denormalized to avoid N+1 queries when rendering comment threads.
+
+## 12. Conceptual $\rightarrow$ Firestore $\rightarrow$ ERD Mapping
+
+| Conceptual Domain | Physical Firestore Storage | Logical ERD Treatment |
+| :--- | :--- | :--- |
+| **User** | Root `users` | **Entity** |
+| **Username Registry**| Root `usernames` | *Implementation detail (Omit)* |
+| **Event** | Root `events` | **Entity** |
+| **Schedule** | Embedded in `events` | **Composite Attribute** |
+| **Session** | Subcollection `sessions` | **Weak Entity** |
+| **Appt Slot** | Subcollection `slots` | *Concurrency Lock (Omit)* |
+| **Ticket** | Subcollection `tickets` | **Weak Entity** (Relates to Session)|
+| **Configs & Schema** | Embedded in `events`/`sessions` | **Attributes** |
+| **Intake Response** | Embedded in `tickets` | **Composite Attribute** |
+| **Comment** | Subcollection `comments` | **Weak Entity** |
+| **Announcement** | Subcollection `announcements` | **Weak Entity** |
+| **Reaction** | Subcollection `reactions` | **Many-to-Many Relationship** |
+| **Rating** | Subcollection `ratings` | **Weak Entity** (1:1 with Ticket)|
+
+## 13. Requirements Coverage
+
+| Requirement | Handled By |
+| :--- | :--- |
+| **REQ-01 (ERD)** | Standard conceptual mapping (Section 12). |
+| **REQ-02 (Comments)** | `comments` subcollection + `onSnapshot`. |
+| **REQ-03 (Likes)** | `metrics` map + `reactions` subcollection. |
+| **REQ-04 (Usernames)** | `usernames` transactional root collection. |
+| **REQ-05 (Verification)** | Firebase Auth + User profile fields. |
+| **REQ-06 (Forms)** | `intakeSchema` and `intakeResponses` snapshot array. |
+| **REQ-07 (Ratings)** | `ratings/{ticketId}` with strict tRPC validation. |
+| **REQ-08 (Pagination)** | Firestore `startAfter` cursors. |
+| **REQ-09 (Audio/Video)** | `events.youtubeVideoUrl` embedded field + UI chimes. |
+| **REQ-10 (Maps)** | `events.location` embedded coordinate map. |
+| **REQ-11 (JWT)** | Firebase Auth identity tokens. |
+| **REQ-12 (TF Lite / ML)**| `queueState.activeWaitingCount` + Ticket timestamps. |
+| **REQ-13 (Cloud Storage)**| `events.coverImageUrl` referencing Firebase Storage. |
+| **REQ-14 (Datepicker)** | `sessions.date` + `schedule.exceptions`. |
+| **REQ-15 & 16 (UI/CSS)** | Handled by frontend. |
+| **REQ-17 & 22 (CI/CD)** | Handled by infrastructure. |
+| **REQ-18 (Modern API)** | tRPC server-side transactions. |
+| **REQ-19 (REST APIs)** | Next.js API Routes exposing active events. |
+| **REQ-20 (Crystal Rep.)** | ODBC CSV exports generated from Tickets & Ratings. |
+| **REQ-21 (Frameworks)** | Next.js / Capacitor frontend stack. |
+| **REQ-23 (Gen AI)** | Read-only AI queries against Event/Session metadata. |
+
+## 14. Remaining Assumptions & Pending Confirmations
+
+1. **TensorFlow.js Equivalence (REQ-12):** It is assumed that implementing the wait-time prediction model via TensorFlow.js (web/client-side) mathematically satisfies the instructor's requirement for "TensorFlow Lite or equivalent on-device ML."
+2. **Crystal Reports Strategy (REQ-20):** It is assumed that exporting the rich tabular relational data (Events + Sessions + Tickets + Ratings) to a structured CSV and providing a Windows ODBC Text Data Source guide satisfies the core data-reporting requirement without needing direct NoSQL-to-Crystal integration.
+3. **Database Hotspot Assumption:** The transactional queue token allocation assumes standard university-level traffic (e.g., maximum ~1-2 joins per second per specific event). Distributed counters are intentionally excluded to keep the architecture pragmatically scoped.
