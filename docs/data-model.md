@@ -70,15 +70,17 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
   * `schedule`: map 
     * `type`: string (ONE_TIME, RECURRING)
     * `timezone`: string (IANA)
-    * `rules`: array<string>
-    * `exceptions`: array<map> (date: string YYYY-MM-DD, isClosed: boolean, operatingHours: map[start, end])
+    * `rules`: array<map> (e.g., `{ dayOfWeek: 1, startTime: "09:00", endTime: "17:00" }`)
+    * `exceptions`: array<map> 
+      * Closed exception: `{ date: "2026-12-25", isClosed: true }`
+      * Overridden hours exception: `{ date: "2026-10-15", isClosed: false, operatingHours: { start: "10:00", end: "14:00" } }`
   * `defaultQueueConfig`: map (tokenPrefix, startingSequence, defaultServiceTimeMins, capacity, gracePeriodMins)
   * `defaultApptConfig`: map (slotDurationMins, capacityPerSlot, advanceBookingDays, allowCancellation, allowRescheduling)
   * `intakeSchema`: array<map> (type, label, required, options)
   * `createdAt`, `updatedAt`: timestamp
 
 ### 5.3. Sessions & Slots
-* **`events/{eventId}/sessions/{sessionId}`** (ID = YYYY-MM-DD)
+* **`events/{eventId}/sessions/{sessionId}`** (ID = YYYY-MM-DD. The deterministic Session ID date is explicitly based on the Event's local IANA timezone calendar date, not UTC.)
   * `eventId`: string
   * `date`: string (YYYY-MM-DD)
   * `status`: string (SCHEDULED, ACTIVE, PAUSED, ENDED)
@@ -150,7 +152,10 @@ To prevent PII exposure in URLs while supporting transient anonymous users:
 ## 8. Concurrency & Transactions
 
 **Queue Concurrency:**
-tRPC transaction reads `Session.queueState`. It increments `nextSequence` and `activeWaitingCount`, writes the updated Session, and creates the Ticket. The soft limit is ~1 write/sec per session, which is highly acceptable for university-scale applications (clinics, offices, local events).
+tRPC transaction reads `Session.queueState`. 
+* When a queue ticket enters the active waiting pool, the transaction increments `nextSequence` and `activeWaitingCount`. 
+* When a waiting queue ticket leaves the pool (e.g., is cancelled, or advanced out of waiting to called/skipped), a transaction decrements `activeWaitingCount`. 
+This behaves consistently with the queue state machine without introducing a separate counter system. It writes the updated Session and creates/updates the Ticket. The potential write-contention/hotspot issue is ~1 write/sec per session, which is highly acceptable for QueueFlow's expected university-project scale (clinics, offices, university services, small events).
 
 **Appointment Booking Concurrency:**
 tRPC transaction reads the deterministic slot document (`slots/HHmm`). If `currentOccupancy < capacity`, it increments the occupancy and writes the Ticket. This physically guarantees zero double-bookings.
@@ -160,10 +165,11 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
 
 ## 9. Server-Side Authorization & Security Boundaries
 * **Firestore Rules:**
-  * `events`: Public read. Write restricted to `hostUserId`.
+  * `events`: Public read only. Direct client create/update/delete DENIED (`allow write: if false;`).
   * `tickets`, `slots`, `ratings`: `allow write: if false;` (Mutations strictly via backend tRPC / Admin SDK).
   * `tickets` read: `request.auth.uid == attendee.userId` OR `request.auth.uid == hostUserId`.
 * **tRPC Validation:**
+  * **Event Mutations:** Handled exclusively via tRPC $\rightarrow$ Firebase Admin SDK. Because the Admin SDK bypasses Firestore Rules, tRPC must explicitly perform host authorization before creating or modifying Event documents.
   * **Ratings:** Server verifies user owns the ticket, ticket is `COMPLETED`, and rating doesn't already exist.
   * **Joining:** Server verifies session is `ACTIVE` and slot has capacity.
 
@@ -209,7 +215,7 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
 | **REQ-09 (Audio/Video)** | `events.youtubeVideoUrl` embedded field + UI chimes. |
 | **REQ-10 (Maps)** | `events.location` embedded coordinate map. |
 | **REQ-11 (JWT)** | Firebase Auth identity tokens. |
-| **REQ-12 (TF Lite / ML)**| `queueState.activeWaitingCount` + Ticket timestamps. |
+| **REQ-12 (TF Lite / ML)**| The data model provides the historical data (queue state, ticket timestamps) required by the later TensorFlow.js implementation. |
 | **REQ-13 (Cloud Storage)**| `events.coverImageUrl` referencing Firebase Storage. |
 | **REQ-14 (Datepicker)** | `sessions.date` + `schedule.exceptions`. |
 | **REQ-15 & 16 (UI/CSS)** | Handled by frontend. |
@@ -222,6 +228,6 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
 
 ## 14. Remaining Assumptions & Pending Confirmations
 
-1. **TensorFlow.js Equivalence (REQ-12):** It is assumed that implementing the wait-time prediction model via TensorFlow.js (web/client-side) mathematically satisfies the instructor's requirement for "TensorFlow Lite or equivalent on-device ML."
+1. **TensorFlow.js Equivalence (REQ-12):** The data model does not satisfy this requirement by itself, but provides the necessary historical training data. It remains assumed that the later TensorFlow.js web implementation will be accepted by the instructor as equivalent to TensorFlow Lite.
 2. **Crystal Reports Strategy (REQ-20):** It is assumed that exporting the rich tabular relational data (Events + Sessions + Tickets + Ratings) to a structured CSV and providing a Windows ODBC Text Data Source guide satisfies the core data-reporting requirement without needing direct NoSQL-to-Crystal integration.
 3. **Database Hotspot Assumption:** The transactional queue token allocation assumes standard university-level traffic (e.g., maximum ~1-2 joins per second per specific event). Distributed counters are intentionally excluded to keep the architecture pragmatically scoped.
