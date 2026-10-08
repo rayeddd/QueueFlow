@@ -59,6 +59,7 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
 ### 5.2. Events
 * **`events/{eventId}`**
   * `hostUserId`: string (Ref to users)
+  * `hostDisplayName`: string (Denormalized public display name)
   * `title`: string
   * `description`: string
   * `category`: string (Enum)
@@ -181,6 +182,10 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
 ## 11. Denormalization Rules
 * **No Event Data on Ticket:** Event `title` and `coverImage` are NOT denormalized onto the Ticket. The UI will rely on React Query / client-side caching to fetch Event details, avoiding backend sync complexity.
 * **Author Name on Comment:** `authorDisplayName` is denormalized to avoid N+1 queries when rendering comment threads.
+* **Host Name on Event:** `hostDisplayName` is denormalized onto the Event to protect the private `/users` collection.
+  * When an Event is created, `hostDisplayName` is copied from the host's current public profile.
+  * Host profile/display-name changes are handled strictly through tRPC. If the host changes their display name, the server updates the `hostDisplayName` field on the host's Events accordingly.
+  * `hostUserId` remains the authoritative, immutable identity reference.
 
 ## 12. Conceptual $\rightarrow$ Firestore $\rightarrow$ ERD Mapping
 
