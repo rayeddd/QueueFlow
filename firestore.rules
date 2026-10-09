@@ -6,24 +6,33 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null;
     }
-    
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
-    
+
     function getEvent(eventId) {
       return get(/databases/$(database)/documents/events/$(eventId));
     }
-    
+
     function isEventHost(eventId) {
-      return isAuthenticated() && request.auth.uid == getEvent(eventId).data.hostUserId;
+      let eventRef = /databases/$(database)/documents/events/$(eventId);
+      return isAuthenticated()
+        && exists(eventRef)
+        && request.auth.uid == get(eventRef).data.hostUserId;
+    }
+
+    function isValidCommentText(text) {
+      return text is string
+        && text.trim().size() > 0
+        && text.size() <= 2000;
     }
 
     // --- USERS ---
     // Protect private identity/contact fields. Updates happen via tRPC.
     match /users/{userId} {
       allow read: if isOwner(userId);
-      allow write: if false; 
+      allow write: if false;
     }
 
     // --- USERNAMES REGISTRY ---
@@ -42,7 +51,7 @@ service cloud.firestore {
       match /sessions/{sessionId} {
         allow read: if true; // Public to see queueState / effective configs
         allow write: if false; // Mutated via tRPC
-        
+
         match /slots/{slotId} {
           allow read: if true; // Public to see currentOccupancy
           allow write: if false; // Mutated via tRPC
@@ -53,29 +62,26 @@ service cloud.firestore {
       // Read allowed only for the ticket owner or the event host. All writes via tRPC.
       match /tickets/{ticketId} {
         allow read: if isAuthenticated() && (
-          request.auth.uid == resource.data.attendee.userId || 
+          request.auth.uid == resource.data.attendee.userId ||
           isEventHost(eventId)
         );
-        allow write: if false; 
+        allow write: if false;
       }
 
-      // --- COMMENTS (Client-Native) ---
-      // Strict field validation on creation and update.
+      // --- COMMENTS (Hybrid) ---
+      // Creation via tRPC. Updates and deletes remain client-native.
       match /comments/{commentId} {
         allow read: if true;
-        
-        allow create: if isAuthenticated() 
-          && request.resource.data.keys().hasAll(['authorId', 'authorDisplayName', 'text', 'createdAt'])
-          && request.resource.data.keys().hasOnly(['authorId', 'authorDisplayName', 'text', 'createdAt'])
-          && request.resource.data.authorId == request.auth.uid
-          && request.resource.data.createdAt == request.time;
-          
-        allow update: if isAuthenticated() 
+
+        allow create: if false; // Mutated via tRPC to securely derive author identity
+
+        allow update: if isAuthenticated()
           && resource.data.authorId == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text']);
-          
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
+          && isValidCommentText(request.resource.data.text);
+
         allow delete: if isAuthenticated() && (
-          resource.data.authorId == request.auth.uid || 
+          resource.data.authorId == request.auth.uid ||
           isEventHost(eventId)
         );
       }
@@ -93,7 +99,7 @@ service cloud.firestore {
 
       // --- RATINGS ---
       match /ratings/{ticketId} {
-        allow read: if true; 
+        allow read: if true;
         allow write: if false; // Mutated via tRPC
       }
     }
