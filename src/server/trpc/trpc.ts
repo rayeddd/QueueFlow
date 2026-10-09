@@ -1,0 +1,67 @@
+import "server-only";
+import { initTRPC, TRPCError } from "@trpc/server";
+import { z } from "zod";
+import type { TRPCContext } from "./context";
+import { authorizeEventHost, AuthorizationError } from "@/server/auth/authorize-host";
+
+const t = initTRPC.context<TRPCContext>().create();
+
+export const router = t.router;
+export const publicProcedure = t.procedure;
+
+/**
+ * Middleware ensuring the request is authenticated.
+ */
+const isAuthed = t.middleware(({ ctx, next }) => {
+  if (!ctx.user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+  }
+  return next({
+    ctx: {
+      user: ctx.user,
+    },
+  });
+});
+
+export const protectedProcedure = t.procedure.use(isAuthed);
+
+/**
+ * Middleware ensuring the authenticated user is the host of the event.
+ * Expects the procedure input to contain an `eventId` string.
+ */
+const isEventHostMiddleware = t.middleware(async ({ ctx, getRawInput, next }) => {
+  if (!ctx.user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+  }
+
+  const rawInput = await getRawInput();
+  // Extract `eventId` safely from raw input
+  const parsedInput = z.object({ eventId: z.string() }).safeParse(rawInput);
+  if (!parsedInput.success) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Procedure requires a valid 'eventId' string in the input."
+    });
+  }
+
+  const authorizeFn = ctx._authorizeEventHost ?? authorizeEventHost;
+
+  try {
+    await authorizeFn(parsedInput.data.eventId, ctx.user.uid);
+  } catch (error) {
+    if (error instanceof AuthorizationError) {
+      // Map authorization denials safely to a FORBIDDEN code without leaking internals
+      throw new TRPCError({ code: "FORBIDDEN", message: error.message });
+    }
+    // Fail closed on unexpected backend issues
+    throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "An internal authorization error occurred." });
+  }
+
+  return next({
+    ctx: {
+      user: ctx.user,
+    },
+  });
+});
+
+export const hostProcedure = protectedProcedure.use(isEventHostMiddleware);
