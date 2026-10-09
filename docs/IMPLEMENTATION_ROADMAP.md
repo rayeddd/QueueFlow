@@ -1,0 +1,447 @@
+# QueueFlow Implementation Roadmap
+
+This document is the single source of truth for implementation progress and what comes next.
+
+## Status Conventions
+* `[ ]` Not started.
+* `[~]` In progress.
+* `[x]` Completed and verified.
+* `[!]` Blocked.
+* `[?]` Requires a product or technical decision.
+
+---
+
+## Phase 0 — Repository and project governance
+* [~] **0.1** Verify the initial scaffold, Git history, branch, and working tree.
+  * *Status*: `[~]`
+  * *Deliverable*: Confirmed Git state.
+  * *Acceptance*: Next.js foundation and Firebase initialization are committed. Working tree must be clean (currently has untracked roadmap and modified AGENTS.md).
+* [x] **0.2** Confirm existing documentation and generated ERD artifacts are preserved.
+  * *Status*: `[x]`
+  * *Deliverable*: Architecture, data model, requirements, and ERD files located.
+  * *Acceptance*: All expected documents and `database/erd/` diagrams exist.
+* [x] **0.3** Check `.gitignore`, environment-variable handling, package scripts, and agent instructions.
+  * *Status*: `[x]`
+  * *Deliverable*: Agent instructions updated.
+  * *Acceptance*: Required workflow rules are appended to `AGENTS.md`.
+* [x] **0.4** Establish the roadmap and completion-evidence conventions.
+  * *Status*: `[x]`
+  * *Deliverable*: `docs/IMPLEMENTATION_ROADMAP.md` created.
+  * *Acceptance*: Roadmap matches instructions and utilizes the correct status tracking.
+* [x] **0.5** Identify the immediate next action from the actual Git state.
+  * *Status*: `[x]`
+  * *Deliverable*: Next task identified.
+  * *Acceptance*: Clear next step recommended based on actual dependencies.
+
+## Phase 1 — Architecture, data model, and design readiness
+* [ ] **1.1** Verify the architecture document against the actual code.
+  * *Status*: `[ ]`
+  * *Deliverable*: Code alignment check.
+  * *Acceptance*: The scaffold in `src/` matches the Next.js App Router and Next.js / tRPC rules described in `docs/architecture.md`.
+* [ ] **1.2** Review the existing ERD against the Firestore data model.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-01
+  * *Deliverable*: ERD consistency review.
+  * *Acceptance*: The existing PDF and Draw.io diagrams in `database/erd/` accurately represent the documented logical data model.
+* [ ] **1.3** Review collection structure, document IDs, relationships, indexes, validation, and data lifecycle.
+  * *Status*: `[ ]`
+  * *Deliverable*: Firestore plan verified.
+  * *Acceptance*: Documented fields and physical nesting logic align with NoSQL constraints.
+* [ ] **1.4** Confirm approved UI/UX documentation and design tokens are available.
+  * *Status*: `[ ]`
+  * *Deliverable*: Design specification review.
+  * *Acceptance*: Expected style guides and UI definitions are present in `docs/UIUX/`.
+* [x] **1.5** Record unresolved product decisions without inventing answers.
+  * *Status*: `[x]`
+  * *Deliverable*: Documented blockers/decisions.
+  * *Acceptance*: Explicitly listed in the decision register.
+
+## Phase 2 — Firebase foundation and security
+* [x] **2.1** Client Firebase initialization and configuration setup.
+  * *Status*: `[x]`
+  * *Deliverable*: `firebase.js` or equivalent setup.
+  * *Acceptance*: Code exists and passes static lint and TypeScript checks.
+* [x] **2.2** Server-only Firebase Admin initialization setup.
+  * *Status*: `[x]`
+  * *Deliverable*: `firebaseAdmin.js` or equivalent setup.
+  * *Acceptance*: Code exists and passes static lint and TypeScript checks.
+* [x] **2.3** Authentication token verification logic.
+  * *Status*: `[x]`
+  * *Deliverable*: Token decoding/verification code.
+  * *Acceptance*: Logic exists and passes static checks.
+* [ ] **2.4** Environment-variable documentation and secret handling.
+  * *Status*: `[ ]`
+  * *Deliverable*: Env configuration template and loading validation.
+  * *Acceptance*: `.env.example` documents required keys, and the application safely parses them at startup.
+* [ ] **2.5** Firestore security rules and indexes definition.
+  * *Status*: `[ ]`
+  * *Deliverable*: `firestore.rules` and `firestore.indexes.json`.
+  * *Acceptance*: Security rules define the event-scoped authorization and data access boundaries.
+* [ ] **2.6** Event-scoped host authorization enforcement.
+  * *Status*: `[ ]`
+  * *Deliverable*: Server-side validation logic.
+  * *Acceptance*: A user who does not host an event cannot execute its protected host mutations.
+* [ ] **2.7** Guest/anonymous access boundaries.
+  * *Status*: `[ ]`
+  * *Deliverable*: Guest permissions logic.
+  * *Acceptance*: Anonymous accounts can read public data and write to their own tickets.
+* [ ] **2.8** Emulator or equivalent security-test strategy setup.
+  * *Status*: `[ ]`
+  * *Deliverable*: Local test environment.
+  * *Acceptance*: Firestore and Auth emulators can be started locally for testing.
+* [ ] **2.9** Security integration testing and validation.
+  * *Status*: `[ ]`
+  * *Deliverable*: Test results.
+  * *Acceptance*: Tests confirm rules reject unauthorized document reads/writes against a real or emulated project.
+
+## Phase 3 — Application shell and design system
+* [ ] **3.1** Global layout, typography, colors, theme, responsive behavior, and reusable components.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-16
+  * *Deliverable*: Root layout and Tailwind configuration.
+  * *Acceptance*: Layout shell renders using the approved Next.js structure and CSS framework.
+* [ ] **3.2** Navigation, loading states, empty states, error states, and accessible interactions.
+  * *Status*: `[ ]`
+  * *Deliverable*: Shared UI components.
+  * *Acceptance*: Navigational elements and loading fallbacks are visible and screen-reader accessible.
+* [ ] **3.3** Approved dark-mode-first visual style.
+  * *Status*: `[ ]`
+  * *Deliverable*: Global theming.
+  * *Acceptance*: Design visually matches the indigo/cyan, glassmorphism UI/UX specification.
+* [ ] **3.4** Performance and reduced-motion considerations.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-15
+  * *Deliverable*: Framer Motion setup.
+  * *Acceptance*: Interface animations run smoothly and respect the user's `prefers-reduced-motion` OS setting.
+* [ ] **3.5** Preserve approved UI/UX decisions.
+  * *Status*: `[ ]`
+  * *Deliverable*: Design review.
+  * *Acceptance*: Frontend implementation strictly implements existing UI decisions without unapproved deviations.
+
+## Phase 4 — Authentication and user profiles
+* [ ] **4.1** Sign-in and sign-out functionality.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-11
+  * *Deliverable*: Authentication UI and hooks.
+  * *Acceptance*: A user can successfully log in and log out, updating their visible authentication state.
+* [ ] **4.2** Firebase session handling.
+  * *Status*: `[ ]`
+  * *Deliverable*: Cookie/Token persistence.
+  * *Acceptance*: Authenticated state survives a hard browser refresh.
+* [ ] **4.3** Email verification.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-05
+  * *Deliverable*: Email verification trigger and gate.
+  * *Acceptance*: Users receive a verification email and their status updates once confirmed.
+* [ ] **4.4** Phone OTP verification for registered hosts.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-05
+  * *Deliverable*: Phone auth integration.
+  * *Acceptance*: Registered hosts can verify a phone number via SMS OTP.
+* [ ] **4.5** Appropriate anonymous authentication for guests.
+  * *Status*: `[ ]`
+  * *Deliverable*: Guest login flow.
+  * *Acceptance*: Navigating to a `/join/[eventId]` link without an account assigns a valid Firebase anonymous UID.
+* [ ] **4.6** Real-time unique-username validation and race-condition handling.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-04
+  * *Deliverable*: Username registration logic.
+  * *Acceptance*: Two users attempting to claim the same username concurrently results in one failure and one success.
+* [ ] **4.7** Profile data, validation, protected routes, and authentication tests.
+  * *Status*: `[ ]`
+  * *Deliverable*: Route guards.
+  * *Acceptance*: Unauthenticated users attempting to access host dashboards are redirected to login.
+
+## Phase 5 — Event creation and host management
+* [ ] **5.1** Event creation and editing.
+  * *Status*: `[ ]`
+  * *Deliverable*: Host event forms.
+  * *Acceptance*: A host can save a new event to Firestore and update its details.
+* [ ] **5.2** Event categories, descriptions, location, images, and operating details.
+  * *Status*: `[ ]`
+  * *Deliverable*: Event schema fields.
+  * *Acceptance*: Form inputs correctly map to the data model fields.
+* [ ] **5.3** Custom intake questions with text fields and dropdowns.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-06
+  * *Deliverable*: Form builder UI.
+  * *Acceptance*: Hosts can append custom text and dropdown fields to their event's intake requirements.
+* [ ] **5.4** Event publishing, status transitions, and cancellation behavior.
+  * *Status*: `[?]` (Pending DEC-05)
+  * *Deliverable*: Event lifecycle mutations.
+  * *Acceptance*: Events can be drafted, published, and closed based on approved policy.
+* [ ] **5.5** Cloud Storage uploads with access controls and validation.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-13
+  * *Deliverable*: Image uploader and `storage.rules`.
+  * *Acceptance*: Non-image files or files over 5MB are rejected by both client validation and Storage security rules.
+
+## Phase 6 — Discovery and event details
+* [ ] **6.1** Search and category filtering.
+  * *Status*: `[ ]`
+  * *Deliverable*: Discovery page query logic.
+  * *Acceptance*: The list of events updates to match selected filters.
+* [ ] **6.2** List and map views (Google Maps integration).
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-10
+  * *Deliverable*: Embedded map component.
+  * *Acceptance*: Active events appear as map markers accurately placed at their coordinates.
+* [ ] **6.3** Event cards, cover images, distance when supported, queue status, and appointment availability.
+  * *Status*: `[ ]`
+  * *Deliverable*: Event summary UI.
+  * *Acceptance*: Cards render public details and live ticket counts.
+* [ ] **6.4** Pagination.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-08
+  * *Deliverable*: Cursor-based pagination.
+  * *Acceptance*: Moving between pages produces no unintended duplicates or skipped records under the defined test conditions.
+* [ ] **6.5** Responsive, loading, empty, and error states.
+  * *Status*: `[ ]`
+  * *Deliverable*: List view boundary handling.
+  * *Acceptance*: No visual breakage on small screens or when zero events are found.
+
+## Phase 7 — Live queue management
+* [ ] **7.1** Queue joining and sequential token generation.
+  * *Status*: `[ ]`
+  * *Deliverable*: Atomic token assignment.
+  * *Acceptance*: A ticket is issued with an incremented token sequence (e.g., `#A-12`).
+* [ ] **7.2** Concurrency-safe ticket allocation.
+  * *Status*: `[ ]`
+  * *Deliverable*: Transactional logic test.
+  * *Acceptance*: Concurrent join requests cannot create duplicate sequence numbers or tokens.
+* [ ] **7.3** Live waiting counts and ticket status.
+  * *Status*: `[ ]`
+  * *Deliverable*: Firestore aggregation.
+  * *Acceptance*: The number of people waiting ahead is accurately derived without $O(N)$ document updates per call.
+* [ ] **7.4** Host dashboard and Call Next action.
+  * *Status*: `[ ]`
+  * *Deliverable*: Host control interface.
+  * *Acceptance*: Host clicking "Call Next" advances the correct oldest waiting ticket.
+* [ ] **7.5** Skip, cancel, complete, and other transitions.
+  * *Status*: `[?]` (Pending DEC-02, DEC-05, DEC-07)
+  * *Deliverable*: Queue mutation endpoints.
+  * *Acceptance*: Tickets correctly transition states based on resolved policies.
+* [ ] **7.6** Guest ticket status and recovery.
+  * *Status*: `[?]` (Pending DEC-02)
+  * *Deliverable*: Recovery flow.
+  * *Acceptance*: Implemented after product decision.
+
+## Phase 8 — Appointments
+* [ ] **8.1** Datepicker and available-slot selection.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-14
+  * *Deliverable*: React Datepicker integration.
+  * *Acceptance*: Users can browse dates and select explicitly available time slots.
+* [ ] **8.2** Booking creation and conflict prevention.
+  * *Status*: `[ ]`
+  * *Deliverable*: Transactional booking logic.
+  * *Acceptance*: Competing bookings cannot reserve the same unavailable slot; one succeeds, the other receives an error.
+* [ ] **8.3** Slot availability and time-zone handling.
+  * *Status*: `[ ]`
+  * *Deliverable*: Time boundary logic.
+  * *Acceptance*: Slots accurately reflect the event's configured timezone.
+* [ ] **8.4** Booking status and host visibility.
+  * *Status*: `[ ]`
+  * *Deliverable*: Appointment list for host.
+  * *Acceptance*: Host sees chronological list of scheduled attendees.
+* [ ] **8.5** Cancellation, rescheduling, early check-in.
+  * *Status*: `[?]` (Pending DEC-04)
+  * *Deliverable*: Appointment mutations.
+  * *Acceptance*: Operations succeed according to finalized policy.
+
+## Phase 9 — Realtime social and feedback features
+* [ ] **9.1** Realtime comments without page refresh.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-02
+  * *Deliverable*: `onSnapshot` chat feed.
+  * *Acceptance*: A second client observes a new comment appear without refreshing their browser.
+* [ ] **9.2** Like/dislike functionality with live counts.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-03
+  * *Deliverable*: Reaction counter.
+  * *Acceptance*: Toggling a like immediately updates the visual count for observing clients.
+* [ ] **9.3** Interactive ratings and aggregation.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-07
+  * *Deliverable*: Post-visit feedback form.
+  * *Acceptance*: A user can submit a 1-5 star rating; the event's overall average is recalculated.
+* [ ] **9.4** Eligibility, abuse prevention, pagination, and security.
+  * *Status*: `[?]` (Pending DEC-03)
+  * *Deliverable*: Social rules.
+  * *Acceptance*: Implemented based on guest eligibility policies.
+
+## Phase 10 — Notifications and host communication
+* [ ] **10.1** Ticket status alerts and queue announcements.
+  * *Status*: `[ ]`
+  * *Deliverable*: State-change listener.
+  * *Acceptance*: Client detects when their ticket status shifts to "Called".
+* [ ] **10.2** In-tab visual, audio, and other supported notifications.
+  * *Status*: `[ ]`
+  * *Deliverable*: Local media triggers.
+  * *Acceptance*: The browser tab flashes and plays an audio chime upon being called.
+* [ ] **10.3** Browser notifications where permitted.
+  * *Status*: `[ ]`
+  * *Deliverable*: Web Notification API.
+  * *Acceptance*: A system-level notification appears if the user granted permissions.
+* [ ] **10.4** Capacitor/FCM integration where required and supported.
+  * *Status*: `[ ]`
+  * *Deliverable*: Mobile push integration.
+  * *Acceptance*: Installed apps receive background FCM notifications.
+* [ ] **10.5** Permission-denied and unsupported-platform fallbacks.
+  * *Status*: `[ ]`
+  * *Deliverable*: Degradation check.
+  * *Acceptance*: Application functions normally without errors when push is blocked.
+
+## Phase 11 — Generative AI
+* [ ] **11.1** AI assistant interface and backend route.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-23
+  * *Deliverable*: Chat UI and secure route handler.
+  * *Acceptance*: User can submit a message and receive an AI response.
+* [ ] **11.2** Server-side API key handling.
+  * *Status*: `[ ]`
+  * *Deliverable*: Node.js environment usage.
+  * *Acceptance*: API keys are not exposed in client-side bundles.
+* [ ] **11.3** Input validation, rate limiting, safe error handling, and usage controls.
+  * *Status*: `[ ]`
+  * *Deliverable*: Protection logic.
+  * *Acceptance*: Excessive requests from a single client are rejected.
+* [ ] **11.4** QueueFlow-specific contextual assistance.
+  * *Status*: `[ ]`
+  * *Deliverable*: System prompt engineering.
+  * *Acceptance*: AI relies on provided event/queue context to answer questions.
+* [ ] **11.5** Clear distinction between actual database-backed answers and general AI-generated advice.
+  * *Status*: `[ ]`
+  * *Deliverable*: Disclaimers/UI styling.
+  * *Acceptance*: AI responses are clearly demarcated from authoritative host information.
+
+## Phase 12 — On-device machine learning
+* [ ] **12.1** TensorFlow.js wait-time prediction model and pipeline.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-12
+  * *Deliverable*: Local TFJS prediction logic.
+  * *Acceptance*: Inference is demonstrated locally on the user's device without a remote ML server API call.
+* [ ] **12.2** Baseline fallback implementation.
+  * *Status*: `[ ]`
+  * *Deliverable*: Cold-start math fallback.
+  * *Acceptance*: The baseline fallback works correctly when training examples are insufficient.
+* [ ] **12.3** Model loading, validation, and failure fallback.
+  * *Status*: `[ ]`
+  * *Deliverable*: Lazy load handling.
+  * *Acceptance*: A failure to load the TFJS bundle gracefully reverts to the baseline without breaking the UI.
+
+## Phase 13 — REST APIs and tRPC
+* [ ] **13.1** Define and verify the tRPC router and protected procedures.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-18
+  * *Deliverable*: Server-side tRPC endpoints.
+  * *Acceptance*: Typed mutations execute via Next.js server components using the Firebase Admin SDK.
+* [ ] **13.2** Implement required REST Route Handlers.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-19
+  * *Deliverable*: `app/api/` handlers.
+  * *Acceptance*: Designated REST endpoints (e.g. `/api/v1/events`) return valid JSON responses.
+* [ ] **13.3** Validate inputs, status codes, authentication, authorization, and error responses.
+  * *Status*: `[ ]`
+  * *Deliverable*: API error boundaries.
+  * *Acceptance*: Invalid inputs yield 400 Bad Request; unauthorized calls yield 401/403.
+
+## Phase 14 — External media and file storage
+* [ ] **14.1** YouTube or other approved external audio/video embedding.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-09
+  * *Deliverable*: Iframe integration.
+  * *Acceptance*: Hosted YouTube videos can be played within the event details page.
+* [ ] **14.2** Verify the actual required media playback and storage behavior.
+  * *Status*: `[ ]`
+  * *Deliverable*: Manual verification evidence.
+  * *Acceptance*: Media plays across common browsers; images upload successfully to Firebase Storage.
+
+## Phase 15 — Crystal Reports (high-risk requirement)
+* [!] **15.1** Confirm the instructor's expected SAP Crystal Reports deliverable and environment.
+  * *Status*: `[!]` Blocked
+  * *Reqs*: REQ-20
+  * *Deliverable*: Instructor confirmation.
+  * *Acceptance*: Exact expectations are documented.
+* [ ] **15.2** Investigate a supported Crystal Reports data-source approach.
+  * *Status*: `[ ]`
+  * *Deliverable*: ODBC CSV bridge proof of concept.
+  * *Acceptance*: CSV/JSON exports map cleanly to a structured ODBC source.
+* [ ] **15.3** Build an actual formatted Crystal Report if the available environment and licensing support it.
+  * *Status*: `[?]`
+  * *Deliverable*: `.rpt` template file.
+  * *Acceptance*: The report opens, renders, and displays real QueueFlow data (CSV/JSON export alone is insufficient).
+
+## Phase 16 — Quality assurance and integration
+* [ ] **16.1** ESLint, TypeScript, production build, and formatting/diff checks.
+  * *Status*: `[ ]`
+  * *Deliverable*: CI-ready commands.
+  * *Acceptance*: `npm run lint` and `npm run build` pass with zero errors.
+* [ ] **16.2** End-to-end critical user journeys.
+  * *Status*: `[ ]`
+  * *Deliverable*: Documented E2E validation.
+  * *Acceptance*: A user can join, wait, be called, and review an event successfully.
+
+## Phase 17 — Docker, CI/CD, and deployment
+* [ ] **17.1** Docker/container setup compatible with the chosen Next.js architecture.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-22
+  * *Deliverable*: Functional Dockerfile.
+  * *Acceptance*: The application builds and serves successfully from within a local Docker container.
+* [ ] **17.2** GitHub Actions for automated checks and build.
+  * *Status*: `[ ]`
+  * *Reqs*: REQ-17, REQ-22
+  * *Deliverable*: CI Workflow YAML.
+  * *Acceptance*: A push to GitHub automatically executes lint and build steps.
+
+## Phase 18 — Final university requirement audit and handover
+* [ ] **18.1** Map every REQ-01 through REQ-23 to implementation files, test evidence, and demonstration steps.
+  * *Status*: `[ ]`
+  * *Deliverable*: Traceability report.
+  * *Acceptance*: Every requirement has documented proof of satisfaction or explanation of gap.
+
+---
+
+## Unresolved Decisions (`[?]`) & Blockers (`[!]`)
+
+These pending policy choices must be addressed by the user before related tasks can be fully implemented:
+
+* **[?] DEC-01**: Whether a host may join their own event's queue.
+* **[?] DEC-02**: Guest ticket transfer and recovery behavior.
+* **[?] DEC-03**: Guest eligibility to comment and rate.
+* **[?] DEC-04**: Appointment cancellation, rescheduling, and early check-in logic.
+* **[?] DEC-05**: Ticket cancellation, missed-call grace period, and event cancellation impacts.
+* **[?] DEC-06**: Chatbot placement in the UI.
+* **[?] DEC-07**: No-show and multi-queue policies.
+* **[?] DEC-08**: Instructor-Verification Flag: Whether every casual walk-in attendee must be forced through an SMS OTP gateway.
+* **[!] BLK-01 (REQ-20)**: Crystal Reports environment and required deliverable expectations are pending instructor clarification. CSV/JSON export alone is not sufficient evidence.
+
+---
+
+## Requirement Traceability
+
+| ID | Title | Status | Tasks | Evidence |
+|---|---|---|---|---|
+| REQ-01 | REQ-01 — ERD | `[ ]` Not started | 1.2 | Existing diagrams require verification |
+| REQ-02 | REQ-02 — Real-Time Comments | `[ ]` Not started | 9.1 | - |
+| REQ-03 | REQ-03 — Like/Dislike | `[ ]` Not started | 9.2 | - |
+| REQ-04 | REQ-04 — Real-Time Username Verification | `[ ]` Not started | 4.6 | - |
+| REQ-05 | REQ-05 — Email and Phone Verification | `[ ]` Not started | 4.3, 4.4 | - |
+| REQ-06 | REQ-06 — Multiple Text Boxes and Dropdown Lists | `[ ]` Not started | 5.3 | - |
+| REQ-07 | REQ-07 — Interactive Rating | `[ ]` Not started | 9.3 | - |
+| REQ-08 | REQ-08 — Pagination | `[ ]` Not started | 6.4 | - |
+| REQ-09 | REQ-09 — External Audio/Video Playback | `[ ]` Not started | 14.1 | - |
+| REQ-10 | REQ-10 — Google Maps | `[ ]` Not started | 6.2 | - |
+| REQ-11 | REQ-11 — Authentication Session | `[ ]` Not started | 4.1 | - |
+| REQ-12 | REQ-12 — On-Device Machine Learning | `[ ]` Not started | 12.1, 12.2 | - |
+| REQ-13 | REQ-13 — Image/File Upload and Cloud Storage | `[ ]` Not started | 5.5 | - |
+| REQ-14 | REQ-14 — Datepicker | `[ ]` Not started | 8.1 | - |
+| REQ-15 | REQ-15 — Animations | `[ ]` Not started | 3.4 | - |
+| REQ-16 | REQ-16 — CSS Framework | `[ ]` Not started | 3.1 | - |
+| REQ-17 | REQ-17 — Modern Development Workflow | `[~]` In progress | 0.1, 17.2 | GitHub initialized; CI/CD pipeline pending |
+| REQ-18 | REQ-18 — GraphQL or Modern API Layer | `[ ]` Not started | 13.1 | - |
+| REQ-19 | REQ-19 — RESTful API | `[ ]` Not started | 13.2 | - |
+| REQ-20 | REQ-20 — Crystal Reports | `[!]` Blocked | 15.1 - 15.3 | Clarification pending |
+| REQ-21 | REQ-21 — Modern Frontend Framework | `[~]` In progress | 0.1, 3.1 | Next.js initialized; full framework pending |
+| REQ-22 | REQ-22 — Containerization and Deployment Pipeline | `[ ]` Not started | 17.1, 17.2 | - |
+| REQ-23 | REQ-23 — Generative AI | `[ ]` Not started | 11.1 | - |
