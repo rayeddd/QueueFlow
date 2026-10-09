@@ -1,0 +1,154 @@
+<mxfile host="app.diagrams.net" agent="Mozilla/5.0">
+  <diagram id="QUEUEFLOW_ERD" name="QueueFlow Logical ERD">
+    <mxGraphModel dx="2438" dy="1764" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;" value="&lt;h1&gt;QueueFlow — Entity-Relationship Diagram (Logical)&lt;/h1&gt;" vertex="1">
+          <mxGeometry height="30" width="600" x="480" y="-100" as="geometry" />
+        </mxCell>
+        <mxCell id="USER" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;USER&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK userId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;displayName&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;email&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;phoneNumber&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="160" width="250" x="480" y="695" as="geometry" />
+        </mxCell>
+        <mxCell id="EVENT" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;EVENT&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK eventId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK hostUserId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;hostDisplayName&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;title&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;description&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;category&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;status&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;supportedModes&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; array&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;coverImageUrl&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;youtubeVideoUrl&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;location&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;schedule&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;defaultQueueConfig&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;defaultApptConfig&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;intakeSchema&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;updatedAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="370" width="250" x="10" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="SESSION" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;SESSION&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK sessionId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK eventId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;date&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;status&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;effectiveQueueConfig&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;effectiveApptConfig&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;queueState&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;updatedAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="210" width="250" x="480" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="TICKET" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;TICKET&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK ticketId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK sessionId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK userId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string (opt)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;type&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;status&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;recoverySecretHash&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;attendeeSnapshot&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;intakeResponseSnapshot&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;queueData&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;apptData&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK rescheduledFromTicketId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string (opt)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK rescheduledToTicketId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string (opt)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;calledAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;checkedInAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;resolvedAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="350" width="250" x="1260" y="10" as="geometry" />
+        </mxCell>
+        <mxCell id="COMMENT" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;COMMENT&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK commentId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK eventId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK authorId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;authorDisplayName&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;text&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="150" width="250" x="10" y="700" as="geometry" />
+        </mxCell>
+        <mxCell id="ANNOUNCEMENT" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;ANNOUNCEMENT&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK announcementId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK eventId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK targetSessionId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string (opt)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK authorId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;text&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;metrics&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; composite&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="180" width="250" x="480" y="370" as="geometry" />
+        </mxCell>
+        <mxCell id="REACTION" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;REACTION&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK/FK announcementId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK/FK userId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;type&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="100" width="250" x="880" y="490" as="geometry" />
+        </mxCell>
+        <mxCell id="RATING" parent="1" style="whiteSpace=wrap;html=1;rounded=1;shadow=1;strokeColor=#666666;fillColor=#ffffff;" value="&lt;table style=&quot;width:100%; border-collapse:collapse; font-family:Helvetica,Arial,sans-serif; font-size:12px;&quot;&gt;     &lt;thead&gt;         &lt;tr&gt;&lt;th colspan=&quot;2&quot; style=&quot;background-color:#f0f0f0; border:1px solid #ccc; padding:8px; text-align:center;&quot;&gt;&lt;b&gt;RATING&lt;/b&gt;&lt;/th&gt;&lt;/tr&gt;     &lt;/thead&gt;     &lt;tbody&gt;         &lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔑 &lt;b&gt;PK/FK ticketId&lt;/b&gt;&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;🔗 FK userId&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string (opt)&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;score&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; number&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;comment&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; string&lt;/td&gt;&lt;/tr&gt;&lt;tr&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px;&quot;&gt;createdAt&lt;/td&gt;&lt;td style=&quot;border:1px solid #ccc; padding:4px; color:#666;&quot;&gt; timestamp&lt;/td&gt;&lt;/tr&gt;     &lt;/tbody&gt;     &lt;/table&gt;" vertex="1">
+          <mxGeometry height="140" width="250" x="1260" y="705" as="geometry" />
+        </mxCell>
+        <mxCell id="edge_0" edge="1" parent="1" source="USER" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=1;entryY=0.6;entryDx=0;entryDy=0;exitX=0;exitY=0.2;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="EVENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_0" connectable="0" parent="edge_0" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="hosts" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_1" edge="1" parent="1" source="USER" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;exitX=0;exitY=0.5;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="COMMENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_1" connectable="0" parent="edge_1" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="authors" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_2" edge="1" parent="1" source="USER" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0.5;entryY=1;entryDx=0;entryDy=0;exitX=0.5;exitY=0;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="ANNOUNCEMENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_2" connectable="0" parent="edge_2" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="authors" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_3" edge="1" parent="1" source="USER" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.8;entryDx=0;entryDy=0;exitX=1;exitY=0.8;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="REACTION">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_3" connectable="0" parent="edge_3" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="reacts" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_4" edge="1" parent="1" source="USER" style="startArrow=ERzeroToOne;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.8;entryDx=0;entryDy=0;exitX=1;exitY=0.2;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="TICKET">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1170" y="727" />
+              <mxPoint x="1170" y="290" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="label_edge_4" connectable="0" parent="edge_4" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="attends (opt)" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_5" edge="1" parent="1" source="USER" style="startArrow=ERzeroToOne;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;exitX=1;exitY=0.5;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="RATING">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_5" connectable="0" parent="edge_5" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="reviews (opt)" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_6" edge="1" parent="1" source="EVENT" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.2;entryDx=0;entryDy=0;exitX=1;exitY=0.2;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="SESSION">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_6" connectable="0" parent="edge_6" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="has" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_7" edge="1" parent="1" source="EVENT" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitX=0.5;exitY=1;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="COMMENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_7" connectable="0" parent="edge_7" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="has" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_8" edge="1" parent="1" source="EVENT" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.2;entryDx=0;entryDy=0;exitX=1;exitY=0.8;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="ANNOUNCEMENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_8" connectable="0" parent="edge_8" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="has" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_9" edge="1" parent="1" source="SESSION" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.2;entryDx=0;entryDy=0;exitX=1;exitY=0.2;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="TICKET">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_9" connectable="0" parent="edge_9" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="has" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_10" edge="1" parent="1" source="SESSION" style="startArrow=ERzeroToOne;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitX=0.5;exitY=1;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="ANNOUNCEMENT">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_10" connectable="0" parent="edge_10" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="targets (opt)" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_11" edge="1" parent="1" source="ANNOUNCEMENT" style="startArrow=ERone;endArrow=ERzeroToMany;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0;entryY=0.2;entryDx=0;entryDy=0;exitX=1;exitY=0.8;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="REACTION">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_11" connectable="0" parent="edge_11" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="has" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_12" edge="1" parent="1" source="TICKET" style="startArrow=ERone;endArrow=ERzeroToOne;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;exitX=0.5;exitY=1;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="RATING">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_12" connectable="0" parent="edge_12" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="has" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge_13" edge="1" parent="1" source="TICKET" style="startArrow=ERzeroToOne;endArrow=ERzeroToOne;edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;entryX=1;entryY=0.7;entryDx=0;entryDy=0;exitX=1;exitY=0.3;exitDx=0;exitDy=0;strokeColor=#333333;strokeWidth=1.5;" target="TICKET">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="label_edge_13" connectable="0" parent="edge_13" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];backgroundColor=#ffffff;" value="Original → Replacement" vertex="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
