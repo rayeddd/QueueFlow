@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 128" width="100%" height="100%" fill="none">
+  <defs>
+    <filter id="full-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feColorMatrix type="matrix" values="
+        0 0 0 0 0.28
+        0 0 0 0 0.72
+        0 0 0 0 0.80
+        0 0 0 0 0.50 0" />
+      <feMerge>
+        <feMergeNode />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <linearGradient id="full-node1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DFE3F0" stop-opacity="0.94" />
+      <stop offset="100%" stop-color="#C8CCE0" stop-opacity="0.86" />
+    </linearGradient>
+
+    <linearGradient id="full-node2" x1="10%" y1="90%" x2="90%" y2="10%">
+      <stop offset="0%" stop-color="#526680" stop-opacity="0.98" />
+      <stop offset="50%" stop-color="#628298" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#7EB4BE" stop-opacity="0.96" />
+    </linearGradient>
+
+    <linearGradient id="full-node3" x1="15%" y1="85%" x2="85%" y2="15%">
+      <stop offset="0%" stop-color="#70BAC6" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#9ED8E2" stop-opacity="0.94" />
+    </linearGradient>
+
+    <linearGradient id="text-cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+  </defs>
+
+  <!-- Scaled Mark (viewBox 512x512 scaled into 96x96 box, offset at x=16, y=16) -->
+  <g transform="translate(16, 16) scale(0.1875)">
+    <!-- Node 1 -->
+    <rect x="28" y="256" width="228" height="228" rx="68" ry="68"
+          fill="url(#full-node1)" stroke="rgba(255,255,255,0.45)" stroke-width="4" />
+
+    <!-- Node 2 -->
+    <rect x="142" y="142" width="228" height="228" rx="68" ry="68"
+          fill="url(#full-node2)" stroke="rgba(255,255,255,0.75)" stroke-width="5" />
+
+    <!-- Glow & Node 3 -->
+    <rect x="256" y="28" width="228" height="228" rx="68" ry="68"
+          fill="#72BCC8" opacity="0.6" filter="url(#full-glow)" />
+    <rect x="256" y="28" width="228" height="228" rx="68" ry="68"
+          fill="url(#full-node3)" stroke="#FFFFFF" stroke-width="6" />
+  </g>
+
+  <!-- Typography -->
+  <text x="136" y="72" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-size="42" font-weight="700" letter-spacing="-0.03em" fill="#FFFFFF">
+    Queue<tspan fill="url(#text-cyan)">Flow</tspan>
+  </text>
+  <text x="138" y="94" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-size="11" font-weight="600" letter-spacing="0.22em" fill="#94A3B8">
+    SMART QUEUING &amp; APPOINTMENTS
+  </text>
+</svg>
