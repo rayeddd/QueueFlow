@@ -194,14 +194,25 @@ export default function EventDetailsClient() {
                     )}
                   </div>
 
-                  <button
-                    disabled
-                    className="w-full py-3 px-4 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-slate-400 cursor-not-allowed flex items-center justify-center gap-2"
-                  >
-                    Action Coming Soon
-                  </button>
+                  {event.supportedModes?.includes("LIVE_QUEUE") ? (
+                    <Link
+                      href={`/join/${eventId}`}
+                      className="w-full py-3 px-4 bg-cyan-600 hover:bg-cyan-500 border border-cyan-500 rounded-xl text-sm font-bold text-white transition-colors flex items-center justify-center gap-2"
+                    >
+                      Join Queue
+                    </Link>
+                  ) : (
+                    <button
+                      disabled
+                      className="w-full py-3 px-4 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-slate-400 cursor-not-allowed flex items-center justify-center gap-2"
+                    >
+                      Action Coming Soon
+                    </button>
+                  )}
                   <p className="text-[11px] text-center text-slate-500 mt-3">
-                    Joining queues will be available in the next milestone.
+                    {event.supportedModes?.includes("LIVE_QUEUE")
+                      ? "Join the live queue from your device instantly."
+                      : "Booking will be available in the next milestone."}
                   </p>
                 </div>
               </div>

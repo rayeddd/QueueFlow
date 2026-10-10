@@ -201,12 +201,12 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: No visual breakage on small screens or when zero events are found.
 
 ## Phase 7 — Live queue management
-* [ ] **7.1** Queue joining and sequential token generation.
-  * *Status*: `[ ]`
+* [x] **7.1** Queue joining and sequential token generation.
+  * *Status*: `[x]`
   * *Deliverable*: Atomic token assignment.
   * *Acceptance*: A ticket is issued with an incremented token sequence (e.g., `#A-12`).
-* [ ] **7.2** Concurrency-safe ticket allocation.
-  * *Status*: `[ ]`
+* [x] **7.2** Concurrency-safe ticket allocation.
+  * *Status*: `[x]`
   * *Deliverable*: Transactional logic test.
   * *Acceptance*: Concurrent join requests cannot create duplicate sequence numbers or tokens.
 * [ ] **7.3** Live waiting counts and ticket status.
