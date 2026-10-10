@@ -12,10 +12,10 @@ This document is the single source of truth for implementation progress and what
 ---
 
 ## Phase 0 — Repository and project governance
-* [~] **0.1** Verify the initial scaffold, Git history, branch, and working tree.
-  * *Status*: `[~]`
-  * *Deliverable*: Confirmed Git state.
-  * *Acceptance*: Next.js foundation and Firebase initialization are committed. Working tree must be clean (currently has untracked roadmap and modified AGENTS.md).
+* [x] **0.1** Verify the initial scaffold, Git history, branch, and working tree.
+  * *Status*: `[x]`
+  * *Deliverable*: Confirmed Git state and dependency security remediation.
+  * *Acceptance*: Next.js foundation and Firebase initialization committed. Dependency vulnerabilities audited: production dependencies remediated (0 prod vulnerabilities via @grpc/grpc-js v1.14.6 override), while development-only advisory (braces@3.0.3 via eslint-config-next@16.4.0) remains tracked pending upstream patch; npm install-scripts approvals configured; lint and build passing.
 * [x] **0.2** Confirm existing documentation and generated ERD artifacts are preserved.
   * *Status*: `[x]`
   * *Deliverable*: Architecture, data model, requirements, and ERD files located.
@@ -34,15 +34,15 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Clear next step recommended based on actual dependencies.
 
 ## Phase 1 — Architecture, data model, and design readiness
-* [ ] **1.1** Verify the architecture document against the actual code.
-  * *Status*: `[ ]`
-  * *Deliverable*: Code alignment check.
-  * *Acceptance*: The scaffold in `src/` matches the Next.js App Router and Next.js / tRPC rules described in `docs/architecture.md`.
-* [ ] **1.2** Review the existing ERD against the Firestore data model.
-  * *Status*: `[ ]`
+* [x] **1.1** Verify the architecture document against the actual code.
+  * *Status*: `[x]`
+  * *Deliverable*: Architecture specification reconciled with data model and implementation.
+  * *Acceptance*: Scaffold in `src/` verified against Next.js 16 App Router and tRPC specifications. Confirmed server-only boundaries, tRPC context, and auth/authorization middleware. Reconciled `docs/architecture.md` with authoritative Data Model Specification and `firestore.rules` (Firebase Admin SDK path to `src/lib/firebase/admin.ts`, Admin SDK security rule bypass boundary, `hostUserId` authorization, `attendee.userId` ticket ownership, session-scoped queue state, deterministic session slots `sessions/{sessionId}/slots/{slotId}`, indexed aggregate count queries, and verified Firestore security rules). Development-only advisory (`braces@3.0.3`) tracked under Task 0.1 / `[?] SEC-01` without blocking architecture alignment.
+* [x] **1.2** Review the existing ERD against the Firestore data model.
+  * *Status*: `[x]`
   * *Reqs*: REQ-01
-  * *Deliverable*: ERD consistency review.
-  * *Acceptance*: The existing PDF and Draw.io diagrams in `database/erd/` accurately represent the documented logical data model.
+  * *Deliverable*: ERD consistency review and Draw.io logical diagram reconciliation.
+  * *Acceptance*: Reconciled `database/erd/queueflow-erd.drawio` against `docs/data-model.md`, `docs/architecture.md`, and REQ-04. Added `username: string (UK)` and `phoneNumber: string (opt)` to `USER` entity (maintaining physical `/usernames` registry as a NoSQL uniqueness implementation detail omitted from the logical model). Added `SLOT` entity dependent on `SESSION` (`slotId`, `sessionId`, `startTime`, `endTime`, `capacity`, `currentOccupancy`) with `SESSION 1:N SLOT` and `SLOT 1:N TICKET (opt)` relationships. Validated XML syntax and orthogonal connector routing. Documented environment export limitation BLK-02 for binary PDF re-export.
 * [ ] **1.3** Review collection structure, document IDs, relationships, indexes, validation, and data lifecycle.
   * *Status*: `[ ]`
   * *Deliverable*: Firestore plan verified.
@@ -414,7 +414,9 @@ These pending policy choices must be addressed by the user before related tasks 
 * **[?] DEC-06**: Chatbot placement in the UI.
 * **[?] DEC-07**: No-show and multi-queue policies.
 * **[?] DEC-08**: Instructor-Verification Flag: Whether every casual walk-in attendee must be forced through an SMS OTP gateway.
+* **[?] SEC-01**: Dev-dependency vulnerability: `braces@3.0.3` (high severity) via `eslint-config-next@16.4.0`. Production dependencies have 0 vulnerabilities (`npm audit --omit=dev`). Awaiting upstream Next.js / ESLint patch; breaking downgrades rejected.
 * **[!] BLK-01 (REQ-20)**: Crystal Reports environment and required deliverable expectations are pending instructor clarification. CSV/JSON export alone is not sufficient evidence.
+* **[!] BLK-02 (REQ-01 / Task 1.2)**: Headless CLI diagram export tooling (e.g., Draw.io CLI / headless mxGraph renderer) is not available in the headless Linux environment. `database/erd/queueflow-erd.drawio` is fully reconciled and well-formed XML; binary PDF re-export (`database/erd/queueflow_erd.drawio.pdf`) requires opening the `.drawio` file in diagrams.net / Draw.io desktop and selecting File > Export as > PDF.
 
 ---
 
@@ -422,7 +424,7 @@ These pending policy choices must be addressed by the user before related tasks 
 
 | ID | Title | Status | Tasks | Evidence |
 |---|---|---|---|---|
-| REQ-01 | REQ-01 — ERD | `[ ]` Not started | 1.2 | Existing diagrams require verification |
+| REQ-01 | REQ-01 — ERD | `[x]` Completed | 1.2 | Logical ERD reconciled in queueflow-erd.drawio; PDF re-export documented under BLK-02 |
 | REQ-02 | REQ-02 — Real-Time Comments | `[ ]` Not started | 9.1 | - |
 | REQ-03 | REQ-03 — Like/Dislike | `[ ]` Not started | 9.2 | - |
 | REQ-04 | REQ-04 — Real-Time Username Verification | `[ ]` Not started | 4.6 | - |
