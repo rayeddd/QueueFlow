@@ -25,16 +25,16 @@ describe('GET /api/v1/events', () => {
     mockLimit = vi.fn().mockReturnValue({ get: mockGet });
     mockStartAfter = vi.fn().mockReturnValue({ limit: mockLimit });
     mockOrderBy = vi.fn().mockReturnValue({ limit: mockLimit, startAfter: mockStartAfter, orderBy: vi.fn().mockReturnThis() });
-    
+
     const chainableInstance: Record<string, ReturnType<typeof vi.fn> | ReturnType<typeof vi.fn>['mockReturnValue']> = {
       get: mockGet,
     };
-    
+
     mockWhere = vi.fn().mockReturnValue(chainableInstance);
     mockOrderBy = vi.fn().mockReturnValue(chainableInstance);
     mockLimit = vi.fn().mockReturnValue(chainableInstance);
     mockStartAfter = vi.fn().mockReturnValue(chainableInstance);
-    
+
     chainableInstance.where = mockWhere;
     chainableInstance.orderBy = mockOrderBy;
     chainableInstance.limit = mockLimit;
@@ -94,7 +94,7 @@ describe('GET /api/v1/events', () => {
     const res = await GET(req);
     expect(res.status).toBe(200);
     const json = await res.json();
-    
+
     expect(json.data).toEqual([]);
     expect(json.metadata.count).toBe(0);
     expect(json.metadata.nextCursor).toBeNull();
@@ -120,7 +120,7 @@ describe('GET /api/v1/events', () => {
     const res = await GET(req);
     expect(res.status).toBe(200);
     const json = await res.json();
-    
+
     expect(json.data).toHaveLength(1);
     expect(json.data[0].title).toBe('Test Event 1');
     expect(json.data[0].createdAt).toBe('2026-10-10T10:00:00.000Z');
@@ -150,38 +150,38 @@ describe('GET /api/v1/events', () => {
 
   it('should handle invalid cursor', async () => {
     mockDocGet.mockResolvedValueOnce({ exists: false });
-    
+
     const req = createRequest('/api/v1/events?cursor=invalid_id');
     const res = await GET(req);
-    
+
     expect(res.status).toBe(400);
     const json = await res.json();
     expect(json.error).toBe('Invalid cursor');
   });
 
   it('should handle incompatible cursor (not active)', async () => {
-    mockDocGet.mockResolvedValueOnce({ 
+    mockDocGet.mockResolvedValueOnce({
       exists: true,
       data: () => ({ status: 'DRAFT' })
     });
-    
+
     const req = createRequest('/api/v1/events?cursor=draft_id');
     const res = await GET(req);
-    
+
     expect(res.status).toBe(400);
     const json = await res.json();
     expect(json.error).toBe('Incompatible cursor: event is not ACTIVE');
   });
 
   it('should handle incompatible cursor (category mismatch)', async () => {
-    mockDocGet.mockResolvedValueOnce({ 
+    mockDocGet.mockResolvedValueOnce({
       exists: true,
       data: () => ({ status: 'ACTIVE', category: 'RETAIL' })
     });
-    
+
     const req = createRequest('/api/v1/events?category=CLINIC&cursor=retail_id');
     const res = await GET(req);
-    
+
     expect(res.status).toBe(400);
     const json = await res.json();
     expect(json.error).toBe('Incompatible cursor: category mismatch');
@@ -233,7 +233,7 @@ describe('GET /api/v1/events', () => {
 
     const req = createRequest('/api/v1/events');
     const res = await GET(req);
-    
+
     expect(res.status).toBe(500);
     const json = await res.json();
     expect(json.error).toBe('Internal server error');

@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
           { status: 400 }
         );
       }
-      
+
       const cursorData = cursorDoc.data();
       if (cursorData?.status !== "ACTIVE") {
         return NextResponse.json(
@@ -66,10 +66,10 @@ export async function GET(req: NextRequest) {
     eventsRef = eventsRef.limit(limit + 1);
 
     const snapshot = await eventsRef.get();
-    
+
     const hasMore = snapshot.docs.length > limit;
     const actualDocs = hasMore ? snapshot.docs.slice(0, limit) : snapshot.docs;
-    
+
     const events = actualDocs.map((doc) => {
       const data = doc.data();
       // Only expose safe public fields
@@ -85,10 +85,10 @@ export async function GET(req: NextRequest) {
         supportedModes: Array.isArray(data.supportedModes) ? data.supportedModes : [],
         location: data.location || null,
         schedule: data.schedule || null,
-        createdAt: data.createdAt?.toDate 
-          ? data.createdAt.toDate().toISOString() 
-          : typeof data.createdAt === 'string' 
-            ? data.createdAt 
+        createdAt: data.createdAt?.toDate
+          ? data.createdAt.toDate().toISOString()
+          : typeof data.createdAt === 'string'
+            ? data.createdAt
             : null,
       };
     });
