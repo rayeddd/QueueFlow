@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { Search, MapPin, Users, ChevronRight, AlertCircle, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
@@ -137,8 +138,8 @@ export default function EventsDiscovery() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {filteredEvents.map((event, i) => (
-              <motion.div
-                key={event.id}
+              <Link key={event.id} href={`/events/${event.id}`}>
+                <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.4, delay: i * 0.1 }}
@@ -206,6 +207,7 @@ export default function EventsDiscovery() {
                   </div>
                 </div>
               </motion.div>
+              </Link>
             ))}
           </div>
         )}

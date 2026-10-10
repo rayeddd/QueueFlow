@@ -10,8 +10,12 @@ const querySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  // Read searchParams outside the try-catch block.
+  // Next.js throws an internal bailout error here during static prerendering to switch to dynamic rendering.
+  // By not catching it, we allow Next.js to handle the interruption gracefully.
+  const searchParams = Object.fromEntries(req.nextUrl.searchParams.entries());
+
   try {
-    const searchParams = Object.fromEntries(req.nextUrl.searchParams.entries());
     const query = querySchema.safeParse(searchParams);
 
     if (!query.success) {

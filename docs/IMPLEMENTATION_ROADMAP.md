@@ -186,17 +186,17 @@ This document is the single source of truth for implementation progress and what
   * *Reqs*: REQ-10
   * *Deliverable*: Embedded map component.
   * *Acceptance*: Active events appear as map markers accurately placed at their coordinates.
-* [ ] **6.3** Event cards, cover images, distance when supported, queue status, and appointment availability.
-  * *Status*: `[ ]`
+* [~] **6.3** Event cards, cover images, distance when supported, queue status, and appointment availability.
+  * *Status*: `[~]`
   * *Deliverable*: Event summary UI.
-  * *Acceptance*: Cards render public details and live ticket counts.
+  * *Acceptance*: Cards render public details (live ticket counts pending phase 7).
 * [ ] **6.4** Pagination.
   * *Status*: `[ ]`
   * *Reqs*: REQ-08
   * *Deliverable*: Cursor-based pagination.
   * *Acceptance*: Moving between pages produces no unintended duplicates or skipped records under the defined test conditions.
-* [ ] **6.5** Responsive, loading, empty, and error states.
-  * *Status*: `[ ]`
+* [x] **6.5** Responsive, loading, empty, and error states.
+  * *Status*: `[x]`
   * *Deliverable*: List view boundary handling.
   * *Acceptance*: No visual breakage on small screens or when zero events are found.
 

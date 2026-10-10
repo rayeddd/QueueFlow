@@ -1,0 +1,214 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { ChevronLeft, MapPin, Users, Calendar, AlertCircle, Loader2 } from "lucide-react";
+import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+
+interface Event {
+  id: string;
+  hostDisplayName: string;
+  title: string;
+  description: string;
+  category: string;
+  coverImageUrl?: string;
+  status: string;
+  supportedModes: string[];
+  location?: {
+    placeName?: string;
+    address?: string;
+  };
+  schedule?: {
+    type: string;
+    timezone: string;
+  };
+  createdAt: string;
+}
+
+export default function EventDetailsClient() {
+  const params = useParams<{ eventId: string }>();
+  const eventId = params?.eventId;
+  const [event, setEvent] = useState<Event | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function fetchEvent() {
+      if (!eventId) return;
+
+      setLoading(true);
+      setError(null);
+      try {
+        const url = new URL(`/api/v1/events/${eventId}`, window.location.origin);
+        const res = await fetch(url.toString());
+        const json = await res.json();
+
+        if (!res.ok) {
+          throw new Error(json.error || "Failed to load event");
+        }
+
+        setEvent(json.data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "An error occurred");
+      } finally {
+        setLoading(false);
+      }
+    }
+    fetchEvent();
+  }, [eventId]);
+
+  return (
+    <div className="min-h-screen bg-[#0B0A1A] text-slate-100 flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
+      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[500px] bg-cyan-500/10 rounded-full blur-[140px]" />
+        <div className="absolute top-1/3 -left-40 w-[500px] h-[500px] bg-indigo-600/10 rounded-full blur-[140px]" />
+      </div>
+
+      <header className="relative z-10 w-full border-b border-white/5 bg-[#131127]/60 backdrop-blur-md sticky top-0">
+        <div className="max-w-4xl mx-auto px-6 h-16 flex items-center justify-between">
+          <Link href="/events" className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors text-sm font-medium">
+            <ChevronLeft className="w-4 h-4" />
+            Back to Events
+          </Link>
+          <QueueFlowLogo variant="icon" size="sm" />
+        </div>
+      </header>
+
+      <main className="relative z-10 flex-1 max-w-4xl mx-auto w-full px-6 py-12">
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-32">
+            <Loader2 className="w-8 h-8 text-cyan-500 animate-spin mb-4" />
+            <p className="text-slate-400 text-sm">Loading event details...</p>
+          </div>
+        ) : error ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center bg-red-500/5 border border-red-500/20 rounded-2xl">
+            <AlertCircle className="w-10 h-10 text-red-400 mb-4" />
+            <h3 className="text-lg font-medium text-red-200 mb-1">Failed to load event</h3>
+            <p className="text-red-300/70 text-sm max-w-sm">{error}</p>
+          </div>
+        ) : !event ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center border border-dashed border-white/10 rounded-3xl bg-white/[0.02]">
+            <h3 className="text-xl font-semibold text-white mb-2">Event not found</h3>
+            <p className="text-slate-400 max-w-sm text-sm mb-6">
+              This event may have been removed or is no longer active.
+            </p>
+            <Link href="/events" className="px-6 py-2.5 bg-[#131127] border border-white/10 rounded-xl text-sm font-medium hover:bg-white/5 transition-colors">
+              Browse other events
+            </Link>
+          </div>
+        ) : (
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 flex flex-col gap-8">
+            {/* Header & Image */}
+            <div className="w-full h-64 md:h-80 bg-slate-800 rounded-3xl overflow-hidden relative border border-white/10">
+              {event.coverImageUrl ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={event.coverImageUrl}
+                  alt={event.title}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-indigo-900/50 to-cyan-900/30 flex items-center justify-center">
+                  <QueueFlowLogo variant="icon" size="lg" />
+                </div>
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0B0A1A] via-transparent to-transparent" />
+              <div className="absolute bottom-6 left-6 right-6 flex items-end justify-between">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold text-cyan-400 mb-3 uppercase tracking-wider drop-shadow-md">
+                    <span>{event.category || "Event"}</span>
+                  </div>
+                  <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-white drop-shadow-lg">
+                    {event.title}
+                  </h1>
+                </div>
+              </div>
+            </div>
+
+            {/* Details Content */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+              <div className="md:col-span-2 flex flex-col gap-8">
+                <section>
+                  <h2 className="text-xl font-semibold text-white mb-4">About</h2>
+                  <p className="text-slate-300 leading-relaxed whitespace-pre-wrap">
+                    {event.description || "No description provided."}
+                  </p>
+                </section>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="bg-[#131127]/60 border border-white/5 p-4 rounded-2xl flex items-start gap-3">
+                    <Users className="w-5 h-5 text-indigo-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs text-slate-500 font-medium mb-1">Hosted by</p>
+                      <p className="text-sm font-medium text-slate-200">{event.hostDisplayName}</p>
+                    </div>
+                  </div>
+
+                  {event.location?.placeName && (
+                    <div className="bg-[#131127]/60 border border-white/5 p-4 rounded-2xl flex items-start gap-3">
+                      <MapPin className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-xs text-slate-500 font-medium mb-1">Location</p>
+                        <p className="text-sm font-medium text-slate-200">{event.location.placeName}</p>
+                        {event.location.address && (
+                          <p className="text-xs text-slate-400 mt-1 line-clamp-2">{event.location.address}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {event.schedule && (
+                    <div className="bg-[#131127]/60 border border-white/5 p-4 rounded-2xl flex items-start gap-3 sm:col-span-2">
+                      <Calendar className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-xs text-slate-500 font-medium mb-1">Schedule</p>
+                        <p className="text-sm font-medium text-slate-200 capitalize">
+                          {event.schedule.type.replace('_', ' ')} • {event.schedule.timezone}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-4">
+                <div className="bg-[#131127]/80 backdrop-blur-md border border-white/10 rounded-3xl p-6 sticky top-24 shadow-2xl">
+                  <h3 className="text-lg font-semibold text-white mb-4">Availability</h3>
+
+                  <div className="flex flex-col gap-3 mb-6">
+                    {event.supportedModes?.includes("LIVE_QUEUE") && (
+                      <div className="flex items-center gap-2 text-sm text-slate-300">
+                        <div className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                        Live Queue supported
+                      </div>
+                    )}
+                    {event.supportedModes?.includes("APPOINTMENT") && (
+                      <div className="flex items-center gap-2 text-sm text-slate-300">
+                        <div className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                        Appointments supported
+                      </div>
+                    )}
+                    {!event.supportedModes?.length && (
+                      <p className="text-sm text-slate-400">No availability modes configured.</p>
+                    )}
+                  </div>
+
+                  <button
+                    disabled
+                    className="w-full py-3 px-4 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-slate-400 cursor-not-allowed flex items-center justify-center gap-2"
+                  >
+                    Action Coming Soon
+                  </button>
+                  <p className="text-[11px] text-center text-slate-500 mt-3">
+                    Joining queues will be available in the next milestone.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
