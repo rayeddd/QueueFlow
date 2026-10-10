@@ -1,0 +1,112 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getFirebaseAdmin } from "@/lib/firebase/admin";
+import { z } from "zod";
+
+const querySchema = z.object({
+  status: z.literal("ACTIVE").optional(),
+  category: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(10),
+  cursor: z.string().optional(),
+});
+
+export async function GET(req: NextRequest) {
+  try {
+    const searchParams = Object.fromEntries(req.nextUrl.searchParams.entries());
+    const query = querySchema.safeParse(searchParams);
+
+    if (!query.success) {
+      return NextResponse.json(
+        { error: "Invalid query parameters", details: query.error.format() },
+        { status: 400 }
+      );
+    }
+
+    const { category, limit, cursor } = query.data;
+
+    const { adminFirestore } = getFirebaseAdmin();
+    let eventsRef: FirebaseFirestore.Query = adminFirestore.collection("events");
+
+    // Public discovery is restricted to ACTIVE events
+    eventsRef = eventsRef.where("status", "==", "ACTIVE");
+
+    if (category) {
+      eventsRef = eventsRef.where("category", "==", category);
+    }
+
+    // Default sorting by createdAt desc, with __name__ as tie-breaker
+    eventsRef = eventsRef.orderBy("createdAt", "desc").orderBy("__name__", "desc");
+
+    if (cursor) {
+      const cursorDoc = await adminFirestore.collection("events").doc(cursor).get();
+      if (!cursorDoc.exists) {
+        return NextResponse.json(
+          { error: "Invalid cursor" },
+          { status: 400 }
+        );
+      }
+      
+      const cursorData = cursorDoc.data();
+      if (cursorData?.status !== "ACTIVE") {
+        return NextResponse.json(
+          { error: "Incompatible cursor: event is not ACTIVE" },
+          { status: 400 }
+        );
+      }
+      if (category && cursorData?.category !== category) {
+        return NextResponse.json(
+          { error: "Incompatible cursor: category mismatch" },
+          { status: 400 }
+        );
+      }
+
+      eventsRef = eventsRef.startAfter(cursorDoc);
+    }
+
+    // Fetch one extra to determine if next page exists
+    eventsRef = eventsRef.limit(limit + 1);
+
+    const snapshot = await eventsRef.get();
+    
+    const hasMore = snapshot.docs.length > limit;
+    const actualDocs = hasMore ? snapshot.docs.slice(0, limit) : snapshot.docs;
+    
+    const events = actualDocs.map((doc) => {
+      const data = doc.data();
+      // Only expose safe public fields
+      return {
+        id: doc.id,
+        hostDisplayName: data.hostDisplayName || "Unknown Host",
+        title: data.title || "",
+        description: data.description || "",
+        category: data.category || "",
+        coverImageUrl: data.coverImageUrl || null,
+        youtubeVideoUrl: data.youtubeVideoUrl || null,
+        status: data.status,
+        supportedModes: Array.isArray(data.supportedModes) ? data.supportedModes : [],
+        location: data.location || null,
+        schedule: data.schedule || null,
+        createdAt: data.createdAt?.toDate 
+          ? data.createdAt.toDate().toISOString() 
+          : typeof data.createdAt === 'string' 
+            ? data.createdAt 
+            : null,
+      };
+    });
+
+    const nextCursor = hasMore ? actualDocs[actualDocs.length - 1].id : null;
+
+    return NextResponse.json({
+      data: events,
+      metadata: {
+        nextCursor,
+        count: events.length,
+      },
+    });
+  } catch (error) {
+    console.error("Error fetching events:", error);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
+  }
+}

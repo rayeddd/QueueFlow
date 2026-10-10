@@ -336,13 +336,13 @@ This document is the single source of truth for implementation progress and what
   * *Reqs*: REQ-18
   * *Deliverable*: Server-side tRPC endpoints.
   * *Acceptance*: Typed mutations execute via Next.js server components using the Firebase Admin SDK.
-* [ ] **13.2** Implement required REST Route Handlers.
-  * *Status*: `[ ]`
+* [x] **13.2** Implement required REST Route Handlers.
+  * *Status*: `[x]`
   * *Reqs*: REQ-19
   * *Deliverable*: `app/api/` handlers.
   * *Acceptance*: Designated REST endpoints (e.g. `/api/v1/events`) return valid JSON responses.
-* [ ] **13.3** Validate inputs, status codes, authentication, authorization, and error responses.
-  * *Status*: `[ ]`
+* [x] **13.3** Validate inputs, status codes, authentication, authorization, and error responses.
+  * *Status*: `[x]`
   * *Deliverable*: API error boundaries.
   * *Acceptance*: Invalid inputs yield 400 Bad Request; unauthorized calls yield 401/403.
 
