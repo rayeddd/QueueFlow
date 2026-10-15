@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { ChevronLeft, Loader2, RefreshCw } from "lucide-react";
+import { ChevronLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { getFirebaseClient } from "@/lib/firebase/client";
-import { trpc } from "@/lib/trpc/client";
+import { doc, onSnapshot } from "firebase/firestore";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+import { trpc } from "@/lib/trpc/client";
 import { onAuthStateChanged } from "firebase/auth";
 
 export default function TicketClient() {
@@ -19,42 +20,71 @@ export default function TicketClient() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchTicket = useCallback(async () => {
-    if (!eventId || !ticketId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await trpc.tickets.getTicket.query({ eventId, ticketId });
-      setTicket(data);
-    } catch (err: unknown) {
-      console.error(err);
-      if (err instanceof Error) {
-        setError(err.message || "Failed to load ticket details");
-      } else {
-        setError("Failed to load ticket details");
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [eventId, ticketId]);
+  const [peopleAhead, setPeopleAhead] = useState<number | null>(null);
 
   useEffect(() => {
     if (!eventId || !ticketId) return;
 
-    const { auth } = getFirebaseClient();
+    const { auth, firestore } = getFirebaseClient();
 
-    // Wait for auth to be ready
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        fetchTicket();
-      } else {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) {
         setError("Not authenticated.");
         setLoading(false);
+        return;
       }
+
+      const ticketRef = doc(firestore, `events/${eventId}/tickets/${ticketId}`);
+      let unsubSession: (() => void) | undefined;
+
+      const unsubTicket = onSnapshot(ticketRef, async (snap) => {
+        if (!snap.exists()) {
+          setError("Ticket not found.");
+          setLoading(false);
+          return;
+        }
+
+        const tData = snap.data();
+        if (tData.attendee?.userId !== user.uid) {
+          setError("Not authorized to view this ticket.");
+          setLoading(false);
+          return;
+        }
+
+        setTicket({ id: snap.id, ...tData });
+        setLoading(false);
+
+        // If ticket has a sessionId, subscribe to the session
+        if (tData.sessionId && !unsubSession) {
+          const sessionRef = doc(firestore, `events/${eventId}/sessions/${tData.sessionId}`);
+          unsubSession = onSnapshot(sessionRef, async (sessionSnap) => {
+            if (sessionSnap.exists()) {
+              // Only compute people ahead if ticket is still waiting
+              if (tData.status === "WAITING") {
+                try {
+                  const result = await trpc.tickets.getWaitPosition.query({ eventId, ticketId });
+                  setPeopleAhead(result.peopleAhead);
+                } catch (err) {
+                  console.error("Failed to get people ahead count", err);
+                }
+              }
+            }
+          });
+        }
+      }, (err) => {
+        console.error(err);
+        setError("Failed to listen to ticket updates.");
+        setLoading(false);
+      });
+
+      return () => {
+        unsubTicket();
+        if (unsubSession) unsubSession();
+      };
     });
 
     return () => unsubscribe();
-  }, [eventId, ticketId, fetchTicket]);
+  }, [eventId, ticketId]);
 
   if (!eventId || !ticketId) return null;
 
@@ -81,7 +111,7 @@ export default function TicketClient() {
           <div className="bg-[#131127] border border-rose-500/20 p-8 rounded-3xl text-center shadow-2xl">
             <p className="text-rose-400 font-medium mb-4">{error}</p>
             <button
-              onClick={fetchTicket}
+              onClick={() => window.location.reload()}
               className="px-6 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-sm text-slate-300 transition-colors"
             >
               Try Again
@@ -93,30 +123,38 @@ export default function TicketClient() {
               Your Token
             </h2>
             <div className="text-6xl sm:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-br from-cyan-300 via-cyan-400 to-indigo-500 my-6">
-              {ticket.queueData?.displayToken || "--"}
+              {ticket?.queueData?.displayToken || "--"}
             </div>
 
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 text-sm font-medium text-slate-300 mb-8">
               <span className={`w-2 h-2 rounded-full ${
-                ticket.status === 'WAITING' ? 'bg-amber-400' :
-                ticket.status === 'NEXT' ? 'bg-cyan-400' :
-                ticket.status === 'CALLED' ? 'bg-emerald-400' :
+                ticket?.status === 'WAITING' ? 'bg-amber-400' :
+                ticket?.status === 'NEXT' ? 'bg-cyan-400' :
+                ticket?.status === 'CALLED' ? 'bg-emerald-400' :
                 'bg-slate-500'
               }`} />
-              {ticket.status}
+              {ticket?.status}
             </div>
 
-            <p className="text-sm text-slate-400 mb-8">
+            {ticket?.status === "WAITING" && peopleAhead !== null && (
+              <div className="bg-black/20 border border-white/5 rounded-2xl p-6 mb-8 text-left grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-xs text-slate-500 uppercase tracking-wider mb-1">People Ahead</div>
+                  <div className="text-2xl font-bold text-white">{peopleAhead}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500 uppercase tracking-wider mb-1">Est. Wait</div>
+                  <div className="text-2xl font-bold text-white">
+                    {/* Tier 1 fallback estimation based on 8 mins per ticket */}
+                    {peopleAhead > 0 ? `~${peopleAhead * 8}m` : "< 5m"}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <p className="text-sm text-slate-400">
               We&apos;ll update this page when it&apos;s your turn. Keep it open or save the link.
             </p>
-
-            <button
-              onClick={fetchTicket}
-              className="w-full py-4 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-sm font-medium text-slate-300 transition-colors flex items-center justify-center gap-2"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Refresh Status
-            </button>
           </div>
         )}
       </div>

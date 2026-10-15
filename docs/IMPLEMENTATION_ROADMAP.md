@@ -209,12 +209,12 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[x]`
   * *Deliverable*: Transactional logic test.
   * *Acceptance*: Concurrent join requests cannot create duplicate sequence numbers or tokens.
-* [ ] **7.3** Live waiting counts and ticket status.
-  * *Status*: `[ ]`
+* [x] **7.3** Live waiting counts and ticket status.
+  * *Status*: `[x]`
   * *Deliverable*: Firestore aggregation.
   * *Acceptance*: The number of people waiting ahead is accurately derived without $O(N)$ document updates per call.
-* [ ] **7.4** Host dashboard and Call Next action.
-  * *Status*: `[ ]`
+* [x] **7.4** Host dashboard and Call Next action.
+  * *Status*: `[x]`
   * *Deliverable*: Host control interface.
   * *Acceptance*: Host clicking "Call Next" advances the correct oldest waiting ticket.
 * [ ] **7.5** Skip, cancel, complete, and other transitions.
