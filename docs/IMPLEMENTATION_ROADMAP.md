@@ -73,10 +73,10 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[ ]`
   * *Deliverable*: Env configuration template and loading validation.
   * *Acceptance*: `.env.example` documents required keys, and the application safely parses them at startup.
-* [ ] **2.5** Firestore security rules and indexes definition.
-  * *Status*: `[ ]`
-  * *Deliverable*: `firestore.rules` and `firestore.indexes.json`.
-  * *Acceptance*: Security rules define the event-scoped authorization and data access boundaries.
+* [x] **2.5** Firestore security rules and indexes definition.
+  * *Status*: `[x]`
+  * *Deliverable*: `firestore.rules` and `firestore.indexes.json` deployed.
+  * *Acceptance*: Security rules define event-scoped authorization, ticket PII protection, and hybrid comment access. Rules compiled with 0 errors and deployed alongside composite indexes to Firebase project `queueflow-6e2cb` via Firebase CLI. Admin SDK database access verified.
 * [ ] **2.6** Event-scoped host authorization enforcement.
   * *Status*: `[ ]`
   * *Deliverable*: Server-side validation logic.
