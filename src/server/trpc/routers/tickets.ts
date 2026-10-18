@@ -2,7 +2,12 @@ import { z } from "zod";
 import { router, protectedProcedure, hostProcedure } from "../trpc";
 import { TRPCError } from "@trpc/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, type DocumentData, type DocumentReference } from "firebase-admin/firestore";
+import { checkOperatingHours, ensureSession, getSessionDateId } from "@/server/queue/sessions";
+
+const QUEUE_PAUSED_MESSAGE = "The queue is currently paused. Please try again shortly.";
+const QUEUE_ENDED_MESSAGE = "The queue has ended for today.";
+const OUTSIDE_HOURS_MESSAGE = "This event is not accepting queue joins outside its operating hours.";
 
 export const ticketsRouter = router({
   getTicket: protectedProcedure
@@ -97,32 +102,56 @@ export const ticketsRouter = router({
         }
 
         // 2. Determine Session ID (YYYY-MM-DD in event's timezone)
-        const tz = eventData.schedule?.timezone || "UTC";
-        const parts = new Intl.DateTimeFormat("en-US", {
-          timeZone: tz,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).formatToParts(new Date());
+        const now = new Date();
+        const sessionId = getSessionDateId(eventData.schedule?.timezone, now);
 
-        const year = parts.find((p) => p.type === "year")?.value;
-        const month = parts.find((p) => p.type === "month")?.value;
-        const day = parts.find((p) => p.type === "day")?.value;
-        const sessionId = `${year}-${month}-${day}`;
+        // 3. Resolve the Session.
+        // DEC-09 v1: RECURRING events gate joins on operating hours and lazily materialize
+        // today's Session. Other schedule types keep the previous behavior (no creation).
+        let sessionRef: DocumentReference;
+        let sessionData: DocumentData;
+        let isNewSession = false;
 
-        const sessionRef = eventRef.collection("sessions").doc(sessionId);
-        const sessionSnap = await transaction.get(sessionRef);
+        if (eventData.schedule?.type === "RECURRING") {
+          const hours = checkOperatingHours(eventData.schedule, now);
+          if (!hours.open) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: OUTSIDE_HOURS_MESSAGE });
+          }
 
-        if (!sessionSnap.exists || sessionSnap.data()?.status !== "ACTIVE") {
+          ({ sessionRef, sessionData, isNew: isNewSession } = await ensureSession(
+            transaction,
+            eventRef,
+            eventData,
+            sessionId
+          ));
+        } else {
+          sessionRef = eventRef.collection("sessions").doc(sessionId);
+          const sessionSnap = await transaction.get(sessionRef);
+
+          if (!sessionSnap.exists) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "The queue is not currently active for this event today.",
+            });
+          }
+          sessionData = sessionSnap.data()!;
+        }
+
+        // 4. Session status gate
+        if (sessionData.status === "PAUSED") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: QUEUE_PAUSED_MESSAGE });
+        }
+        if (sessionData.status === "ENDED") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: QUEUE_ENDED_MESSAGE });
+        }
+        if (sessionData.status !== "ACTIVE") {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "The queue is not currently active for this event today.",
           });
         }
 
-        const sessionData = sessionSnap.data()!;
-
-        // 3. Prevent Duplicate Tickets
+        // 5. Prevent Duplicate Tickets
         // Firestore transactions allow querying as long as it's done before any writes.
         const ticketsRef = eventRef.collection("tickets");
         const existingTicketsQuery = ticketsRef
@@ -139,7 +168,7 @@ export const ticketsRouter = router({
           });
         }
 
-        // 4. Update Queue State
+        // 6. Update Queue State
         const queueState = sessionData.queueState || {
           nextSequence: 1,
           currentlyServingSequence: 0,
@@ -153,9 +182,14 @@ export const ticketsRouter = router({
           activeWaitingCount: queueState.activeWaitingCount + 1,
         };
 
-        transaction.update(sessionRef, { queueState: updatedQueueState });
+        if (isNewSession) {
+          // `create` fails if the Session already exists, so an existing Session can never be overwritten.
+          transaction.create(sessionRef, { ...sessionData, queueState: updatedQueueState });
+        } else {
+          transaction.update(sessionRef, { queueState: updatedQueueState });
+        }
 
-        // 5. Create Ticket
+        // 7. Create Ticket
         const newTicketRef = ticketsRef.doc();
         const prefix = sessionData.effectiveQueueConfig?.tokenPrefix || "A";
         const displayToken = `${prefix}${nextSequence}`;
@@ -202,18 +236,7 @@ export const ticketsRouter = router({
         }
 
         // 2. Determine Session ID
-        const tz = eventData.schedule?.timezone || "UTC";
-        const parts = new Intl.DateTimeFormat("en-US", {
-          timeZone: tz,
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        }).formatToParts(new Date());
-
-        const year = parts.find((p) => p.type === "year")?.value;
-        const month = parts.find((p) => p.type === "month")?.value;
-        const day = parts.find((p) => p.type === "day")?.value;
-        const sessionId = `${year}-${month}-${day}`;
+        const sessionId = getSessionDateId(eventData.schedule?.timezone);
 
         const sessionRef = eventRef.collection("sessions").doc(sessionId);
         const sessionSnap = await transaction.get(sessionRef);
@@ -279,4 +302,164 @@ export const ticketsRouter = router({
         };
       });
     }),
+
+  cancelTicket: protectedProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const { eventId, ticketId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+      const uid = ctx.user.uid;
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+
+        const ticketRef = eventRef.collection("tickets").doc(ticketId);
+        const ticketSnap = await transaction.get(ticketRef);
+        if (!ticketSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+        }
+        const ticketData = ticketSnap.data()!;
+
+        // Authorization: caller must be ticket owner or event host
+        const isOwner = ticketData.attendee?.userId === uid;
+        const isHost = eventData.hostUserId === uid;
+        if (!isOwner && !isHost) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized to cancel this ticket" });
+        }
+
+        // Idempotent return if already CANCELLED
+        if (ticketData.status === "CANCELLED") {
+          return { ticketId, status: "CANCELLED", alreadyCancelled: true };
+        }
+
+        // Source state guard: only WAITING tickets may be cancelled
+        if (ticketData.status !== "WAITING") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot cancel ticket with status '${ticketData.status}'. Only WAITING tickets can be cancelled.`,
+          });
+        }
+
+        // Firestore transactional invariant: all reads must precede all writes.
+        const sessionRef = ticketData.sessionId
+          ? eventRef.collection("sessions").doc(ticketData.sessionId)
+          : null;
+        const sessionSnap = sessionRef ? await transaction.get(sessionRef) : null;
+
+        // Perform writes:
+        transaction.update(ticketRef, {
+          status: "CANCELLED",
+          resolvedAt: FieldValue.serverTimestamp(),
+        });
+
+        // Decrement activeWaitingCount on Session
+        if (sessionRef && sessionSnap && sessionSnap.exists) {
+          const queueState = sessionSnap.data()?.queueState || {};
+          const currentCount = typeof queueState.activeWaitingCount === "number" ? queueState.activeWaitingCount : 1;
+          transaction.update(sessionRef, {
+            queueState: {
+              ...queueState,
+              activeWaitingCount: Math.max(0, currentCount - 1),
+            },
+          });
+        }
+
+        return { ticketId, status: "CANCELLED" };
+      });
+    }),
+
+  completeTicket: hostProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      return resolveCalledTicket(adminFirestore, input.eventId, input.ticketId, "COMPLETED");
+    }),
+
+  skipTicket: hostProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      return resolveCalledTicket(adminFirestore, input.eventId, input.ticketId, "SKIPPED");
+    }),
+
+  markNoShowTicket: hostProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      return resolveCalledTicket(adminFirestore, input.eventId, input.ticketId, "NO_SHOW");
+    }),
 });
+
+/**
+ * Shared transactional helper to resolve a CALLED ticket as COMPLETED, SKIPPED, or NO_SHOW.
+ * Enforces:
+ * - Ticket must be currently in 'CALLED' state.
+ * - Sets 'status' and 'resolvedAt'.
+ * - Sets 'Session.queueState.currentlyServingSequence = 0' (station vacant, ready for next call).
+ * - Leaves 'activeWaitingCount' unchanged (it was already decremented by callNext).
+ * - Idempotently returns if the ticket is already in the target terminal state.
+ */
+async function resolveCalledTicket(
+  adminFirestore: FirebaseFirestore.Firestore,
+  eventId: string,
+  ticketId: string,
+  targetStatus: "COMPLETED" | "SKIPPED" | "NO_SHOW"
+) {
+  return await adminFirestore.runTransaction(async (transaction) => {
+    const eventRef = adminFirestore.collection("events").doc(eventId);
+    const eventSnap = await transaction.get(eventRef);
+    if (!eventSnap.exists) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+    }
+
+    const ticketRef = eventRef.collection("tickets").doc(ticketId);
+    const ticketSnap = await transaction.get(ticketRef);
+    if (!ticketSnap.exists) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+    }
+    const ticketData = ticketSnap.data()!;
+
+    // Idempotent return if already in target state
+    if (ticketData.status === targetStatus) {
+      return { ticketId, status: targetStatus, alreadyResolved: true };
+    }
+
+    // Source state guard: only CALLED tickets can be resolved
+    if (ticketData.status !== "CALLED") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `Cannot transition ticket from status '${ticketData.status}' to '${targetStatus}'. Only CALLED tickets can be resolved.`,
+      });
+    }
+
+    // Firestore transactional invariant: all reads must precede all writes.
+    const sessionRef = ticketData.sessionId
+      ? eventRef.collection("sessions").doc(ticketData.sessionId)
+      : null;
+    const sessionSnap = sessionRef ? await transaction.get(sessionRef) : null;
+
+    // Perform writes:
+    transaction.update(ticketRef, {
+      status: targetStatus,
+      resolvedAt: FieldValue.serverTimestamp(),
+    });
+
+    // Update Session: currentlyServingSequence becomes 0
+    if (sessionRef && sessionSnap && sessionSnap.exists) {
+      const queueState = sessionSnap.data()?.queueState || {};
+      transaction.update(sessionRef, {
+        queueState: {
+          ...queueState,
+          currentlyServingSequence: 0,
+        },
+      });
+    }
+
+    return { ticketId, status: targetStatus };
+  });
+}

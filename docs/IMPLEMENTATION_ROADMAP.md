@@ -153,12 +153,13 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Unauthenticated users attempting to access host dashboards are redirected to login.
 
 ## Phase 5 — Event creation and host management
-* [ ] **5.1** Event creation and editing.
-  * *Status*: `[ ]`
+* [~] **5.1** Event creation and editing.
+  * *Status*: `[~]` Creation implemented and verified; editing not started.
   * *Deliverable*: Host event forms.
   * *Acceptance*: A host can save a new event to Firestore and update its details.
-* [ ] **5.2** Event categories, descriptions, location, images, and operating details.
-  * *Status*: `[ ]`
+  * *Evidence (creation)*: `events.create` protected tRPC mutation (`src/server/trpc/routers/events.ts`) writes via Admin SDK with `hostUserId` derived from the verified ID token; form at `/host/new` linked from `/events`. 12 new Vitest tests (42/42 passing in `tests/`), typecheck/lint/build pass. Verified in a real browser against `queueflow-6e2cb`: event created, present in Firestore, listed by `/api/v1/events`, rendered on `/events` and `/events/[eventId]`, host dashboard opens for creator; unauthenticated/invalid-token calls return 401; a client-supplied `hostUserId`/`status` is ignored. See DEC-09, DEC-10, DEC-11, DEC-12.
+* [~] **5.2** Event categories, descriptions, location, images, and operating details.
+  * *Status*: `[~]` Title, description, category, place name/address, and timezone mapped; images (5.5), lat/lng (6.2) and operating-hours rules not started.
   * *Deliverable*: Event schema fields.
   * *Acceptance*: Form inputs correctly map to the data model fields.
 * [ ] **5.3** Custom intake questions with text fields and dropdowns.
@@ -205,6 +206,7 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[x]`
   * *Deliverable*: Atomic token assignment.
   * *Acceptance*: A ticket is issued with an incremented token sequence (e.g., `#A-12`).
+  * *Evidence (Session v1, DEC-09)*: Lazy per-day Session creation inside the join transaction (`ensureSession`), operating-hours gating, distinct paused/ended/outside-hours errors. 77/77 Vitest tests in `tests/` pass (35 new: session helpers, first join, no sequence reset, outside-hours, non-operating day, closed exception, paused, ended, concurrent first joins). Real Firebase E2E on `queueflow-6e2cb` (existing event, no manual Firestore writes): first join auto-created the Session and received `A1`; second join received `A2`; Session `nextSequence` 2 → 3 with `createdAt` unchanged; host dashboard showed both waiting tickets in realtime. Real E2E surfaced and fixed missing index BLK-04. Outside-hours rejection is covered by unit tests only (the existing event has empty rules, so no real-Firebase outside-hours run).
 * [x] **7.2** Concurrency-safe ticket allocation.
   * *Status*: `[x]`
   * *Deliverable*: Transactional logic test.
@@ -217,10 +219,17 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[x]`
   * *Deliverable*: Host control interface.
   * *Acceptance*: Host clicking "Call Next" advances the correct oldest waiting ticket.
-* [ ] **7.5** Skip, cancel, complete, and other transitions.
-  * *Status*: `[?]` (Pending DEC-02, DEC-05, DEC-07)
+  * *Evidence (Session v1)*: Real E2E: host "Call Next Ticket" called `A1` (oldest), Session `currentlyServingSequence` 0 → 1, `activeWaitingCount` 2 → 1; guest A's ticket page showed CALLED in realtime; `A2` stayed WAITING; the dashboard called-ticket listener ran with no `failed-precondition` (BLK-03 index deployed).
+* [x] **7.5** Skip, cancel, complete, and other transitions.
+  * *Status*: `[x]`
   * *Deliverable*: Queue mutation endpoints.
   * *Acceptance*: Tickets correctly transition states based on resolved policies.
+  * *Evidence (Task 7.5 v1, owner-approved decisions)*:
+    - Implemented transactional mutations in `src/server/trpc/routers/tickets.ts`: `cancelTicket` (attendee own WAITING or host any WAITING; decrements Session `activeWaitingCount`), `completeTicket` (host only, CALLED -> COMPLETED, resets Session `currentlyServingSequence = 0`), `skipTicket` (host only, CALLED -> SKIPPED, resets `currentlyServingSequence = 0`), `markNoShowTicket` (host only, CALLED -> NO_SHOW, resets `currentlyServingSequence = 0`). All mutations enforce all reads before writes for Firestore transactional safety, check expected source states, and handle repeat requests idempotently.
+    - Attendee UI (`src/app/ticket/[eventId]/[ticketId]/TicketClient.tsx`): Cancel button strictly visible while WAITING; confirmation dialog before cancellation; distinct realtime presentation and banners for COMPLETED, CANCELLED, SKIPPED, and NO_SHOW.
+    - Host UI (`src/app/host/[eventId]/HostDashboardClient.tsx`): Complete, Skip, and No-Show action buttons in Currently Serving card; station renders vacant when `currentlyServingSequence === 0`; inline cancel button on waiting list rows with confirmation.
+    - Tests: 16 new automated tests in `tests/server/trpc/routers/tickets.lifecycle.test.ts` (93/93 suite pass).
+    - Real Firebase E2E (`queueflow-6e2cb`): Full automated Puppeteer lifecycle run verified: host completed A1, called next A2, skipped A2, called next A3, marked A3 as NO_SHOW, host cancelled waiting A4 from waiting list, attendee cancelled waiting A5 via modal confirmation. All 5 tickets preserved in Firestore with `resolvedAt`, `currentlyServingSequence === 0`, `activeWaitingCount === 0`.
 * [ ] **7.6** Guest ticket status and recovery.
   * *Status*: `[?]` (Pending DEC-02)
   * *Deliverable*: Recovery flow.
@@ -410,10 +419,16 @@ These pending policy choices must be addressed by the user before related tasks 
 * **[?] DEC-02**: Guest ticket transfer and recovery behavior.
 * **[?] DEC-03**: Guest eligibility to comment and rate.
 * **[?] DEC-04**: Appointment cancellation, rescheduling, and early check-in logic.
-* **[?] DEC-05**: Ticket cancellation, missed-call grace period, and event cancellation impacts.
+* **[x] DEC-05 (Resolved for Live Queue v1 — owner-approved)**: Ticket cancellation & terminal states. Attendee can cancel their own WAITING ticket; host can cancel any WAITING ticket. Neither can cancel CALLED tickets (must be resolved via Complete, Skip, or No-Show). CANCELLED, COMPLETED, SKIPPED, and NO_SHOW are terminal in v1 (no grace periods or reinstatement). Tickets are preserved with `resolvedAt`. Appointment cancellation deferred to Phase 8.
 * **[?] DEC-06**: Chatbot placement in the UI.
-* **[?] DEC-07**: No-show and multi-queue policies.
+* **[x] DEC-07 (Resolved for Live Queue v1 — owner-approved)**: SKIPPED vs NO_SHOW. Both states are kept distinct: SKIPPED = host deliberately skips called ticket; NO_SHOW = visitor called but did not appear. Resolving a CALLED ticket sets `Session.queueState.currentlyServingSequence = 0`. Token ordering remains immutable. Multi-queue policy deferred.
 * **[?] DEC-08**: Instructor-Verification Flag: Whether every casual walk-in attendee must be forced through an SMS OTP gateway.
+* **[x] DEC-09 (Session v1, narrow scope — owner-approved)**: Session creation/activation. Resolved for `RECURRING` live-queue events only: (A) the Session `sessions/{YYYY-MM-DD}` (date in the event timezone) is created lazily on the first valid walk-in join, inside the join transaction, via `ensureSession` (`src/server/queue/sessions.ts`); it never overwrites an existing Session or resets `nextSequence`; (B) empty `schedule.rules` = no operating-hours restriction; (C) outside operating hours / non-operating day / closed exception the join is rejected with no Session created and no Event or ticket state changed. Distinct `PRECONDITION_FAILED` messages for paused, ended and outside-hours. **Still unresolved (not decided, not implemented)**: ONE_TIME event session-date semantics; appointment session behavior; automatic session ending; a closed-to-new-joins state; ticket handling at closing; ticket cancellation / expiry / no-show policy (DEC-05, DEC-07); host "Open Queue" UI; whether PAUSED/ENDED should also gate appointments. **Assumption needing owner confirmation**: `schedule.rules[].dayOfWeek` uses JS numbering (0 = Sunday … 6 = Saturday; 7 is also accepted as Sunday) because the docs do not specify it; nothing writes rules yet.
+* **[?] DEC-10**: Host eligibility for `events.create`. Architecture §4.2 requires verified hosts (email + phone OTP), but tasks 4.1/4.3/4.4 are not built. Interim owner decision: any Firebase-authenticated user (including anonymous) may create events via `protectedProcedure`; verified-identity gating is deferred and must be added when 4.3/4.4 land.
+* **[?] DEC-11**: `hostDisplayName` source. Data model says copy from the host profile (4.7, not built). Interim owner decision: required form field stored by `events.create`.
+* **[?] DEC-12**: Event `schedule` and queue-config defaults at creation. Interim owner decision: `schedule = { type: RECURRING, timezone, rules: [], exceptions: [] }`; `defaultQueueConfig = { tokenPrefix: "A", startingSequence: 1, defaultServiceTimeMins: 8 }` (8 min per architecture §7.2); `capacity` and `gracePeriodMins` omitted (DEC-05); only `LIVE_QUEUE` mode is creatable (appointment settings depend on DEC-04 and Phase 8); new events are `ACTIVE` (journey 2.1 "event is live").
+* **[x] BLK-03 (resolved)**: Host dashboard "called tickets" listener (`sessionId ==`, `status ==`, `orderBy calledAt desc` on `events/{id}/tickets`) needed composite index `(sessionId ASC, status ASC, calledAt DESC)`. Added to `firestore.indexes.json` and deployed to `queueflow-6e2cb`; confirmed queryable.
+* **[x] BLK-04 (resolved, found during Session v1 E2E)**: `tickets.joinQueue`'s existing duplicate-ticket check (`attendee.userId ==`, `sessionId ==`, `status in [WAITING, NEXT]`) failed on real Firestore with `FAILED_PRECONDITION` (missing composite index). Added `(attendee.userId ASC, sessionId ASC, status ASC)` on `tickets` (COLLECTION scope) to `firestore.indexes.json` and deployed it. Not in the originally approved index list; it adds no behavior and is required for any join to work.
 * **[?] SEC-01**: Dev-dependency vulnerability: `braces@3.0.3` (high severity) via `eslint-config-next@16.4.0`. Production dependencies have 0 vulnerabilities (`npm audit --omit=dev`). Awaiting upstream Next.js / ESLint patch; breaking downgrades rejected.
 * **[!] BLK-01 (REQ-20)**: Crystal Reports environment and required deliverable expectations are pending instructor clarification. CSV/JSON export alone is not sufficient evidence.
 * **[!] BLK-02 (REQ-01 / Task 1.2)**: Headless CLI diagram export tooling (e.g., Draw.io CLI / headless mxGraph renderer) is not available in the headless Linux environment. `database/erd/queueflow-erd.drawio` is fully reconciled and well-formed XML; binary PDF re-export (`database/erd/queueflow_erd.drawio.pdf`) requires opening the `.drawio` file in diagrams.net / Draw.io desktop and selecting File > Export as > PDF.

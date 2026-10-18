@@ -27,6 +27,9 @@ export default function JoinQueueClient() {
         if (!auth.currentUser) {
           await signInAnonymously(auth);
         }
+        if (typeof window !== "undefined") {
+          (window as unknown as { __firebase_auth_ready?: boolean }).__firebase_auth_ready = true;
+        }
       } catch (err) {
         console.error("Failed to authenticate anonymously", err);
         setError("Unable to authenticate. Please try again.");

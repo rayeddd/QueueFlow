@@ -1,0 +1,219 @@
+/**
+ * Minimal in-memory Firestore double for transaction tests.
+ *
+ * It implements just what the QueueFlow queue procedures use and, crucially,
+ * emulates Firestore's optimistic concurrency: a transaction records the version of
+ * every document it reads and, at commit, retries its callback if any of them changed.
+ * It also enforces the real constraints that matter here:
+ *   - `update()` on a missing document fails (NOT_FOUND)
+ *   - `create()` on an existing document fails (ALREADY_EXISTS)
+ */
+
+type DocData = Record<string, unknown>;
+
+interface StoredDoc {
+  data: DocData;
+  version: number;
+}
+
+export class FakeDocRef {
+  constructor(
+    readonly db: FakeFirestore,
+    readonly path: string
+  ) {}
+
+  get id(): string {
+    return this.path.split("/").pop()!;
+  }
+
+  collection(name: string): FakeCollection {
+    return new FakeCollection(this.db, `${this.path}/${name}`);
+  }
+
+  async get(): Promise<FakeDocSnapshot> {
+    const stored = this.db.docs.get(this.path);
+    return {
+      exists: stored !== undefined,
+      id: this.id,
+      ref: this,
+      data: () => (stored ? structuredCloneSafe(stored.data) : undefined),
+    };
+  }
+}
+
+interface Filter {
+  field: string;
+  op: "==" | "in";
+  value: unknown;
+}
+
+function getField(data: DocData, field: string): unknown {
+  return field.split(".").reduce<unknown>((acc, key) => {
+    if (acc && typeof acc === "object") return (acc as DocData)[key];
+    return undefined;
+  }, data);
+}
+
+export class FakeQuery {
+  constructor(
+    readonly db: FakeFirestore,
+    readonly collectionPath: string,
+    readonly filters: Filter[] = [],
+    readonly limitCount: number | null = null
+  ) {}
+
+  where(field: string, op: "==" | "in", value: unknown): FakeQuery {
+    return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount);
+  }
+
+  limit(n: number): FakeQuery {
+    return new FakeQuery(this.db, this.collectionPath, this.filters, n);
+  }
+}
+
+export class FakeCollection extends FakeQuery {
+  constructor(db: FakeFirestore, path: string) {
+    super(db, path);
+  }
+
+  doc(id?: string): FakeDocRef {
+    return new FakeDocRef(this.db, `${this.collectionPath}/${id ?? this.db.nextId()}`);
+  }
+}
+
+export interface FakeDocSnapshot {
+  exists: boolean;
+  id: string;
+  ref: FakeDocRef;
+  data: () => DocData | undefined;
+}
+
+type PendingWrite =
+  | { kind: "create"; ref: FakeDocRef; data: DocData }
+  | { kind: "set"; ref: FakeDocRef; data: DocData }
+  | { kind: "update"; ref: FakeDocRef; data: DocData };
+
+export class FakeTransaction {
+  private reads = new Map<string, number>();
+  private writes: PendingWrite[] = [];
+
+  constructor(private readonly db: FakeFirestore) {}
+
+  async get(target: FakeDocRef): Promise<FakeDocSnapshot>;
+  async get(target: FakeQuery): Promise<{ empty: boolean; docs: FakeDocSnapshot[] }>;
+  async get(target: FakeDocRef | FakeQuery) {
+    // Yield so that concurrently started transactions interleave their reads.
+    await Promise.resolve();
+
+    if (target instanceof FakeDocRef) {
+      const stored = this.db.docs.get(target.path);
+      this.reads.set(target.path, stored?.version ?? 0);
+      return this.snapshot(target, stored);
+    }
+
+    const prefix = `${target.collectionPath}/`;
+    const docs: FakeDocSnapshot[] = [];
+    for (const [path, stored] of this.db.docs) {
+      if (!path.startsWith(prefix) || path.slice(prefix.length).includes("/")) continue;
+      const matches = target.filters.every(({ field, op, value }) => {
+        const actual = getField(stored.data, field);
+        return op === "==" ? actual === value : Array.isArray(value) && value.includes(actual);
+      });
+      if (matches) docs.push(this.snapshot(new FakeDocRef(this.db, path), stored));
+      if (target.limitCount !== null && docs.length >= target.limitCount) break;
+    }
+    return { empty: docs.length === 0, docs };
+  }
+
+  create(ref: FakeDocRef, data: DocData) {
+    this.writes.push({ kind: "create", ref, data });
+    return this;
+  }
+
+  set(ref: FakeDocRef, data: DocData) {
+    this.writes.push({ kind: "set", ref, data });
+    return this;
+  }
+
+  update(ref: FakeDocRef, data: DocData) {
+    this.writes.push({ kind: "update", ref, data });
+    return this;
+  }
+
+  /** Returns false when a document read by this transaction changed (caller retries). */
+  tryCommit(): boolean {
+    for (const [path, version] of this.reads) {
+      if ((this.db.docs.get(path)?.version ?? 0) !== version) return false;
+    }
+
+    // Validate every write before applying any, so a failure leaves state untouched.
+    for (const write of this.writes) {
+      const exists = this.db.docs.has(write.ref.path);
+      if (write.kind === "create" && exists) throw new Error(`ALREADY_EXISTS: ${write.ref.path}`);
+      if (write.kind === "update" && !exists) throw new Error(`NOT_FOUND: ${write.ref.path}`);
+    }
+
+    for (const write of this.writes) {
+      const existing = this.db.docs.get(write.ref.path);
+      const data = write.kind === "update" ? { ...existing!.data, ...write.data } : { ...write.data };
+      if (write.kind === "create") this.db.createdPaths.push(write.ref.path);
+      this.db.docs.set(write.ref.path, { data, version: (existing?.version ?? 0) + 1 });
+    }
+    return true;
+  }
+
+  private snapshot(ref: FakeDocRef, stored: StoredDoc | undefined): FakeDocSnapshot {
+    return {
+      exists: stored !== undefined,
+      id: ref.id,
+      ref,
+      data: () => (stored ? structuredCloneSafe(stored.data) : undefined),
+    };
+  }
+}
+
+// Firestore sentinels (FieldValue.serverTimestamp()) are class instances; keep them by reference.
+function structuredCloneSafe(data: DocData): DocData {
+  return { ...data };
+}
+
+export class FakeFirestore {
+  docs = new Map<string, StoredDoc>();
+  /** Paths written via `transaction.create`, in order. */
+  createdPaths: string[] = [];
+  /** Number of times a transaction callback had to be retried because of a conflict. */
+  retries = 0;
+  private idCounter = 0;
+
+  nextId(): string {
+    return `auto-id-${++this.idCounter}`;
+  }
+
+  collection(path: string): FakeCollection {
+    return new FakeCollection(this, path);
+  }
+
+  seed(path: string, data: DocData): void {
+    this.docs.set(path, { data, version: 1 });
+  }
+
+  getData(path: string): DocData | undefined {
+    return this.docs.get(path)?.data;
+  }
+
+  /** Paths of documents directly inside a collection. */
+  listPaths(collectionPath: string): string[] {
+    const prefix = `${collectionPath}/`;
+    return [...this.docs.keys()].filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes("/"));
+  }
+
+  async runTransaction<T>(fn: (tx: FakeTransaction) => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const tx = new FakeTransaction(this);
+      const result = await fn(tx);
+      if (tx.tryCommit()) return result;
+      this.retries++;
+    }
+    throw new Error("Transaction exceeded retry limit");
+  }
+}

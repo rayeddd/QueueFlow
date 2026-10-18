@@ -2,9 +2,11 @@ import "server-only";
 import { router, publicProcedure, protectedProcedure, hostProcedure } from "./trpc";
 import { z } from "zod";
 import { ticketsRouter } from "./routers/tickets";
+import { eventsRouter } from "./routers/events";
 
 export const appRouter = router({
   tickets: ticketsRouter,
+  events: eventsRouter,
   healthCheck: publicProcedure.query(() => {
     return { status: "ok" };
   }),

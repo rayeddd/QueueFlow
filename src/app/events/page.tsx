@@ -76,6 +76,12 @@ export default function EventsDiscovery() {
             <span className="text-cyan-400">Discover</span>
             <span className="text-slate-400 hover:text-white transition-colors cursor-pointer">My Tickets</span>
           </nav>
+          <Link
+            href="/host/new"
+            className="text-sm font-semibold text-white bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 px-4 py-2 rounded-xl transition-all shadow-lg shadow-cyan-900/20"
+          >
+            Create Event
+          </Link>
         </div>
       </header>
 
