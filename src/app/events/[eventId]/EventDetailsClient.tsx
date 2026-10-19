@@ -3,8 +3,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChevronLeft, MapPin, Users, Calendar, AlertCircle, Loader2 } from "lucide-react";
+import { ChevronLeft, MapPin, Users, Calendar, AlertCircle, Loader2, Ticket } from "lucide-react";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+import { getFirebaseClient } from "@/lib/firebase/client";
+import { onAuthStateChanged } from "firebase/auth";
+import { trpc } from "@/lib/trpc/client";
+import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
 
 interface Event {
   id: string;
@@ -32,6 +36,40 @@ export default function EventDetailsClient() {
   const [event, setEvent] = useState<Event | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activeTicket, setActiveTicket] = useState<{
+    ticketId: string;
+    displayToken: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!eventId) return;
+
+    const { auth } = getFirebaseClient();
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        setActiveTicket(null);
+        return;
+      }
+
+      try {
+        const active = await trpc.tickets.getMyActiveTicket.query({ eventId });
+        if (active) {
+          setActiveTicket({
+            ticketId: active.ticketId,
+            displayToken: active.displayToken,
+          });
+          saveActiveTicketPointer(eventId, active.ticketId, active.displayToken || undefined);
+        } else {
+          setActiveTicket(null);
+          clearActiveTicketPointer(eventId);
+        }
+      } catch (err) {
+        console.error("Failed to check active ticket on event details", err);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [eventId]);
 
   useEffect(() => {
     async function fetchEvent() {
@@ -194,7 +232,20 @@ export default function EventDetailsClient() {
                     )}
                   </div>
 
-                  {event.supportedModes?.includes("LIVE_QUEUE") ? (
+                  {activeTicket ? (
+                    <div className="flex flex-col gap-2">
+                      <Link
+                        href={`/ticket/${eventId}/${activeTicket.ticketId}`}
+                        className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 border border-emerald-500/30 rounded-xl text-sm font-bold text-white transition-all shadow-lg shadow-emerald-950/20 flex items-center justify-center gap-2"
+                      >
+                        <Ticket className="w-4 h-4" />
+                        View Active Ticket {activeTicket.displayToken ? `(${activeTicket.displayToken})` : ""}
+                      </Link>
+                      <p className="text-[11px] text-center text-emerald-400/80 mt-1">
+                        You currently hold an active ticket in this queue.
+                      </p>
+                    </div>
+                  ) : event.supportedModes?.includes("LIVE_QUEUE") ? (
                     <Link
                       href={`/join/${eventId}`}
                       className="w-full py-3 px-4 bg-cyan-600 hover:bg-cyan-500 border border-cyan-500 rounded-xl text-sm font-bold text-white transition-colors flex items-center justify-center gap-2"
@@ -209,11 +260,13 @@ export default function EventDetailsClient() {
                       Action Coming Soon
                     </button>
                   )}
-                  <p className="text-[11px] text-center text-slate-500 mt-3">
-                    {event.supportedModes?.includes("LIVE_QUEUE")
-                      ? "Join the live queue from your device instantly."
-                      : "Booking will be available in the next milestone."}
-                  </p>
+                  {!activeTicket && (
+                    <p className="text-[11px] text-center text-slate-500 mt-3">
+                      {event.supportedModes?.includes("LIVE_QUEUE")
+                        ? "Join the live queue from your device instantly."
+                        : "Booking will be available in the next milestone."}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>

@@ -38,6 +38,53 @@ export const ticketsRouter = router({
       };
     }),
 
+  getMyActiveTicket: protectedProcedure
+    .input(z.object({ eventId: z.string().min(1) }))
+    .query(async ({ ctx, input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      const uid = ctx.user.uid;
+
+      // 1. Fetch Event to resolve authoritative timezone and validate existence
+      const eventRef = adminFirestore.collection("events").doc(input.eventId);
+      const eventSnap = await eventRef.get();
+
+      if (!eventSnap.exists) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+      }
+
+      const eventData = eventSnap.data()!;
+
+      // 2. Authoritative date-resolution for current session in event timezone
+      const sessionId = getSessionDateId(eventData.schedule?.timezone);
+
+      // 3. Query caller's active tickets for this session
+      // Active states are strictly WAITING, NEXT, and CALLED
+      const ticketsRef = eventRef.collection("tickets");
+      const activeTicketsSnap = await ticketsRef
+        .where("attendee.userId", "==", uid)
+        .where("sessionId", "==", sessionId)
+        .where("status", "in", ["WAITING", "NEXT", "CALLED"])
+        .limit(1)
+        .get();
+
+      if (activeTicketsSnap.empty) {
+        return null;
+      }
+
+      const ticketDoc = activeTicketsSnap.docs[0];
+      const ticketData = ticketDoc.data();
+
+      return {
+        ticketId: ticketDoc.id,
+        eventId: input.eventId,
+        sessionId: ticketData.sessionId,
+        status: ticketData.status as "WAITING" | "NEXT" | "CALLED",
+        displayToken: ticketData.queueData?.displayToken || null,
+        tokenSequence: ticketData.queueData?.tokenSequence || null,
+        createdAt: ticketData.createdAt?.toDate ? ticketData.createdAt.toDate().toISOString() : null,
+      };
+    }),
+
   getWaitPosition: protectedProcedure
     .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
@@ -157,7 +204,7 @@ export const ticketsRouter = router({
         const existingTicketsQuery = ticketsRef
           .where("attendee.userId", "==", uid)
           .where("sessionId", "==", sessionId)
-          .where("status", "in", ["WAITING", "NEXT"])
+          .where("status", "in", ["WAITING", "NEXT", "CALLED"])
           .limit(1);
 
         const existingTicketsSnap = await transaction.get(existingTicketsQuery);

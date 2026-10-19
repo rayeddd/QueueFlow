@@ -9,6 +9,7 @@ import { doc, onSnapshot } from "firebase/firestore";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { trpc } from "@/lib/trpc/client";
 import { onAuthStateChanged } from "firebase/auth";
+import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
 
 export default function TicketClient() {
   const params = useParams<{ eventId: string; ticketId: string }>();
@@ -64,6 +65,13 @@ export default function TicketClient() {
           setError(null);
           setTicket({ id: snap.id, ...tData });
           setLoading(false);
+
+          // Task 7.6A: Maintain active ticket navigation pointer
+          if (["WAITING", "NEXT", "CALLED"].includes(tData.status)) {
+            saveActiveTicketPointer(eventId, snap.id, tData.queueData?.displayToken);
+          } else if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW"].includes(tData.status)) {
+            clearActiveTicketPointer(eventId);
+          }
 
           // If ticket has a sessionId, subscribe to the session
           if (tData.sessionId && !unsubSession) {

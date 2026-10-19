@@ -231,9 +231,11 @@ This document is the single source of truth for implementation progress and what
     - Tests: 16 new automated tests in `tests/server/trpc/routers/tickets.lifecycle.test.ts` (93/93 suite pass).
     - Real Firebase E2E (`queueflow-6e2cb`): Full automated Puppeteer lifecycle run verified: host completed A1, called next A2, skipped A2, called next A3, marked A3 as NO_SHOW, host cancelled waiting A4 from waiting list, attendee cancelled waiting A5 via modal confirmation. All 5 tickets preserved in Firestore with `resolvedAt`, `currentlyServingSequence === 0`, `activeWaitingCount === 0`.
 * [ ] **7.6** Guest ticket status and recovery.
-  * *Status*: `[?]` (Pending DEC-02)
-  * *Deliverable*: Recovery flow.
-  * *Acceptance*: Implemented after product decision.
+  * **7.6A** Same-session / same-browser guest ticket continuity: `[x]`
+    * *Deliverable*: Authoritative active ticket detection and same-browser navigation continuity.
+    * *Acceptance*: Attendees with active tickets (`WAITING`, `NEXT`, `CALLED`) for the current session are authoritatively detected via `tickets.getMyActiveTicket`; join flow presents "View My Ticket" instead of duplicate join; event details CTA dynamically links to active ticket; local storage strictly serves as an untrusted client UX hint; terminal tickets (`COMPLETED`, `CANCELLED`, `SKIPPED`, `NO_SHOW`) clear active navigation pointer and permit rejoining; duplicate joins remain transactionally rejected; unauthorized access returns no ticket info.
+    * *Evidence*: 16 focused tests in `tests/server/trpc/routers/tickets.continuity.test.ts` and 7 tests in `tests/client/tickets-storage.test.ts` (116/116 full test suite pass). Typecheck (`tsc --noEmit`), lint (`eslint`), and Next.js build pass cleanly.
+  * **7.6B** Cross-device / cleared-session ticket recovery: `[?]` (Pending cross-device recovery design & instructor confirmation)
 
 ## Phase 8 — Appointments
 * [ ] **8.1** Datepicker and available-slot selection.

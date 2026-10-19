@@ -69,6 +69,28 @@ export class FakeQuery {
   limit(n: number): FakeQuery {
     return new FakeQuery(this.db, this.collectionPath, this.filters, n);
   }
+
+  async get(): Promise<{ empty: boolean; docs: FakeDocSnapshot[] }> {
+    const prefix = `${this.collectionPath}/`;
+    const docs: FakeDocSnapshot[] = [];
+    for (const [path, stored] of this.db.docs) {
+      if (!path.startsWith(prefix) || path.slice(prefix.length).includes("/")) continue;
+      const matches = this.filters.every(({ field, op, value }) => {
+        const actual = getField(stored.data, field);
+        return op === "==" ? actual === value : Array.isArray(value) && value.includes(actual);
+      });
+      if (matches) {
+        docs.push({
+          exists: true,
+          id: path.slice(path.lastIndexOf("/") + 1),
+          ref: new FakeDocRef(this.db, path),
+          data: () => structuredCloneSafe(stored.data),
+        });
+      }
+      if (this.limitCount !== null && docs.length >= this.limitCount) break;
+    }
+    return { empty: docs.length === 0, docs };
+  }
 }
 
 export class FakeCollection extends FakeQuery {
