@@ -239,6 +239,16 @@ This document is the single source of truth for implementation progress and what
     * *Acceptance*: Attendees with active tickets (`WAITING`, `NEXT`, `CALLED`) for the current session are authoritatively detected via `tickets.getMyActiveTicket`; join flow presents "View My Ticket" instead of duplicate join; event details CTA dynamically links to active ticket; local storage strictly serves as an untrusted client UX hint; terminal tickets (`COMPLETED`, `CANCELLED`, `SKIPPED`, `NO_SHOW`) clear active navigation pointer and permit rejoining; duplicate joins remain transactionally rejected; unauthorized access returns no ticket info.
     * *Evidence*: 16 focused tests in `tests/server/trpc/routers/tickets.continuity.test.ts` and 7 tests in `tests/client/tickets-storage.test.ts` (116/116 full test suite pass). Typecheck (`tsc --noEmit`), lint (`eslint`), and Next.js build pass cleanly.
   * **7.6B** Cross-device / cleared-session ticket recovery: `[?]` (Pending cross-device recovery design & instructor confirmation)
+* [x] **7.7** Live Queue Attendee Experience & Ticket Detail Realtime View.
+  * *Status*: `[x]`
+  * *Deliverable*: Mobile-first attendee Live Queue & Ticket Detail screen (`/ticket/[eventId]/[ticketId]`).
+  * *Acceptance*: Realtime listeners for ticket, session, and event metadata; high-contrast readable ticket token (#A-12); status-specific experiences for all active (`WAITING`, `NEXT`, `CALLED`) and terminal (`COMPLETED`, `SKIPPED`, `NO_SHOW`, `CANCELLED`) states; derived people-ahead count without static persistence; currently serving display with vacant standby state; grounded estimated wait time fallback; attendee cancellation with confirmation strictly during WAITING; audio and haptic chime on transition to CALLED; active-ticket navigation pointer preservation and terminal cleanup; polished mobile loading skeleton and error states; full test coverage across all 16 specified requirements.
+  * *Evidence*: 18 automated tests in `tests/client/ticket-detail.test.tsx` (143/143 full test suite pass). Realtime listener integration in `TicketClient.tsx` and modular presentation in `TicketView.tsx`. Typecheck (`tsc --noEmit`), lint (`npm run lint`), build (`npm run build`), and git diff check pass cleanly.
+* [x] **7.8** Host Hub Navigation & Unified My Activity.
+  * *Status*: `[x]`
+  * *Deliverable*: Host Hub (`/host`), Unified My Activity (`/activity`), Profile (`/profile`), and target BottomNav IA.
+  * *Acceptance*: Host Hub lists authorized events owned by caller with Manage CTAs; My Activity unifies Active Tickets, Upcoming Appointments, and History without mutually exclusive host/attendee roles; server-side queries (`events.listHosted` and `tickets.getMyTickets`) enforce strict authorization isolation; BottomNav implements the 4 target tabs (`Discover`, `My Activity`, `Host Hub`, `Profile`) with correct nested route active states.
+  * *Evidence*: 19 automated tests in `tests/client/host-hub-activity.test.tsx` (162/162 full test suite pass). `tsc --noEmit`, `npm run lint`, `npm run build`, and `git diff --check` all pass cleanly.
 
 ## Phase 8 — Appointments
 * [ ] **8.1** Datepicker and available-slot selection.

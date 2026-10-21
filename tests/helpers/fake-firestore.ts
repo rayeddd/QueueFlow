@@ -26,6 +26,11 @@ export class FakeDocRef {
     return this.path.split("/").pop()!;
   }
 
+  get parent(): FakeCollection {
+    const parentPath = this.path.slice(0, this.path.lastIndexOf("/"));
+    return new FakeCollection(this.db, parentPath);
+  }
+
   collection(name: string): FakeCollection {
     return new FakeCollection(this.db, `${this.path}/${name}`);
   }
@@ -39,11 +44,16 @@ export class FakeDocRef {
       data: () => (stored ? structuredCloneSafe(stored.data) : undefined),
     };
   }
+
+  async set(data: DocData): Promise<void> {
+    const existing = this.db.docs.get(this.path);
+    this.db.docs.set(this.path, { data: { ...data }, version: (existing?.version ?? 0) + 1 });
+  }
 }
 
 interface Filter {
   field: string;
-  op: "==" | "in";
+  op: "==" | "in" | "<" | "<=" | ">" | ">=";
   value: unknown;
 }
 
@@ -62,12 +72,23 @@ export class FakeQuery {
     readonly limitCount: number | null = null
   ) {}
 
-  where(field: string, op: "==" | "in", value: unknown): FakeQuery {
+  where(field: string, op: "==" | "in" | "<" | "<=" | ">" | ">=", value: unknown): FakeQuery {
     return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount);
   }
 
   limit(n: number): FakeQuery {
     return new FakeQuery(this.db, this.collectionPath, this.filters, n);
+  }
+
+  count(): { get: () => Promise<{ data: () => { count: number } }> } {
+    return {
+      get: async () => {
+        const snap = await this.get();
+        return {
+          data: () => ({ count: snap.docs.length }),
+        };
+      },
+    };
   }
 
   async get(): Promise<{ empty: boolean; docs: FakeDocSnapshot[] }> {
@@ -77,7 +98,13 @@ export class FakeQuery {
       if (!path.startsWith(prefix) || path.slice(prefix.length).includes("/")) continue;
       const matches = this.filters.every(({ field, op, value }) => {
         const actual = getField(stored.data, field);
-        return op === "==" ? actual === value : Array.isArray(value) && value.includes(actual);
+        if (op === "==") return actual === value;
+        if (op === "in") return Array.isArray(value) && value.includes(actual);
+        if (op === "<") return typeof actual === "number" && typeof value === "number" && actual < value;
+        if (op === "<=") return typeof actual === "number" && typeof value === "number" && actual <= value;
+        if (op === ">") return typeof actual === "number" && typeof value === "number" && actual > value;
+        if (op === ">=") return typeof actual === "number" && typeof value === "number" && actual >= value;
+        return false;
       });
       if (matches) {
         docs.push({
@@ -98,8 +125,69 @@ export class FakeCollection extends FakeQuery {
     super(db, path);
   }
 
+  get id(): string {
+    return this.collectionPath.split("/").pop()!;
+  }
+
+  get parent(): FakeDocRef | null {
+    const lastSlash = this.collectionPath.lastIndexOf("/");
+    if (lastSlash === -1) return null;
+    return new FakeDocRef(this.db, this.collectionPath.slice(0, lastSlash));
+  }
+
   doc(id?: string): FakeDocRef {
     return new FakeDocRef(this.db, `${this.collectionPath}/${id ?? this.db.nextId()}`);
+  }
+}
+
+export class FakeCollectionGroup {
+  constructor(
+    readonly db: FakeFirestore,
+    readonly collectionId: string,
+    readonly filters: Filter[] = [],
+    readonly limitCount: number | null = null
+  ) {}
+
+  where(field: string, op: "==" | "in" | "<" | "<=" | ">" | ">=", value: unknown): FakeCollectionGroup {
+    return new FakeCollectionGroup(
+      this.db,
+      this.collectionId,
+      [...this.filters, { field, op, value }],
+      this.limitCount
+    );
+  }
+
+  limit(n: number): FakeCollectionGroup {
+    return new FakeCollectionGroup(this.db, this.collectionId, this.filters, n);
+  }
+
+  async get(): Promise<{ empty: boolean; docs: FakeDocSnapshot[] }> {
+    const docs: FakeDocSnapshot[] = [];
+    for (const [path, stored] of this.db.docs) {
+      const parts = path.split("/");
+      if (parts.length >= 2 && parts[parts.length - 2] === this.collectionId) {
+        const matches = this.filters.every(({ field, op, value }) => {
+          const actual = getField(stored.data, field);
+          if (op === "==") return actual === value;
+          if (op === "in") return Array.isArray(value) && value.includes(actual);
+          if (op === "<") return typeof actual === "number" && typeof value === "number" && actual < value;
+          if (op === "<=") return typeof actual === "number" && typeof value === "number" && actual <= value;
+          if (op === ">") return typeof actual === "number" && typeof value === "number" && actual > value;
+          if (op === ">=") return typeof actual === "number" && typeof value === "number" && actual >= value;
+          return false;
+        });
+        if (matches) {
+          docs.push({
+            exists: true,
+            id: parts[parts.length - 1],
+            ref: new FakeDocRef(this.db, path),
+            data: () => structuredCloneSafe(stored.data),
+          });
+        }
+        if (this.limitCount !== null && docs.length >= this.limitCount) break;
+      }
+    }
+    return { empty: docs.length === 0, docs };
   }
 }
 
@@ -213,6 +301,14 @@ export class FakeFirestore {
 
   collection(path: string): FakeCollection {
     return new FakeCollection(this, path);
+  }
+
+  collectionGroup(id: string): FakeCollectionGroup {
+    return new FakeCollectionGroup(this, id);
+  }
+
+  async getAll(...refs: FakeDocRef[]): Promise<FakeDocSnapshot[]> {
+    return Promise.all(refs.map((r) => r.get()));
   }
 
   seed(path: string, data: DocData): void {

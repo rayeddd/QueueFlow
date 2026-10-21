@@ -3,12 +3,18 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Compass, Sparkles, Ticket, PlusCircle } from "lucide-react";
+import { Compass, Ticket, Layers, User } from "lucide-react";
 import { getLatestActiveTicketPointer, type ActiveTicketPointer } from "@/lib/tickets/storage";
 
-export function BottomNav() {
+export function BottomNav({
+  initialActiveTicket,
+}: {
+  initialActiveTicket?: ActiveTicketPointer | null;
+} = {}) {
   const pathname = usePathname();
-  const [activeTicket, setActiveTicket] = useState<ActiveTicketPointer | null>(null);
+  const [activeTicket, setActiveTicket] = useState<ActiveTicketPointer | null>(
+    initialActiveTicket ?? null
+  );
 
   useEffect(() => {
     const handle = requestAnimationFrame(() => {
@@ -17,14 +23,10 @@ export function BottomNav() {
     return () => cancelAnimationFrame(handle);
   }, [pathname]);
 
-  const isExplore = pathname === "/" || pathname === "/events";
-  const isChat = pathname === "/chat";
-  const isTicket = pathname?.startsWith("/ticket");
-  const isHost = pathname?.startsWith("/host");
-
-  const ticketHref = activeTicket
-    ? `/ticket/${activeTicket.eventId}/${activeTicket.ticketId}`
-    : "/events";
+  const isDiscover = pathname === "/" || pathname === "/events";
+  const isActivity = pathname === "/activity" || Boolean(pathname?.startsWith("/ticket"));
+  const isHost = Boolean(pathname?.startsWith("/host"));
+  const isProfile = pathname === "/profile";
 
   return (
     <nav
@@ -32,53 +34,34 @@ export function BottomNav() {
       className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-[#131127]/90 backdrop-blur-xl border-t border-white/10 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 px-3 shadow-2xl transition-all"
     >
       <div className="grid grid-cols-4 items-center justify-between max-w-md mx-auto">
-        {/* 1. Explore */}
+        {/* 1. Discover */}
         <Link
           href="/"
           className={`flex flex-col items-center justify-center min-h-[44px] min-w-[44px] py-1 gap-1 text-[11px] font-medium transition-colors ${
-            isExplore
-              ? "text-cyan-400"
+            isDiscover
+              ? "text-cyan-400 font-semibold"
               : "text-slate-400 hover:text-slate-200 active:text-cyan-400"
           }`}
-          aria-current={isExplore ? "page" : undefined}
+          aria-current={isDiscover ? "page" : undefined}
         >
           <div className="relative">
             <Compass className="w-5 h-5 transition-transform active:scale-90" />
-            {isExplore && (
+            {isDiscover && (
               <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
             )}
           </div>
-          <span>Explore</span>
+          <span>Discover</span>
         </Link>
 
-        {/* 2. AI Assistant */}
+        {/* 2. My Activity (with Active Ticket token badge when available) */}
         <Link
-          href="/chat"
-          className={`flex flex-col items-center justify-center min-h-[44px] min-w-[44px] py-1 gap-1 text-[11px] font-medium transition-colors ${
-            isChat
-              ? "text-cyan-400"
-              : "text-slate-400 hover:text-slate-200 active:text-cyan-400"
-          }`}
-          aria-current={isChat ? "page" : undefined}
-        >
-          <div className="relative">
-            <Sparkles className="w-5 h-5 transition-transform active:scale-90" />
-            {isChat && (
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
-            )}
-          </div>
-          <span>Assistant</span>
-        </Link>
-
-        {/* 3. My Ticket */}
-        <Link
-          href={ticketHref}
+          href="/activity"
           className={`flex flex-col items-center justify-center min-h-[44px] min-w-[44px] py-1 gap-1 text-[11px] font-medium transition-colors relative ${
-            isTicket
-              ? "text-cyan-400"
+            isActivity
+              ? "text-cyan-400 font-semibold"
               : "text-slate-400 hover:text-slate-200 active:text-cyan-400"
           }`}
-          aria-current={isTicket ? "page" : undefined}
+          aria-current={isActivity ? "page" : undefined}
         >
           <div className="relative">
             <Ticket className="w-5 h-5 transition-transform active:scale-90" />
@@ -87,30 +70,49 @@ export function BottomNav() {
                 {activeTicket.displayToken}
               </span>
             )}
-            {isTicket && (
+            {isActivity && (
               <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
             )}
           </div>
-          <span>My Ticket</span>
+          <span>Activity</span>
         </Link>
 
-        {/* 4. Host Hub */}
+        {/* 3. Host Hub (active for /host, /host/new, /host/[eventId]) */}
         <Link
-          href="/host/new"
+          href="/host"
           className={`flex flex-col items-center justify-center min-h-[44px] min-w-[44px] py-1 gap-1 text-[11px] font-medium transition-colors ${
             isHost
-              ? "text-cyan-400"
+              ? "text-cyan-400 font-semibold"
               : "text-slate-400 hover:text-slate-200 active:text-cyan-400"
           }`}
           aria-current={isHost ? "page" : undefined}
         >
           <div className="relative">
-            <PlusCircle className="w-5 h-5 transition-transform active:scale-90" />
+            <Layers className="w-5 h-5 transition-transform active:scale-90" />
             {isHost && (
               <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
             )}
           </div>
-          <span>Host</span>
+          <span>Host Hub</span>
+        </Link>
+
+        {/* 4. Profile */}
+        <Link
+          href="/profile"
+          className={`flex flex-col items-center justify-center min-h-[44px] min-w-[44px] py-1 gap-1 text-[11px] font-medium transition-colors ${
+            isProfile
+              ? "text-cyan-400 font-semibold"
+              : "text-slate-400 hover:text-slate-200 active:text-cyan-400"
+          }`}
+          aria-current={isProfile ? "page" : undefined}
+        >
+          <div className="relative">
+            <User className="w-5 h-5 transition-transform active:scale-90" />
+            {isProfile && (
+              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
+            )}
+          </div>
+          <span>Profile</span>
         </Link>
       </div>
     </nav>

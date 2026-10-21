@@ -92,3 +92,40 @@ export function getLatestActiveTicketPointer(): ActiveTicketPointer | null {
     return null;
   }
 }
+
+/**
+ * Returns all active ticket pointers stored in localStorage across events,
+ * sorted by savedAt descending (most recent first).
+ *
+ * NOTE: Strictly a client-side navigation hint. Never used as an authorization mechanism.
+ */
+export function getAllActiveTicketPointers(): ActiveTicketPointer[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const list: ActiveTicketPointer[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(STORAGE_KEY_PREFIX)) {
+        const raw = window.localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (
+              parsed &&
+              typeof parsed.ticketId === "string" &&
+              typeof parsed.eventId === "string" &&
+              typeof parsed.savedAt === "number"
+            ) {
+              list.push(parsed as ActiveTicketPointer);
+            }
+          } catch {
+            // Ignore malformed individual items
+          }
+        }
+      }
+    }
+    return list.sort((a, b) => b.savedAt - a.savedAt);
+  } catch {
+    return [];
+  }
+}

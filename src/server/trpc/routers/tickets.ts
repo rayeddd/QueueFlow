@@ -85,6 +85,174 @@ export const ticketsRouter = router({
       };
     }),
 
+  getMyTickets: protectedProcedure.query(async ({ ctx }) => {
+    const { adminFirestore } = getFirebaseAdmin();
+    const uid = ctx.user.uid;
+
+    const snap = await adminFirestore
+      .collectionGroup("tickets")
+      .where("attendee.userId", "==", uid)
+      .get();
+
+    if (snap.empty) {
+      return {
+        active: [],
+        history: [],
+        appointments: [],
+      };
+    }
+
+    const eventRefs: DocumentReference[] = [];
+    const seenEventIds = new Set<string>();
+
+    for (const doc of snap.docs) {
+      const parts = doc.ref.path.split("/");
+      if (parts.length >= 2 && parts[0] === "events") {
+        const eventId = parts[1];
+        if (!seenEventIds.has(eventId)) {
+          seenEventIds.add(eventId);
+          eventRefs.push(adminFirestore.collection("events").doc(eventId));
+        }
+      }
+    }
+
+    const eventMeta = new Map<
+      string,
+      {
+        title: string;
+        category: string;
+        hostDisplayName?: string;
+        location?: { placeName?: string; address?: string };
+      }
+    >();
+
+    if (eventRefs.length > 0) {
+      const eventDocs = await adminFirestore.getAll(...eventRefs);
+      for (const eventDoc of eventDocs) {
+        if (eventDoc.exists) {
+          const d = eventDoc.data()!;
+          eventMeta.set(eventDoc.id, {
+            title: (d.title as string) || "Untitled Event",
+            category: (d.category as string) || "OTHER",
+            hostDisplayName: d.hostDisplayName as string | undefined,
+            location: d.location as { placeName?: string; address?: string } | undefined,
+          });
+        }
+      }
+    }
+
+    const active: Array<{
+      id: string;
+      eventId: string;
+      eventTitle: string;
+      eventCategory: string;
+      hostDisplayName?: string;
+      location?: { placeName?: string; address?: string };
+      status: "WAITING" | "NEXT" | "CALLED";
+      displayToken: string | null;
+      tokenSequence: number | null;
+      sessionId: string;
+      type: string;
+      createdAt: string | null;
+    }> = [];
+
+    const history: Array<{
+      id: string;
+      eventId: string;
+      eventTitle: string;
+      eventCategory: string;
+      hostDisplayName?: string;
+      status: "COMPLETED" | "SKIPPED" | "NO_SHOW" | "CANCELLED";
+      displayToken: string | null;
+      tokenSequence: number | null;
+      sessionId: string;
+      type: string;
+      createdAt: string | null;
+      completedAt?: string | null;
+    }> = [];
+
+    const appointments: Array<{
+      id: string;
+      eventId: string;
+      eventTitle: string;
+      eventCategory: string;
+      status: string;
+      type: string;
+      createdAt: string | null;
+    }> = [];
+
+    for (const doc of snap.docs) {
+      const d = doc.data();
+      const parts = doc.ref.path.split("/");
+      const eventId = parts.length >= 2 && parts[0] === "events" ? parts[1] : "";
+      const event = eventMeta.get(eventId) || {
+        title: "Unknown Event",
+        category: "OTHER",
+      };
+
+      const createdAt = d.createdAt?.toDate ? d.createdAt.toDate().toISOString() : null;
+      const completedAt = d.completedAt?.toDate ? d.completedAt.toDate().toISOString() : null;
+
+      if (d.type === "APPOINTMENT") {
+        appointments.push({
+          id: doc.id,
+          eventId,
+          eventTitle: event.title,
+          eventCategory: event.category,
+          status: d.status,
+          type: d.type,
+          createdAt,
+        });
+      } else if (["WAITING", "NEXT", "CALLED"].includes(d.status)) {
+        active.push({
+          id: doc.id,
+          eventId,
+          eventTitle: event.title,
+          eventCategory: event.category,
+          hostDisplayName: event.hostDisplayName,
+          location: event.location,
+          status: d.status as "WAITING" | "NEXT" | "CALLED",
+          displayToken: d.queueData?.displayToken || null,
+          tokenSequence: d.queueData?.tokenSequence || null,
+          sessionId: d.sessionId || "",
+          type: d.type || "LIVE_QUEUE",
+          createdAt,
+        });
+      } else {
+        history.push({
+          id: doc.id,
+          eventId,
+          eventTitle: event.title,
+          eventCategory: event.category,
+          hostDisplayName: event.hostDisplayName,
+          status: d.status as "COMPLETED" | "SKIPPED" | "NO_SHOW" | "CANCELLED",
+          displayToken: d.queueData?.displayToken || null,
+          tokenSequence: d.queueData?.tokenSequence || null,
+          sessionId: d.sessionId || "",
+          type: d.type || "LIVE_QUEUE",
+          createdAt,
+          completedAt,
+        });
+      }
+    }
+
+    const sortByCreated = (a: { createdAt: string | null }, b: { createdAt: string | null }) => {
+      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return timeB - timeA;
+    };
+
+    active.sort(sortByCreated);
+    history.sort(sortByCreated);
+    appointments.sort(sortByCreated);
+
+    return {
+      active,
+      history,
+      appointments,
+    };
+  }),
+
   getWaitPosition: protectedProcedure
     .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
     .query(async ({ ctx, input }) => {

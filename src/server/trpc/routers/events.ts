@@ -79,4 +79,45 @@ export const eventsRouter = router({
 
     return { eventId: eventRef.id };
   }),
+
+  /**
+   * Lists events hosted by the currently authenticated user.
+   *
+   * Scoped strictly to `hostUserId == ctx.user.uid`.
+   * Enforced server-side via `protectedProcedure` and Firebase ID token UID.
+   */
+  listHosted: protectedProcedure.query(async ({ ctx }) => {
+    const { adminFirestore } = getFirebaseAdmin();
+    const snap = await adminFirestore
+      .collection("events")
+      .where("hostUserId", "==", ctx.user.uid)
+      .get();
+
+    const events = snap.docs.map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        title: (data.title as string) ?? "Untitled Event",
+        description: (data.description as string) ?? "",
+        category: (data.category as string) ?? "OTHER",
+        status: (data.status as string) ?? "ACTIVE",
+        location: (data.location as { placeName?: string; address?: string }) ?? { placeName: "Unspecified" },
+        supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
+        defaultQueueConfig: (data.defaultQueueConfig as { tokenPrefix?: string; defaultServiceTimeMins?: number }) ?? {
+          tokenPrefix: "A",
+          defaultServiceTimeMins: 8,
+        },
+        createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : null,
+        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
+      };
+    });
+
+    events.sort((a, b) => {
+      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return timeB - timeA;
+    });
+
+    return events;
+  }),
 });

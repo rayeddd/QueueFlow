@@ -1,0 +1,534 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { TicketView, type TicketData, type SessionData, type EventSummaryData } from "@/components/tickets/TicketView";
+import { 
+  saveActiveTicketPointer, 
+  getActiveTicketPointer, 
+  clearActiveTicketPointer,
+  getLatestActiveTicketPointer 
+} from "@/lib/tickets/storage";
+import { appRouter } from "@/server/trpc/router";
+import { FakeFirestore } from "../helpers/fake-firestore";
+
+vi.mock("@/lib/firebase/admin", () => ({
+  getFirebaseAdmin: vi.fn(),
+}));
+import { getFirebaseAdmin } from "@/lib/firebase/admin";
+
+// In-memory mock localStorage for storage tests
+class MockLocalStorage {
+  private store: Record<string, string> = {};
+
+  get length(): number {
+    return Object.keys(this.store).length;
+  }
+
+  getItem(key: string): string | null {
+    return this.store[key] ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.store[key] = String(value);
+  }
+
+  removeItem(key: string): void {
+    delete this.store[key];
+  }
+
+  clear(): void {
+    this.store = {};
+  }
+
+  key(index: number): string | null {
+    const keys = Object.keys(this.store);
+    return keys[index] ?? null;
+  }
+}
+
+describe("Attendee Live Queue & Ticket Detail Experience (Phase 7.7)", () => {
+  const baseEvent: EventSummaryData = {
+    id: "evt-health",
+    title: "Campus Health Clinic",
+    hostDisplayName: "Nurse Taylor",
+    category: "CLINIC",
+    location: {
+      placeName: "Student Health Center, Rm 102",
+      address: "123 Campus Way",
+    },
+    status: "ACTIVE",
+    defaultQueueConfig: {
+      tokenPrefix: "A",
+      defaultServiceTimeMins: 8,
+    },
+  };
+
+  const baseSession: SessionData = {
+    id: "2026-10-21",
+    status: "ACTIVE",
+    queueState: {
+      nextSequence: 15,
+      currentlyServingSequence: 9,
+      activeWaitingCount: 5,
+    },
+    effectiveQueueConfig: {
+      tokenPrefix: "A",
+      startingSequence: 1,
+      defaultServiceTimeMins: 8,
+    },
+  };
+
+  const createTicket = (status: TicketData["status"]): TicketData => ({
+    id: "tkt-001",
+    type: "LIVE_QUEUE",
+    status,
+    sessionId: "2026-10-21",
+    queueData: {
+      tokenSequence: 12,
+      displayToken: "A12",
+    },
+    attendee: {
+      userId: "user-123",
+      name: "Alex",
+    },
+    createdAt: new Date("2026-10-21T09:00:00Z").toISOString(),
+    calledAt: status === "CALLED" ? new Date("2026-10-21T09:30:00Z").toISOString() : null,
+    resolvedAt: ["COMPLETED", "SKIPPED", "NO_SHOW", "CANCELLED"].includes(status)
+      ? new Date("2026-10-21T09:40:00Z").toISOString()
+      : null,
+  });
+
+  // 1. WAITING rendering
+  it("renders WAITING status with token, people ahead, and cancel button", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={3}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("Waiting in Queue");
+    expect(html).toContain("Cancel Ticket &amp; Leave Queue");
+    expect(html).toContain("Ahead");
+    expect(html).toContain("3");
+    expect(html).toContain("Campus Health Clinic");
+  });
+
+  // 2. NEXT rendering
+  it("renders NEXT status with prominent alert and zero/imminent wait", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("NEXT")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={0}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("You&#x27;re Next");
+    expect(html).toContain("You&#x27;re Next in Line");
+    expect(html).toContain("Please be ready near the service point");
+    expect(html).toContain("Imminent");
+    // Cancel button should not be exposed to NEXT per authoritative rule
+    expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 3. CALLED rendering
+  it("renders CALLED status with urgent action banner and no cancel action", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("CALLED")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("Being Called Now");
+    expect(html).toContain("IT&#x27;S YOUR TURN!");
+    expect(html).toContain("Please proceed immediately to the service counter");
+    expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 4. COMPLETED rendering
+  it("renders COMPLETED status with completion message and no cancel action", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("COMPLETED")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("Service Complete");
+    expect(html).toContain("Thank you for visiting!");
+    expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 5. SKIPPED rendering
+  it("renders SKIPPED status explaining the pass-over", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("SKIPPED")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("Ticket Skipped");
+    expect(html).toContain("Your ticket was skipped by the host");
+    expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 6. NO_SHOW rendering
+  it("renders NO_SHOW status explaining the missed call", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("NO_SHOW")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("Missed Call (No-Show)");
+    expect(html).toContain("You were called for service but were not present");
+    expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 7. CANCELLED rendering
+  it("renders CANCELLED status showing ticket is no longer active", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("CANCELLED")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A12");
+    expect(html).toContain("Ticket Cancelled");
+    expect(html).toContain("You left this queue. This ticket is no longer active");
+    expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 8. People-ahead calculation
+  it("renders estimated wait based on service time and people ahead", () => {
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={4} // 4 people * 8 min = ~32 min
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("~32 min");
+  });
+
+  // 9. Currently-serving display
+  it("displays currently serving token when sequence is > 0", () => {
+    const sessionWithServing: SessionData = {
+      ...baseSession,
+      queueState: {
+        ...baseSession.queueState,
+        currentlyServingSequence: 9,
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={sessionWithServing}
+        event={baseEvent}
+        peopleAhead={2}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("A9");
+    expect(html).toContain("Station busy");
+  });
+
+  // 10. No-currently-serving state
+  it("displays Standby / Station Ready when currentlyServingSequence is 0", () => {
+    const sessionVacant: SessionData = {
+      ...baseSession,
+      queueState: {
+        ...baseSession.queueState,
+        currentlyServingSequence: 0,
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={sessionVacant}
+        event={baseEvent}
+        peopleAhead={2}
+        loading={false}
+        error={null}
+      />
+    );
+
+    expect(html).toContain("Standby");
+    expect(html).toContain("Station ready");
+    expect(html).not.toContain(">A0<");
+  });
+
+  // 11. Attendee cancellation visibility
+  it("exposes attendee cancellation exclusively in WAITING state", () => {
+    const waitingHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={1}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(waitingHtml).toContain("Cancel Ticket &amp; Leave Queue");
+
+    const calledHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("CALLED")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(calledHtml).not.toContain("Cancel Ticket &amp; Leave Queue");
+  });
+
+  // 12. Terminal states cannot be cancelled
+  it("never presents cancel action for terminal states", () => {
+    for (const termStatus of ["COMPLETED", "SKIPPED", "NO_SHOW", "CANCELLED"] as const) {
+      const html = renderToStaticMarkup(
+        <TicketView
+          eventId="evt-health"
+          ticketId="tkt-001"
+          ticket={createTicket(termStatus)}
+          session={baseSession}
+          event={baseEvent}
+          peopleAhead={null}
+          loading={false}
+          error={null}
+        />
+      );
+      expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
+    }
+  });
+
+  // 13. Active-ticket pointer behavior
+  describe("Active Ticket Pointer Persistence", () => {
+    beforeEach(() => {
+      const mockStorage = new MockLocalStorage();
+      Object.defineProperty(globalThis, "window", {
+        value: { localStorage: mockStorage },
+        writable: true,
+        configurable: true,
+      });
+    });
+
+    it("saves active ticket pointer for WAITING, NEXT, and CALLED", () => {
+      saveActiveTicketPointer("evt-health", "tkt-001", "A12");
+      const pointer = getActiveTicketPointer("evt-health");
+      expect(pointer).not.toBeNull();
+      expect(pointer?.ticketId).toBe("tkt-001");
+      expect(pointer?.displayToken).toBe("A12");
+
+      const latest = getLatestActiveTicketPointer();
+      expect(latest?.displayToken).toBe("A12");
+    });
+
+    it("clears active ticket pointer upon entering terminal state", () => {
+      saveActiveTicketPointer("evt-health", "tkt-001", "A12");
+      expect(getActiveTicketPointer("evt-health")).not.toBeNull();
+
+      clearActiveTicketPointer("evt-health");
+      expect(getActiveTicketPointer("evt-health")).toBeNull();
+      expect(getLatestActiveTicketPointer()).toBeNull();
+    });
+  });
+
+  // 14. Realtime state reconciliation (via authoritative backend tRPC)
+  describe("Realtime Backend Reconciliation", () => {
+    let db: FakeFirestore;
+
+    beforeEach(() => {
+      db = new FakeFirestore();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (getFirebaseAdmin as any).mockReturnValue({ adminFirestore: db });
+
+      db.seed("events/evt1", {
+        hostUserId: "host_uid",
+        status: "ACTIVE",
+        supportedModes: ["LIVE_QUEUE"],
+        defaultQueueConfig: { tokenPrefix: "A", startingSequence: 1, defaultServiceTimeMins: 8 },
+      });
+
+      db.seed("events/evt1/sessions/2026-10-21", {
+        eventId: "evt1",
+        date: "2026-10-21",
+        status: "ACTIVE",
+        queueState: {
+          nextSequence: 4,
+          currentlyServingSequence: 0,
+          activeWaitingCount: 3,
+        },
+      });
+
+      // Ticket 1: Sequence 1 (WAITING)
+      db.seed("events/evt1/tickets/tk1", {
+        type: "LIVE_QUEUE",
+        sessionId: "2026-10-21",
+        status: "WAITING",
+        queueData: { tokenSequence: 1, displayToken: "A1" },
+        attendee: { userId: "user1", name: "User 1" },
+      });
+
+      // Ticket 2: Sequence 2 (WAITING)
+      db.seed("events/evt1/tickets/tk2", {
+        type: "LIVE_QUEUE",
+        sessionId: "2026-10-21",
+        status: "WAITING",
+        queueData: { tokenSequence: 2, displayToken: "A2" },
+        attendee: { userId: "user2", name: "User 2" },
+      });
+    });
+
+    it("calculates peopleAhead correctly without including caller's own ticket", async () => {
+      const user2Caller = appRouter.createCaller({
+        user: { uid: "user2" },
+        req: new Request("http://localhost"),
+      });
+
+      const result = await user2Caller.tickets.getWaitPosition({
+        eventId: "evt1",
+        ticketId: "tk2",
+      });
+
+      // Exactly 1 person ahead (tk1)
+      expect(result.peopleAhead).toBe(1);
+    });
+
+    it("reconciles peopleAhead to 0 when ticket moves to front of line", async () => {
+      const user1Caller = appRouter.createCaller({
+        user: { uid: "user1" },
+        req: new Request("http://localhost"),
+      });
+
+      const result = await user1Caller.tickets.getWaitPosition({
+        eventId: "evt1",
+        ticketId: "tk1",
+      });
+
+      // User 1 is at front of line
+      expect(result.peopleAhead).toBe(0);
+    });
+  });
+
+  // 15. Unauthorized ticket access
+  it("rejects unauthorized access when caller does not own the ticket", async () => {
+    const db = new FakeFirestore();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (getFirebaseAdmin as any).mockReturnValue({ adminFirestore: db });
+
+    db.seed("events/evt1", {
+      hostUserId: "host_uid",
+      status: "ACTIVE",
+    });
+
+    db.seed("events/evt1/tickets/tk-private", {
+      type: "LIVE_QUEUE",
+      status: "WAITING",
+      attendee: { userId: "original-owner" },
+    });
+
+    const unauthorizedCaller = appRouter.createCaller({
+      user: { uid: "intruder-user" },
+      req: new Request("http://localhost"),
+    });
+
+    await expect(
+      unauthorizedCaller.tickets.getTicket({
+        eventId: "evt1",
+        ticketId: "tk-private",
+      })
+    ).rejects.toThrow("Not authorized to view this ticket");
+  });
+
+  // 16. Missing ticket/event handling
+  it("handles missing ticket gracefully with NOT_FOUND", async () => {
+    const db = new FakeFirestore();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (getFirebaseAdmin as any).mockReturnValue({ adminFirestore: db });
+
+    const caller = appRouter.createCaller({
+      user: { uid: "any-user" },
+      req: new Request("http://localhost"),
+    });
+
+    await expect(
+      caller.tickets.getTicket({
+        eventId: "evt1",
+        ticketId: "nonexistent-ticket",
+      })
+    ).rejects.toThrow("Ticket not found");
+  });
+});

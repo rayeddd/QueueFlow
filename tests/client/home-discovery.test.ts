@@ -108,12 +108,9 @@ describe("Bottom Navigation Route Resolution", () => {
   });
 
   it("falls back to discovery route when active ticket pointer is null", () => {
-    const activeTicket = null;
+    const resolveTicketHref = (pointer: { eventId: string; ticketId: string } | null) =>
+      pointer ? `/ticket/${pointer.eventId}/${pointer.ticketId}` : "/events";
 
-    const ticketHref = activeTicket
-      ? `/ticket/${(activeTicket as any).eventId}/${(activeTicket as any).ticketId}`
-      : "/events";
-
-    expect(ticketHref).toBe("/events");
+    expect(resolveTicketHref(null)).toBe("/events");
   });
 });
