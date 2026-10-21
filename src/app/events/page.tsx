@@ -3,221 +3,168 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
-import { Search, MapPin, Users, ChevronRight, AlertCircle, Loader2 } from "lucide-react";
-import { motion } from "framer-motion";
-
-interface Event {
-  id: string;
-  hostDisplayName: string;
-  title: string;
-  description: string;
-  category: string;
-  coverImageUrl?: string;
-  status: string;
-  supportedModes: string[];
-  location?: {
-    placeName?: string;
-    address?: string;
-  };
-  schedule?: {
-    type: string;
-    timezone: string;
-  };
-  createdAt: string;
-}
+import { Search, AlertCircle, RotateCcw } from "lucide-react";
+import { EventCard, type EventData } from "@/components/events/EventCard";
+import { EventCardSkeleton } from "@/components/events/EventCardSkeleton";
+import { BottomNav } from "@/components/navigation/BottomNav";
+import { EVENT_CATEGORIES } from "@/lib/events/categories";
 
 export default function EventsDiscovery() {
-  const [events, setEvents] = useState<Event[]>([]);
+  const [events, setEvents] = useState<EventData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
 
+  const [refreshIndex, setRefreshIndex] = useState(0);
+
   useEffect(() => {
-    async function fetchEvents() {
-      setLoading(true);
-      setError(null);
+    let isCancelled = false;
+
+    async function load() {
       try {
         const url = new URL("/api/v1/events", window.location.origin);
         if (categoryFilter) {
           url.searchParams.set("category", categoryFilter);
         }
+        url.searchParams.set("limit", "30");
         const res = await fetch(url.toString());
         if (!res.ok) {
           throw new Error("Failed to fetch events");
         }
         const json = await res.json();
-        setEvents(json.data || []);
+        if (!isCancelled) {
+          setEvents(json.data || []);
+          setLoading(false);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "An error occurred");
-      } finally {
-        setLoading(false);
+        if (!isCancelled) {
+          setError(err instanceof Error ? err.message : "An error occurred");
+          setLoading(false);
+        }
       }
     }
-    fetchEvents();
-  }, [categoryFilter]);
 
-  const filteredEvents = events.filter(event =>
-    event.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    event.description.toLowerCase().includes(searchQuery.toLowerCase())
+    load();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [categoryFilter, refreshIndex]);
+
+  const handleRetry = () => {
+    setLoading(true);
+    setError(null);
+    setRefreshIndex((prev) => prev + 1);
+  };
+
+  const filteredEvents = events.filter(
+    (event) =>
+      event.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      event.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      event.location?.placeName?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
-    <div className="flex flex-col min-h-screen bg-[#0B0A1A] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200">
-      <div className="fixed inset-0 pointer-events-none overflow-hidden">
+    <div className="flex flex-col min-h-screen bg-[#0B0A1A] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
+      <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
         <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[700px] h-[500px] bg-cyan-500/10 rounded-full blur-[140px]" />
         <div className="absolute top-1/3 -left-40 w-[500px] h-[500px] bg-indigo-600/10 rounded-full blur-[140px]" />
       </div>
 
-      <header className="relative z-10 w-full border-b border-white/5 bg-[#131127]/60 backdrop-blur-md sticky top-0">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <QueueFlowLogo variant="full" size="md" showTagline={false} />
-          <nav className="hidden md:flex gap-6 text-sm font-medium">
-            <span className="text-cyan-400">Discover</span>
-            <span className="text-slate-400 hover:text-white transition-colors cursor-pointer">My Tickets</span>
-          </nav>
-          <Link
-            href="/host/new"
-            className="text-sm font-semibold text-white bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 px-4 py-2 rounded-xl transition-all shadow-lg shadow-cyan-900/20"
-          >
-            Create Event
+      <header className="relative z-10 w-full border-b border-white/5 bg-[#131127]/80 backdrop-blur-md sticky top-0">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <Link href="/" aria-label="QueueFlow Home">
+            <QueueFlowLogo variant="full" size="md" showTagline={false} />
           </Link>
+          <div className="flex items-center gap-3">
+            <Link
+              href="/host/new"
+              className="text-xs sm:text-sm font-semibold text-white bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 px-3.5 sm:px-4 py-2 min-h-[40px] flex items-center rounded-xl transition-all shadow-lg shadow-cyan-900/20"
+            >
+              Host Hub
+            </Link>
+          </div>
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 max-w-6xl mx-auto w-full px-6 py-12 flex flex-col gap-8">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+      <main className="relative z-10 flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-10 flex flex-col gap-6 sm:gap-8 pb-28 md:pb-12">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 sm:gap-6">
           <div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-white mb-2">
-              Discover Events
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white mb-1">
+              Discover Events &amp; Services
             </h1>
-            <p className="text-slate-400">Find active queues and book appointments nearby.</p>
+            <p className="text-xs sm:text-sm text-slate-400">
+              Find active queues and book appointments nearby.
+            </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <div className="relative flex-1 sm:flex-initial">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search events..."
                 value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full sm:w-64 bg-[#131127]/80 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all placeholder:text-slate-500 text-white"
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full sm:w-64 min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all placeholder:text-slate-500 text-white"
               />
             </div>
             <select
-              className="bg-[#131127]/80 border border-white/10 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all text-white appearance-none cursor-pointer"
+              className="min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all text-white appearance-none cursor-pointer"
               value={categoryFilter}
-              onChange={e => setCategoryFilter(e.target.value)}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter by category"
             >
               <option value="">All Categories</option>
-              <option value="CLINIC">Clinic</option>
-              <option value="RETAIL">Retail</option>
-              <option value="OFFICE">Office</option>
-              <option value="EDUCATION">Education</option>
-              <option value="EVENT">Event</option>
-              <option value="OTHER">Other</option>
+              {EVENT_CATEGORIES.map((cat) => (
+                <option key={cat.value} value={cat.value}>
+                  {cat.label}
+                </option>
+              ))}
             </select>
           </div>
         </div>
 
         {loading ? (
-          <div className="flex flex-col items-center justify-center py-20">
-            <Loader2 className="w-8 h-8 text-cyan-500 animate-spin mb-4" />
-            <p className="text-slate-400 text-sm">Finding active events...</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+            <EventCardSkeleton />
+            <EventCardSkeleton />
+            <EventCardSkeleton />
           </div>
         ) : error ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center bg-red-500/5 border border-red-500/20 rounded-2xl">
-            <AlertCircle className="w-10 h-10 text-red-400 mb-4" />
-            <h3 className="text-lg font-medium text-red-200 mb-1">Failed to load events</h3>
-            <p className="text-red-300/70 text-sm max-w-sm">{error}</p>
+          <div className="flex flex-col items-center justify-center py-16 px-4 text-center bg-red-500/5 border border-red-500/20 rounded-3xl">
+            <AlertCircle className="w-10 h-10 text-red-400 mb-3" />
+            <h3 className="text-base font-bold text-red-200 mb-1">Failed to load events</h3>
+            <p className="text-xs text-red-300/70 max-w-sm mb-4 leading-relaxed">{error}</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-200 border border-red-500/30 transition-all flex items-center gap-2"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Try Again</span>
+            </button>
           </div>
         ) : filteredEvents.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-24 text-center border border-dashed border-white/10 rounded-3xl bg-white/[0.02]">
-            <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 flex items-center justify-center mb-4">
-              <Search className="w-8 h-8 text-indigo-400" />
+          <div className="flex flex-col items-center justify-center py-20 px-4 text-center border border-dashed border-white/10 rounded-3xl bg-[#131127]/40">
+            <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-3">
+              <Search className="w-7 h-7 text-indigo-400" />
             </div>
-            <h3 className="text-xl font-semibold text-white mb-2">No events found</h3>
-            <p className="text-slate-400 max-w-sm text-sm">
+            <h3 className="text-lg font-bold text-white mb-1">No events found</h3>
+            <p className="text-slate-400 max-w-sm text-xs sm:text-sm">
               We couldn&apos;t find any active events matching your criteria. Try adjusting your search or filters.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredEvents.map((event, i) => (
-              <Link key={event.id} href={`/events/${event.id}`}>
-                <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.4, delay: i * 0.1 }}
-                className="group relative flex flex-col rounded-3xl bg-[#131127]/70 border border-white/10 overflow-hidden hover:bg-[#131127] hover:border-cyan-500/30 transition-all duration-300"
-              >
-                {/* Image Section */}
-                <div className="h-40 w-full bg-slate-800 relative overflow-hidden">
-                  {event.coverImageUrl ? (
-                    /* eslint-disable-next-line @next/next/no-img-element */
-                    <img
-                      src={event.coverImageUrl}
-                      alt={event.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-indigo-900/50 to-cyan-900/30 flex items-center justify-center">
-                      <QueueFlowLogo variant="icon" size="sm" />
-                    </div>
-                  )}
-                  <div className="absolute top-3 right-3 flex gap-2">
-                    {event.supportedModes?.includes("LIVE_QUEUE") && (
-                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-cyan-500 text-cyan-950 shadow-lg uppercase tracking-wider">
-                        Live Queue
-                      </span>
-                    )}
-                    {event.supportedModes?.includes("APPOINTMENT") && (
-                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-500 text-indigo-50 shadow-lg uppercase tracking-wider">
-                        Appointments
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Content Section */}
-                <div className="p-6 flex flex-col flex-1">
-                  <div className="flex items-center gap-2 text-xs font-medium text-cyan-400 mb-2 uppercase tracking-wider">
-                    <span>{event.category || "Event"}</span>
-                  </div>
-
-                  <h3 className="text-xl font-semibold text-white mb-2 line-clamp-1 group-hover:text-cyan-300 transition-colors">
-                    {event.title}
-                  </h3>
-
-                  <p className="text-slate-400 text-sm mb-6 line-clamp-2">
-                    {event.description}
-                  </p>
-
-                  <div className="mt-auto space-y-3">
-                    {event.location?.placeName && (
-                      <div className="flex items-start gap-2.5 text-slate-300 text-sm">
-                        <MapPin className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-                        <span className="line-clamp-1">{event.location.placeName}</span>
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2.5 text-slate-300 text-sm">
-                      <Users className="w-4 h-4 text-slate-500 shrink-0" />
-                      <span className="line-clamp-1">Hosted by {event.hostDisplayName}</span>
-                    </div>
-                  </div>
-
-                  <div className="mt-6 pt-4 border-t border-white/5 flex items-center justify-between text-sm font-medium text-cyan-400 group-hover:text-cyan-300">
-                    <span>View details</span>
-                    <ChevronRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
-                  </div>
-                </div>
-              </motion.div>
-              </Link>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+            {filteredEvents.map((event) => (
+              <EventCard key={event.id} event={event} />
             ))}
           </div>
         )}
       </main>
+
+      <BottomNav />
     </div>
   );
 }

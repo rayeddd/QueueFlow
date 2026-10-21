@@ -178,19 +178,21 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Non-image files or files over 5MB are rejected by both client validation and Storage security rules.
 
 ## Phase 6 — Discovery and event details
-* [ ] **6.1** Search and category filtering.
-  * *Status*: `[ ]`
+* [x] **6.1** Search and category filtering.
+  * *Status*: `[x]`
   * *Deliverable*: Discovery page query logic.
   * *Acceptance*: The list of events updates to match selected filters.
+  * *Evidence*: Implemented on Home (`/`) and Discovery (`/events`) with text search (matching title, description, host, place), horizontal scrolling category pills (`CLINIC`, `RETAIL`, `OFFICE`, `EDUCATION`, `EVENT`, `OTHER`), and strict mode tab filtering (All Modes, Walk-in Queues, Appointments).
 * [ ] **6.2** List and map views (Google Maps integration).
   * *Status*: `[ ]`
   * *Reqs*: REQ-10
   * *Deliverable*: Embedded map component.
   * *Acceptance*: Active events appear as map markers accurately placed at their coordinates.
-* [~] **6.3** Event cards, cover images, distance when supported, queue status, and appointment availability.
-  * *Status*: `[~]`
+* [x] **6.3** Event cards, cover images, distance when supported, queue status, and appointment availability.
+  * *Status*: `[x]`
   * *Deliverable*: Event summary UI.
   * *Acceptance*: Cards render public details (live ticket counts pending phase 7).
+  * *Evidence*: Implemented reusable mobile-first `EventCard` enforcing the strict single-mode product rule (an event is either WALK-IN or APPOINTMENT, never both). Walk-ins display "Join Queue" linking to `/join/${id}`; Appointments display "Book Appointment" linking to `/events/${id}`. Render category pill, active status indicator, host display name, place name, timezone metadata, and cover image with gradient scrim and brand fallback.
 * [ ] **6.4** Pagination.
   * *Status*: `[ ]`
   * *Reqs*: REQ-08
@@ -200,6 +202,7 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[x]`
   * *Deliverable*: List view boundary handling.
   * *Acceptance*: No visual breakage on small screens or when zero events are found.
+  * *Evidence*: Created `EventCardSkeleton` for lightweight skeleton loading states, empty discovery state with reset button, error boundary state with retry mechanism, fixed mobile `BottomNav` with safe-area padding (`pb-28`), and responsive grid scaling cleanly across mobile viewports (360px+, 390px+, 430px+) up to desktop. Unit tests verify mode constraints and routing. Next.js build succeeds with static and prerendered routes.
 
 ## Phase 7 — Live queue management
 * [x] **7.1** Queue joining and sequential token generation.

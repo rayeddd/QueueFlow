@@ -55,3 +55,40 @@ export function clearActiveTicketPointer(eventId: string): void {
     // Ignore
   }
 }
+
+/**
+ * Returns the most recently saved active ticket pointer across any event,
+ * or null if no active pointers exist in localStorage.
+ */
+export function getLatestActiveTicketPointer(): ActiveTicketPointer | null {
+  if (typeof window === "undefined") return null;
+  try {
+    let latest: ActiveTicketPointer | null = null;
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key && key.startsWith(STORAGE_KEY_PREFIX)) {
+        const raw = window.localStorage.getItem(key);
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (
+              parsed &&
+              typeof parsed.ticketId === "string" &&
+              typeof parsed.eventId === "string" &&
+              typeof parsed.savedAt === "number"
+            ) {
+              if (!latest || parsed.savedAt > latest.savedAt) {
+                latest = parsed as ActiveTicketPointer;
+              }
+            }
+          } catch {
+            // Ignore malformed individual items
+          }
+        }
+      }
+    }
+    return latest;
+  } catch {
+    return null;
+  }
+}

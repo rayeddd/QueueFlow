@@ -3,10 +3,20 @@ import {
   saveActiveTicketPointer,
   getActiveTicketPointer,
   clearActiveTicketPointer,
+  getLatestActiveTicketPointer,
 } from "@/lib/tickets/storage";
 
 class MockLocalStorage {
   store: Record<string, string> = {};
+
+  get length(): number {
+    return Object.keys(this.store).length;
+  }
+
+  key(index: number): string | null {
+    const keys = Object.keys(this.store);
+    return keys[index] ?? null;
+  }
 
   getItem(key: string): string | null {
     return this.store[key] ?? null;
@@ -95,5 +105,31 @@ describe("lib/tickets/storage (Task 7.6A local pointer)", () => {
     expect(() => saveActiveTicketPointer("evt_1", "t_1")).not.toThrow();
     expect(getActiveTicketPointer("evt_1")).toBeNull();
     expect(() => clearActiveTicketPointer("evt_1")).not.toThrow();
+    expect(getLatestActiveTicketPointer()).toBeNull();
+  });
+
+  it("finds the most recently saved active ticket pointer across multiple events", () => {
+    saveActiveTicketPointer("evt_old", "t_old", "B1");
+    // Manually adjust savedAt on the older ticket
+    mockStorage.setItem(
+      "queueflow_active_ticket_evt_old",
+      JSON.stringify({ eventId: "evt_old", ticketId: "t_old", displayToken: "B1", savedAt: 1000 })
+    );
+
+    saveActiveTicketPointer("evt_new", "t_new", "A2");
+    mockStorage.setItem(
+      "queueflow_active_ticket_evt_new",
+      JSON.stringify({ eventId: "evt_new", ticketId: "t_new", displayToken: "A2", savedAt: 5000 })
+    );
+
+    const latest = getLatestActiveTicketPointer();
+    expect(latest).not.toBeNull();
+    expect(latest?.eventId).toBe("evt_new");
+    expect(latest?.ticketId).toBe("t_new");
+    expect(latest?.displayToken).toBe("A2");
+  });
+
+  it("returns null when no active ticket pointers exist", () => {
+    expect(getLatestActiveTicketPointer()).toBeNull();
   });
 });
