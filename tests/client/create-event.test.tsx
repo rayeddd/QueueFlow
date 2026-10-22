@@ -5,6 +5,18 @@ import CreateEventClient, {
   DAYS_OF_WEEK,
   SLOT_DURATIONS,
   ADVANCE_BOOKING_OPTIONS,
+  createIntakeQuestionDraft,
+  switchQuestionType,
+  addDropdownOption,
+  updateDropdownOption,
+  removeDropdownOption,
+  reorderQuestions,
+  validateIntakeQuestion,
+  MAX_INTAKE_QUESTIONS,
+  MIN_DROPDOWN_OPTIONS,
+  MAX_DROPDOWN_OPTIONS,
+  MAX_QUESTION_LABEL_LENGTH,
+  MAX_DROPDOWN_OPTION_LENGTH,
 } from "@/app/host/new/CreateEventClient";
 import { appRouter } from "@/server/trpc/router";
 
@@ -195,5 +207,348 @@ describe("CreateEventClient Component & Mode Selection (Phase 8 Host Integration
     });
 
     expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  /* -------------------------------------------------------------------------- */
+  /* Phase 5.3 Stage 3: Host Intake Form Builder UI & Submission Tests           */
+  /* -------------------------------------------------------------------------- */
+  describe("Phase 5.3 Stage 3: Host Intake Form Builder", () => {
+    it("renders Intake Questions section with empty state in initial markup", () => {
+      const html = renderToStaticMarkup(<CreateEventClient />);
+
+      expect(html).toContain("Intake Questions");
+      expect(html).toContain("0/10");
+      expect(html).toContain("No intake questions added");
+      expect(html).toContain("Add First Question");
+      expect(html).toContain(
+        "Attendees will answer these questions when joining the queue or booking an appointment."
+      );
+    });
+
+    it("1. creates an event with empty intakeSchema when no questions are configured", async () => {
+      const caller = createCaller("host-uid-1");
+
+      const res = await caller.events.create({
+        hostDisplayName: "Clinic Staff",
+        title: "No Questions Queue",
+        description: "Standard service.",
+        category: "CLINIC" as const,
+        location: { placeName: "Front Desk" },
+        timezone: "America/New_York",
+        mode: "LIVE_QUEUE" as const,
+        intakeSchema: [],
+      });
+
+      expect(res.eventId).toBe("created-event-999");
+      const written = mockSet.mock.calls[0][0];
+      expect(written.intakeSchema).toEqual([]);
+    });
+
+    it("2. adds, edits, and removes questions with stable question IDs", () => {
+      // Add Question
+      const q1 = createIntakeQuestionDraft();
+      expect(q1.id).toBeDefined();
+      expect(q1.id.startsWith("q_")).toBe(true);
+      expect(q1.type).toBe("TEXT");
+      expect(q1.label).toBe("");
+      expect(q1.required).toBe(false);
+
+      // Edit Label
+      const originalId = q1.id;
+      const editedQ1 = { ...q1, label: "Reason for visit" };
+      expect(editedQ1.id).toBe(originalId); // Stable ID preserved
+      expect(editedQ1.label).toBe("Reason for visit");
+
+      // Add second question
+      const q2 = createIntakeQuestionDraft();
+      expect(q2.id).not.toBe(q1.id);
+
+      // List management (simulate remove)
+      let list = [editedQ1, q2];
+      expect(list).toHaveLength(2);
+      list = list.filter((q) => q.id !== editedQ1.id);
+      expect(list).toHaveLength(1);
+      expect(list[0].id).toBe(q2.id);
+    });
+
+    it("3. toggles the required flag without changing question ID or other fields", () => {
+      const q = createIntakeQuestionDraft();
+      const initialId = q.id;
+
+      const updated = { ...q, required: true };
+      expect(updated.required).toBe(true);
+      expect(updated.id).toBe(initialId);
+
+      const untoggled = { ...updated, required: false };
+      expect(untoggled.required).toBe(false);
+      expect(untoggled.id).toBe(initialId);
+    });
+
+    it("4. switches between TEXT and DROPDOWN, properly initializing and stripping options", () => {
+      const q = createIntakeQuestionDraft();
+      const initialId = q.id;
+      q.label = "Category of Inquiry";
+
+      // Switch to DROPDOWN: initializes 2 sensible default options
+      const dropdownQ = switchQuestionType(q, "DROPDOWN");
+      expect(dropdownQ.id).toBe(initialId); // ID preserved
+      expect(dropdownQ.label).toBe("Category of Inquiry");
+      expect(dropdownQ.type).toBe("DROPDOWN");
+      expect(dropdownQ.options).toEqual(["Option 1", "Option 2"]);
+
+      // Switch back to TEXT: removes options field cleanly
+      const textQ = switchQuestionType(dropdownQ, "TEXT");
+      expect(textQ.id).toBe(initialId); // ID preserved
+      expect(textQ.label).toBe("Category of Inquiry");
+      expect(textQ.type).toBe("TEXT");
+      expect(textQ.options).toBeUndefined();
+    });
+
+    it("5. adds, edits, and removes dropdown options", () => {
+      let q = switchQuestionType(createIntakeQuestionDraft(), "DROPDOWN");
+      expect(q.options).toEqual(["Option 1", "Option 2"]);
+
+      // Edit first option
+      q = updateDropdownOption(q, 0, "General Consultation");
+      expect(q.options?.[0]).toBe("General Consultation");
+
+      // Add 3rd option
+      q = addDropdownOption(q);
+      expect(q.options).toHaveLength(3);
+      expect(q.options?.[2]).toBe("Option 3");
+
+      // Edit 3rd option
+      q = updateDropdownOption(q, 2, "Follow-up Visit");
+      expect(q.options?.[2]).toBe("Follow-up Visit");
+
+      // Remove 2nd option
+      q = removeDropdownOption(q, 1);
+      expect(q.options).toHaveLength(2);
+      expect(q.options).toEqual(["General Consultation", "Follow-up Visit"]);
+    });
+
+    it("6. guarantees stable question IDs after edits and reordering", () => {
+      const q1 = { ...createIntakeQuestionDraft(), label: "First Question" };
+      const q2 = { ...createIntakeQuestionDraft(), label: "Second Question" };
+      const q3 = { ...createIntakeQuestionDraft(), label: "Third Question" };
+
+      const id1 = q1.id;
+      const id2 = q2.id;
+      const id3 = q3.id;
+
+      let questions = [q1, q2, q3];
+
+      // Move question 0 to position 2
+      questions = reorderQuestions(questions, 0, 2);
+      expect(questions.map((q) => q.label)).toEqual([
+        "Second Question",
+        "Third Question",
+        "First Question",
+      ]);
+
+      // Verify all IDs remained completely stable
+      expect(questions[0].id).toBe(id2);
+      expect(questions[1].id).toBe(id3);
+      expect(questions[2].id).toBe(id1);
+    });
+
+    it("7. enforces question and option limits", () => {
+      // Question limit (max 10)
+      expect(MAX_INTAKE_QUESTIONS).toBe(10);
+      expect(MIN_DROPDOWN_OPTIONS).toBe(2);
+      expect(MAX_DROPDOWN_OPTIONS).toBe(10);
+      expect(MAX_QUESTION_LABEL_LENGTH).toBe(120);
+      expect(MAX_DROPDOWN_OPTION_LENGTH).toBe(60);
+
+      // Option addition stops at MAX_DROPDOWN_OPTIONS
+      let q = switchQuestionType(createIntakeQuestionDraft(), "DROPDOWN");
+      for (let i = 2; i < MAX_DROPDOWN_OPTIONS + 5; i++) {
+        q = addDropdownOption(q);
+      }
+      expect(q.options).toHaveLength(MAX_DROPDOWN_OPTIONS);
+
+      // Option removal stops at MIN_DROPDOWN_OPTIONS (2)
+      for (let i = 0; i < 20; i++) {
+        q = removeDropdownOption(q, 0);
+      }
+      expect(q.options).toHaveLength(MIN_DROPDOWN_OPTIONS);
+    });
+
+    it("8. validates question labels and options with clear, actionable error messages", () => {
+      // Empty label
+      const blankQ: typeof createIntakeQuestionDraft extends () => infer T ? T : never = {
+        id: "q1",
+        type: "TEXT",
+        label: "   ",
+        required: true,
+      };
+      expect(validateIntakeQuestion(blankQ)).toBe("Question label is required");
+
+      // Label > 120 chars
+      const longLabelQ = {
+        ...blankQ,
+        label: "A".repeat(121),
+      };
+      expect(validateIntakeQuestion(longLabelQ)).toContain("cannot exceed 120 characters");
+
+      // Dropdown with blank option
+      const blankOptQ = {
+        id: "q2",
+        type: "DROPDOWN" as const,
+        label: "Select One",
+        required: false,
+        options: ["Valid Option", "   "],
+      };
+      expect(validateIntakeQuestion(blankOptQ)).toBe("Option 2 cannot be blank");
+
+      // Dropdown with option > 60 chars
+      const longOptQ = {
+        id: "q3",
+        type: "DROPDOWN" as const,
+        label: "Select One",
+        required: false,
+        options: ["Valid", "B".repeat(61)],
+      };
+      expect(validateIntakeQuestion(longOptQ)).toContain("cannot exceed 60 characters");
+
+      // Dropdown with duplicate options (case-insensitive)
+      const duplicateOptQ = {
+        id: "q4",
+        type: "DROPDOWN" as const,
+        label: "Select One",
+        required: false,
+        options: ["Option A", "option a"],
+      };
+      expect(validateIntakeQuestion(duplicateOptQ)).toContain("Dropdown options must be unique");
+
+      // Valid question returns null
+      const validQ = {
+        id: "q5",
+        type: "DROPDOWN" as const,
+        label: "What is your major?",
+        required: true,
+        options: ["Computer Science", "Biology", "Economics"],
+      };
+      expect(validateIntakeQuestion(validQ)).toBeNull();
+    });
+
+    it("9. submits configured intakeSchema definitions through events.create mutation", async () => {
+      const caller = createCaller("host-uid-1");
+
+      const questions = [
+        {
+          id: "q_student_id",
+          type: "TEXT" as const,
+          label: "Student ID",
+          required: true,
+        },
+        {
+          id: "q_department",
+          type: "DROPDOWN" as const,
+          label: "Academic Department",
+          required: false,
+          options: ["Science", "Engineering", "Arts"],
+        },
+      ];
+
+      const res = await caller.events.create({
+        hostDisplayName: "Registrar Office",
+        title: "Course Add/Drop",
+        description: "Assistance with course registration.",
+        category: "EDUCATION" as const,
+        location: { placeName: "Hall 101" },
+        timezone: "America/New_York",
+        mode: "LIVE_QUEUE" as const,
+        intakeSchema: questions,
+      });
+
+      expect(res.eventId).toBe("created-event-999");
+      const written = mockSet.mock.calls[0][0];
+      expect(written.intakeSchema).toEqual(questions);
+    });
+
+    it("10. submits the same intakeSchema across both LIVE_QUEUE and APPOINTMENT modes", async () => {
+      const caller = createCaller("host-uid-1");
+
+      const intakeSchema = [
+        {
+          id: "q_reason",
+          type: "TEXT" as const,
+          label: "Reason for visit",
+          required: true,
+        },
+      ];
+
+      // LIVE_QUEUE mode
+      await caller.events.create({
+        hostDisplayName: "Clinic Staff",
+        title: "Walk-in Desk",
+        description: "General queue.",
+        category: "CLINIC" as const,
+        location: { placeName: "Desk A" },
+        timezone: "America/New_York",
+        mode: "LIVE_QUEUE" as const,
+        intakeSchema,
+      });
+
+      const liveWritten = mockSet.mock.calls[0][0];
+      expect(liveWritten.intakeSchema).toEqual(intakeSchema);
+
+      mockSet.mockClear();
+
+      // APPOINTMENT mode
+      await caller.events.create({
+        hostDisplayName: "Clinic Staff",
+        title: "Appointment Booking",
+        description: "Scheduled consultation.",
+        category: "CLINIC" as const,
+        location: { placeName: "Room 102" },
+        timezone: "America/New_York",
+        mode: "APPOINTMENT" as const,
+        appointmentConfig: {
+          operatingDays: [1, 2, 3],
+          startTime: "09:00",
+          endTime: "12:00",
+          slotDurationMins: 30 as const,
+          capacityPerSlot: 1,
+          advanceBookingDays: 7,
+          allowCancellation: true,
+          allowRescheduling: true,
+        },
+        intakeSchema,
+      });
+
+      const apptWritten = mockSet.mock.calls[0][0];
+      expect(apptWritten.intakeSchema).toEqual(intakeSchema);
+    });
+
+    it("11. rejects invalid intakeSchema during event creation", async () => {
+      const caller = createCaller("host-uid-1");
+
+      await expect(
+        caller.events.create({
+          hostDisplayName: "Test Host",
+          title: "Invalid Intake Event",
+          description: "Testing schema rejection.",
+          category: "OTHER" as const,
+          location: { placeName: "Test Location" },
+          timezone: "America/New_York",
+          mode: "LIVE_QUEUE" as const,
+          intakeSchema: [
+            {
+              id: "q_invalid",
+              type: "DROPDOWN" as const,
+              label: "Missing Options Dropdown",
+              required: true,
+              options: ["OnlyOneOption"], // Invalid: minimum 2 required
+            },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+
+      expect(mockSet).not.toHaveBeenCalled();
+    });
   });
 });

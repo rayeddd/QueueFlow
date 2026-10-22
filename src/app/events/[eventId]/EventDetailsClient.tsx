@@ -12,6 +12,7 @@ import { trpc } from "@/lib/trpc/client";
 import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
 import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlotPicker";
 import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
+import type { IntakeQuestion } from "@/lib/events/intake";
 
 interface Event {
   id: string;
@@ -33,6 +34,7 @@ interface Event {
     startingSequence?: number;
     defaultServiceTimeMins?: number;
   };
+  intakeSchema?: IntakeQuestion[];
   createdAt: string;
 }
 
@@ -95,6 +97,10 @@ export default function EventDetailsClient() {
 
         if (!res.ok) {
           throw new Error(json.error || "Failed to load event");
+        }
+
+        if (!json?.data || (json.data.intakeSchema !== undefined && !Array.isArray(json.data.intakeSchema))) {
+          throw new Error("Event configuration is malformed. Please reload the page.");
         }
 
         setEvent(json.data);
@@ -321,6 +327,7 @@ export default function EventDetailsClient() {
                     eventTitle={event.title}
                     schedule={event.schedule}
                     defaultApptConfig={event.defaultApptConfig}
+                    intakeSchema={event.intakeSchema}
                   />
                 </section>
               )}

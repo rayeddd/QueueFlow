@@ -77,7 +77,12 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
       * Overridden hours exception: `{ date: "2026-10-15", isClosed: false, operatingHours: { start: "10:00", end: "14:00" } }`
   * `defaultQueueConfig`: map (tokenPrefix, startingSequence, defaultServiceTimeMins, capacity, gracePeriodMins)
   * `defaultApptConfig`: map (slotDurationMins, capacityPerSlot, advanceBookingDays, allowCancellation, allowRescheduling)
-  * `intakeSchema`: array<map> (type, label, required, options)
+  * `intakeSchema`: array<map> (up to 10 host-configured intake questions; defaults to `[]`)
+    * `id`: string (stable unique identifier, e.g., `"q_abc123"`, max 50 chars)
+    * `type`: string (`"TEXT"` or `"DROPDOWN"`)
+    * `label`: string (trimmed question prompt, 1–120 chars)
+    * `required`: boolean (whether attendee must provide an answer)
+    * `options`: array<string> (for `"DROPDOWN"`: 2–10 unique trimmed options, 1–60 chars each; omitted for `"TEXT"`)
   * `createdAt`, `updatedAt`: timestamp
 
 ### 5.3. Sessions & Slots
@@ -101,7 +106,7 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
   * `sessionId`: string
   * `attendee`: map (userId [optional], name, phone, email [optional])
   * `recoverySecretHash`: string (SHA-256 hash for anon recovery)
-  * `intakeResponses`: array<map> (question, answer)
+  * `intakeResponses`: array<map> (Snapshotted attendee answers: `questionId`, `questionLabel`, `type`, `answer` max 500 chars, `options` [optional array of strings for DROPDOWN interpretation])
   * `status`: string (See state machines below)
   * `queueData`: map (tokenSequence, displayToken) - *null if Appt*
   * `apptData`: map (slotId, startTime, endTime, displayTime, date, timezone) - *null if Queue*

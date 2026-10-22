@@ -9,14 +9,30 @@ import { signInAnonymously } from "firebase/auth";
 import { trpc } from "@/lib/trpc/client";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
+import { type IntakeQuestion } from "@/lib/events/intake";
+import {
+  IntakeQuestionnaire,
+  validateAttendeeIntake,
+} from "@/components/intake/IntakeQuestionnaire";
 
-export default function JoinQueueClient() {
+export interface JoinQueueClientProps {
+  initialIntakeSchema?: IntakeQuestion[];
+  initialCheckingActive?: boolean;
+}
+
+export default function JoinQueueClient({
+  initialIntakeSchema,
+  initialCheckingActive,
+}: JoinQueueClientProps = {}) {
   const params = useParams<{ eventId: string }>();
   const eventId = params?.eventId;
   const router = useRouter();
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [intakeSchema, setIntakeSchema] = useState<IntakeQuestion[]>(initialIntakeSchema || []);
+  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
+  const [intakeErrors, setIntakeErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,7 +41,9 @@ export default function JoinQueueClient() {
     displayToken: string | null;
     status: string;
   } | null>(null);
-  const [checkingActive, setCheckingActive] = useState(true);
+  const [checkingActive, setCheckingActive] = useState(
+    initialCheckingActive ?? (initialIntakeSchema !== undefined ? false : true)
+  );
 
   // Authenticate anonymously on mount if not already logged in, then check active ticket
   useEffect(() => {
@@ -57,6 +75,32 @@ export default function JoinQueueClient() {
         } catch (fetchErr) {
           console.error("Failed to check active ticket", fetchErr);
         }
+
+        // Fetch event public definition to get intakeSchema if not initially supplied
+        if (initialIntakeSchema === undefined) {
+          try {
+            const res = await fetch(`/api/v1/events/${eventId}`);
+            if (!res.ok) {
+              const errJson = await res.json().catch(() => ({}));
+              setError(
+                (typeof errJson?.error === "string" && errJson.error) ||
+                  (res.status === 404
+                    ? "Event not found or no longer active."
+                    : "Failed to load event details. Please reload the page.")
+              );
+            } else {
+              const json = await res.json();
+              if (json?.data && Array.isArray(json.data.intakeSchema)) {
+                setIntakeSchema(json.data.intakeSchema);
+              } else {
+                setError("Event intake configuration is malformed. Please reload the page.");
+              }
+            }
+          } catch (fetchEventErr) {
+            console.error("Failed to fetch event intake schema", fetchEventErr);
+            setError("Unable to load event requirements due to a network error. Please reload the page.");
+          }
+        }
       } catch (err) {
         console.error("Failed to authenticate anonymously", err);
         setError("Unable to authenticate. Please try again.");
@@ -65,11 +109,19 @@ export default function JoinQueueClient() {
       }
     }
     init();
-  }, [eventId]);
+  }, [eventId, initialIntakeSchema]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!eventId || !name.trim()) return;
+
+    // Validate intake questionnaire
+    const validation = validateAttendeeIntake(intakeSchema, intakeAnswers);
+    if (!validation.isValid) {
+      setIntakeErrors(validation.errors);
+      return;
+    }
+    setIntakeErrors({});
 
     setIsSubmitting(true);
     setError(null);
@@ -79,6 +131,7 @@ export default function JoinQueueClient() {
         eventId,
         name: name.trim(),
         phone: phone.trim() || undefined,
+        intakeResponses: validation.formattedResponses.length > 0 ? validation.formattedResponses : undefined,
       });
 
       // Save local navigation pointer
@@ -210,9 +263,25 @@ export default function JoinQueueClient() {
                 </div>
               </div>
 
+              <IntakeQuestionnaire
+                questions={intakeSchema}
+                answers={intakeAnswers}
+                errors={intakeErrors}
+                onChange={(qId, val) => {
+                  setIntakeAnswers((prev) => ({ ...prev, [qId]: val }));
+                  setIntakeErrors((prev) => {
+                    if (!prev[qId]) return prev;
+                    const next = { ...prev };
+                    delete next[qId];
+                    return next;
+                  });
+                }}
+                disabled={isSubmitting}
+              />
+
               <button
                 type="submit"
-                disabled={isSubmitting || !name.trim()}
+                disabled={isSubmitting || !name.trim() || Boolean(error)}
                 className="w-full py-4 mt-4 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 border-0 rounded-xl text-base font-bold text-white transition-all shadow-lg shadow-cyan-900/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {isSubmitting ? (

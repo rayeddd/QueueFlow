@@ -98,7 +98,64 @@ describe('GET /api/v1/events/[eventId]', () => {
     expect(json.data.category).toBe('RETAIL');
     expect(json.data.status).toBe('ACTIVE');
     expect(json.data.privateHostData).toBeUndefined(); // private data should not be present
+    expect(json.data.intakeSchema).toEqual([]); // legacy fallback to empty array
     expect(json.data.createdAt).toBe('2026-10-10T10:00:00.000Z');
+  });
+
+  it('should expose configured intakeSchema for active event', async () => {
+    const mockSchema = [
+      { id: 'q1', type: 'TEXT', label: 'Reason for visit', required: true },
+      { id: 'q2', type: 'DROPDOWN', label: 'Urgency', required: false, options: ['Low', 'High'] },
+    ];
+
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'active_with_intake',
+      data: () => ({
+        title: 'Event With Intake',
+        status: 'ACTIVE',
+        category: 'CLINIC',
+        hostDisplayName: 'Dr. Smith',
+        intakeSchema: mockSchema,
+        createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+      }),
+    });
+
+    const req = createRequest('/api/v1/events/active_with_intake');
+    const res = await GET(req, { params: Promise.resolve({ eventId: 'active_with_intake' }) });
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data.intakeSchema).toEqual(mockSchema);
+  });
+
+  it('never exposes attendee responses, tickets, or PII on public event-detail endpoint', async () => {
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'active_intake_event',
+      data: () => ({
+        title: 'Public Event',
+        status: 'ACTIVE',
+        category: 'CONFERENCE',
+        hostDisplayName: 'Event Team',
+        intakeSchema: [
+          { id: 'q1', type: 'TEXT', label: 'Company Name', required: true },
+        ],
+        // Even if private/ticket fields somehow existed on the document
+        intakeResponses: [{ questionId: 'q1', answer: 'Secret Corp' }],
+        tickets: [{ attendeeName: 'Secret Attendee' }],
+        createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+      }),
+    });
+
+    const req = createRequest('/api/v1/events/active_intake_event');
+    const res = await GET(req, { params: Promise.resolve({ eventId: 'active_intake_event' }) });
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data.intakeSchema).toHaveLength(1);
+    expect(json.data.intakeResponses).toBeUndefined();
+    expect(json.data.tickets).toBeUndefined();
   });
 
   it('should return 500 on server errors', async () => {

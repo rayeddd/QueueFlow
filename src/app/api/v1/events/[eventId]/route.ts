@@ -48,6 +48,7 @@ export async function GET(
       schedule: data.schedule || null,
       defaultApptConfig: data.defaultApptConfig || null,
       defaultQueueConfig: data.defaultQueueConfig || null,
+      intakeSchema: Array.isArray(data.intakeSchema) ? data.intakeSchema : [],
       createdAt: data.createdAt?.toDate
         ? data.createdAt.toDate().toISOString()
         : typeof data.createdAt === 'string'

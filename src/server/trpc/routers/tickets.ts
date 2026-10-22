@@ -10,6 +10,11 @@ import {
   type EventSchedule,
   type DefaultApptConfig,
 } from "@/lib/appointments/schedule";
+import {
+  intakeResponsesInputSchema,
+  validateAndSnapshotIntakeResponses,
+  type IntakeResponseSnapshot,
+} from "@/lib/events/intake";
 
 const QUEUE_PAUSED_MESSAGE = "The queue is currently paused. Please try again shortly.";
 const QUEUE_ENDED_MESSAGE = "The queue has ended for today.";
@@ -48,6 +53,7 @@ export const ticketsRouter = router({
         apptData: ticketData.apptData || null,
         attendee: ticketData.attendee || null,
         notes: ticketData.notes || null,
+        intakeResponses: Array.isArray(ticketData.intakeResponses) ? ticketData.intakeResponses : [],
         createdAt: ticketData.createdAt?.toDate ? ticketData.createdAt.toDate().toISOString() : null,
         calledAt: ticketData.calledAt?.toDate ? ticketData.calledAt.toDate().toISOString() : null,
         checkedInAt: ticketData.checkedInAt?.toDate ? ticketData.checkedInAt.toDate().toISOString() : null,
@@ -328,10 +334,11 @@ export const ticketsRouter = router({
         eventId: z.string().min(1),
         name: z.string().min(1, "Name is required").max(100),
         phone: z.string().max(20).optional(),
+        intakeResponses: intakeResponsesInputSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { eventId, name, phone } = input;
+      const { eventId, name, phone, intakeResponses } = input;
       const { adminFirestore } = getFirebaseAdmin();
       const uid = ctx.user.uid;
 
@@ -355,6 +362,20 @@ export const ticketsRouter = router({
           eventData.supportedModes.includes("APPOINTMENT")
         ) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Event does not support live queues" });
+        }
+
+        // 1b. Validate intake responses against authoritative event schema before any state mutation
+        let validatedIntakeSnapshots: IntakeResponseSnapshot[] = [];
+        try {
+          validatedIntakeSnapshots = validateAndSnapshotIntakeResponses(
+            eventData.intakeSchema,
+            intakeResponses
+          );
+        } catch (err) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: err instanceof Error ? err.message : "Invalid intake responses",
+          });
         }
 
         // 2. Determine Session ID (YYYY-MM-DD in event's timezone)
@@ -458,6 +479,7 @@ export const ticketsRouter = router({
             name,
             phone: phone || null,
           },
+          intakeResponses: validatedIntakeSnapshots,
           status: "WAITING",
           queueData: {
             tokenSequence: nextSequence,
@@ -482,11 +504,12 @@ export const ticketsRouter = router({
         phone: z.string().max(20).optional(),
         email: z.string().email().optional(),
         notes: z.string().max(500).optional(),
+        intakeResponses: intakeResponsesInputSchema.optional(),
         idempotencyKey: z.string().max(64).optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
-      const { eventId, dateId, slotId, name, phone, email, notes, idempotencyKey } = input;
+      const { eventId, dateId, slotId, name, phone, email, notes, intakeResponses, idempotencyKey } = input;
       const { adminFirestore } = getFirebaseAdmin();
       const uid = ctx.user.uid;
 
@@ -513,6 +536,20 @@ export const ticketsRouter = router({
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "Event does not support appointment bookings.",
+          });
+        }
+
+        // 1b. Validate intake responses against authoritative event schema before any state or capacity mutation
+        let validatedIntakeSnapshots: IntakeResponseSnapshot[] = [];
+        try {
+          validatedIntakeSnapshots = validateAndSnapshotIntakeResponses(
+            eventData.intakeSchema,
+            intakeResponses
+          );
+        } catch (err) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: err instanceof Error ? err.message : "Invalid intake responses",
           });
         }
 
@@ -665,6 +702,7 @@ export const ticketsRouter = router({
             phone: phone?.trim() || null,
             email: email?.trim() || ctx.user.email || null,
           },
+          intakeResponses: validatedIntakeSnapshots,
           status: "BOOKED",
           apptData: {
             slotId,
@@ -938,6 +976,7 @@ export const ticketsRouter = router({
           email?: string | null;
         };
         notes?: string | null;
+        intakeResponses?: IntakeResponseSnapshot[];
         createdAt?: { toDate?: () => Date };
         checkedInAt?: { toDate?: () => Date };
         completedAt?: { toDate?: () => Date };
@@ -994,6 +1033,7 @@ export const ticketsRouter = router({
             }
           : null,
         notes: d.notes || null,
+        intakeResponses: Array.isArray(d.intakeResponses) ? d.intakeResponses : [],
         createdAt: d.createdAt?.toDate ? d.createdAt.toDate().toISOString() : null,
         checkedInAt: d.checkedInAt?.toDate ? d.checkedInAt.toDate().toISOString() : null,
         completedAt: d.completedAt?.toDate ? d.completedAt.toDate().toISOString() : null,
@@ -1581,6 +1621,7 @@ export const ticketsRouter = router({
           type: "APPOINTMENT",
           sessionId: newDateId,
           attendee: oldTicketData.attendee,
+          intakeResponses: Array.isArray(oldTicketData.intakeResponses) ? oldTicketData.intakeResponses : [],
           status: "BOOKED",
           apptData: {
             slotId: newSlotId,

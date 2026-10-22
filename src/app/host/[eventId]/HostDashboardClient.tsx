@@ -8,6 +8,7 @@ import { trpc } from "@/lib/trpc/client";
 import { onAuthStateChanged } from "firebase/auth";
 import {
   ChevronLeft,
+  ChevronDown,
   Loader2,
   Play,
   Users,
@@ -22,6 +23,7 @@ import {
   Check,
   CalendarDays,
   RotateCcw,
+  ClipboardList,
 } from "lucide-react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
@@ -30,6 +32,7 @@ import {
   getEventLocalTime,
   getFriendlyTimezoneName,
 } from "@/lib/appointments/schedule";
+import type { IntakeResponseSnapshot } from "@/lib/events/intake";
 
 type ApptFilterStatus = "ALL" | "BOOKED" | "CHECKED_IN" | "COMPLETED" | "NO_SHOW" | "CANCELLED" | "RESCHEDULED";
 
@@ -53,6 +56,7 @@ interface AppointmentTicket {
     email?: string | null;
   };
   notes?: string | null;
+  intakeResponses?: IntakeResponseSnapshot[];
   createdAt?: unknown;
   checkedInAt?: unknown;
   completedAt?: unknown;
@@ -90,6 +94,11 @@ export default function HostDashboardClient() {
   const [callingNext, setCallingNext] = useState(false);
   const [resolvingAction, setResolvingAction] = useState<string | null>(null);
   const [cancellingTicketId, setCancellingTicketId] = useState<string | null>(null);
+  const [expandedIntakeTicketId, setExpandedIntakeTicketId] = useState<string | null>(null);
+
+  const toggleIntakeExpand = (ticketId: string) => {
+    setExpandedIntakeTicketId((prev) => (prev === ticketId ? null : ticketId));
+  };
 
   const isAppointmentMode = useMemo(() => {
     return (
@@ -670,7 +679,7 @@ export default function HostDashboardClient() {
                         return (
                           <div
                             key={ticket.id}
-                            className={`p-4 sm:p-5 rounded-2xl bg-[#131127]/90 border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                            className={`p-4 sm:p-5 rounded-2xl bg-[#131127]/90 border transition-all flex flex-col gap-3 ${
                               isCheckedIn
                                 ? "border-emerald-500/40 bg-emerald-950/10 shadow-[0_0_15px_rgba(16,185,129,0.1)]"
                                 : isCompleted
@@ -684,7 +693,8 @@ export default function HostDashboardClient() {
                                 : "border-white/10 hover:border-cyan-500/30"
                             }`}
                           >
-                            {/* Left: Time badge + Attendee info */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                              {/* Left: Time badge + Attendee info */}
                             <div className="flex items-start gap-4">
                               <div
                                 className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center shrink-0 border font-mono font-bold ${
@@ -834,13 +844,64 @@ export default function HostDashboardClient() {
                                 </span>
                               )}
 
-                              {isRescheduled && (
-                                <span className="text-xs text-amber-300 font-medium flex items-center gap-1 px-3 py-2 bg-amber-950/20 rounded-xl border border-amber-800/30 min-h-[44px]">
-                                  <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                                  <span>Rescheduled</span>
-                                </span>
-                              )}
+                                {isRescheduled && (
+                                  <span className="text-xs text-amber-300 font-medium flex items-center gap-1 px-3 py-2 bg-amber-950/20 rounded-xl border border-amber-800/30 min-h-[44px]">
+                                    <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                                    <span>Rescheduled</span>
+                                  </span>
+                                )}
+                              </div>
                             </div>
+
+                            {/* Intake Responses Expandable Section */}
+                            {Array.isArray(ticket.intakeResponses) &&
+                              ticket.intakeResponses.filter((r) => r && typeof r.answer === "string" && r.answer.trim().length > 0).length > 0 && (
+                                <div className="pt-2 border-t border-white/5 flex flex-col gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleIntakeExpand(ticket.id)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 transition-colors w-fit"
+                                    aria-expanded={expandedIntakeTicketId === ticket.id}
+                                    data-testid={`toggle-intake-${ticket.id}`}
+                                  >
+                                    <ClipboardList className="w-3.5 h-3.5 text-indigo-400" />
+                                    <span>
+                                      Intake Responses ({ticket.intakeResponses.filter((r) => r && typeof r.answer === "string" && r.answer.trim().length > 0).length})
+                                    </span>
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 transition-transform ${
+                                        expandedIntakeTicketId === ticket.id ? "rotate-180" : ""
+                                      }`}
+                                    />
+                                  </button>
+
+                                  {expandedIntakeTicketId === ticket.id && (
+                                    <div
+                                      data-testid={`intake-drawer-${ticket.id}`}
+                                      className="w-full bg-black/30 border border-white/5 rounded-xl p-3 sm:p-4 text-left mt-1"
+                                    >
+                                      <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                                        <ClipboardList className="w-3.5 h-3.5 text-indigo-400" />
+                                        <span>Intake Responses for {ticket.attendee?.name || "Attendee"}</span>
+                                      </div>
+                                      <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                                        {ticket.intakeResponses
+                                          .filter((r) => r && typeof r.answer === "string" && r.answer.trim().length > 0)
+                                          .map((r, idx) => (
+                                            <div key={r.questionId || idx} className="bg-white/5 rounded-lg p-2.5 border border-white/5">
+                                              <dt className="text-[11px] font-medium text-slate-400 mb-0.5">
+                                                {r.questionLabel || "Question"}
+                                              </dt>
+                                              <dd className="text-white font-medium break-words whitespace-pre-wrap">
+                                                {r.answer}
+                                              </dd>
+                                            </div>
+                                          ))}
+                                      </dl>
+                                    </div>
+                                  )}
+                                </div>
+                            )}
                           </div>
                         );
                       })}
@@ -921,6 +982,37 @@ export default function HostDashboardClient() {
                       <div className="text-xl font-medium text-slate-300">
                         {currentTicket.attendee?.name}
                       </div>
+                      {(() => {
+                        const currentIntake = (Array.isArray(currentTicket.intakeResponses)
+                          ? (currentTicket.intakeResponses as IntakeResponseSnapshot[])
+                          : []);
+                        const validIntake = currentIntake.filter(
+                          (r) => r && typeof r.answer === "string" && r.answer.trim().length > 0
+                        );
+                        if (validIntake.length === 0) return null;
+
+                        return (
+                          <div className="mt-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleIntakeExpand(currentTicket.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 transition-colors"
+                              aria-expanded={expandedIntakeTicketId === currentTicket.id}
+                              data-testid={`toggle-intake-${currentTicket.id}`}
+                            >
+                              <ClipboardList className="w-3.5 h-3.5 text-indigo-400" />
+                              <span>
+                                Intake Responses ({validIntake.length})
+                              </span>
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform ${
+                                  expandedIntakeTicketId === currentTicket.id ? "rotate-180" : ""
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="bg-white/5 border border-white/10 rounded-2xl p-6 min-w-[200px]">
                       <div className="text-xs text-slate-500 uppercase tracking-wider mb-1">Status</div>
@@ -933,6 +1025,42 @@ export default function HostDashboardClient() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Expanded Intake details for Currently Serving */}
+                  {(() => {
+                    if (expandedIntakeTicketId !== currentTicket.id) return null;
+                    const currentIntake = (Array.isArray(currentTicket.intakeResponses)
+                      ? (currentTicket.intakeResponses as IntakeResponseSnapshot[])
+                      : []);
+                    const validIntake = currentIntake.filter(
+                      (r) => r && typeof r.answer === "string" && r.answer.trim().length > 0
+                    );
+                    if (validIntake.length === 0) return null;
+
+                    return (
+                      <div
+                        data-testid={`intake-drawer-${currentTicket.id}`}
+                        className="mt-4 w-full bg-black/30 border border-white/5 rounded-2xl p-4 text-left"
+                      >
+                        <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                          <ClipboardList className="w-3.5 h-3.5 text-indigo-400" />
+                          <span>Intake Responses for {currentTicket.attendee?.name || "Attendee"}</span>
+                        </div>
+                        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          {validIntake.map((r, idx) => (
+                            <div key={r.questionId || idx} className="bg-white/5 rounded-lg p-2.5 border border-white/5">
+                              <dt className="text-[11px] font-medium text-slate-400 mb-0.5">
+                                {r.questionLabel || "Question"}
+                              </dt>
+                              <dd className="text-white font-medium break-words whitespace-pre-wrap">
+                                {r.answer}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </div>
+                    );
+                  })()}
 
                   {/* Resolution action buttons for Currently Serving ticket */}
                   <div className="mt-6 pt-6 border-t border-white/10 flex flex-wrap gap-3">
@@ -1002,35 +1130,101 @@ export default function HostDashboardClient() {
                   waitingTickets.map((ticket, idx) => (
                     <div
                       key={ticket.id}
-                      className="flex items-center justify-between p-4 rounded-xl bg-white/5 border border-white/5"
+                      className="p-4 rounded-xl bg-white/5 border border-white/5 flex flex-col gap-2"
                     >
-                      <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-lg border border-indigo-500/30">
-                          {ticket.queueData?.displayToken}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-4">
+                          <div className="w-12 h-12 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-lg border border-indigo-500/30">
+                            {ticket.queueData?.displayToken}
+                          </div>
+                          <div>
+                            <div className="font-medium text-slate-200">{ticket.attendee?.name}</div>
+                            <div className="text-xs text-slate-500">Pos #{idx + 1}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="font-medium text-slate-200">{ticket.attendee?.name}</div>
-                          <div className="text-xs text-slate-500">Pos #{idx + 1}</div>
+                        <div className="flex items-center gap-3">
+                          {(() => {
+                            const waitingIntake = (Array.isArray(ticket.intakeResponses)
+                              ? (ticket.intakeResponses as IntakeResponseSnapshot[])
+                              : []);
+                            const validIntake = waitingIntake.filter(
+                              (r) => r && typeof r.answer === "string" && r.answer.trim().length > 0
+                            );
+                            if (validIntake.length === 0) return null;
+
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => toggleIntakeExpand(ticket.id)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 transition-colors"
+                                aria-expanded={expandedIntakeTicketId === ticket.id}
+                                data-testid={`toggle-intake-${ticket.id}`}
+                              >
+                                <ClipboardList className="w-3.5 h-3.5 text-indigo-400" />
+                                <span>
+                                  Intake ({validIntake.length})
+                                </span>
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 transition-transform ${
+                                    expandedIntakeTicketId === ticket.id ? "rotate-180" : ""
+                                  }`}
+                                />
+                              </button>
+                            );
+                          })()}
+                          <div className="text-xs font-medium px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                            WAITING
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCancelWaitingTicket(ticket)}
+                            disabled={cancellingTicketId === ticket.id}
+                            title="Cancel ticket"
+                            className="min-h-[44px] min-w-[44px] p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center"
+                          >
+                            {cancellingTicketId === ticket.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                            ) : (
+                              <X className="w-3.5 h-3.5" />
+                            )}
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <div className="text-xs font-medium px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                          WAITING
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCancelWaitingTicket(ticket)}
-                          disabled={cancellingTicketId === ticket.id}
-                          title="Cancel ticket"
-                          className="min-h-[44px] min-w-[44px] p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center"
-                        >
-                          {cancellingTicketId === ticket.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
-                          ) : (
-                            <X className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
+
+                      {(() => {
+                        if (expandedIntakeTicketId !== ticket.id) return null;
+                        const waitingIntake = (Array.isArray(ticket.intakeResponses)
+                          ? (ticket.intakeResponses as IntakeResponseSnapshot[])
+                          : []);
+                        const validIntake = waitingIntake.filter(
+                          (r) => r && typeof r.answer === "string" && r.answer.trim().length > 0
+                        );
+                        if (validIntake.length === 0) return null;
+
+                        return (
+                          <div
+                            data-testid={`intake-drawer-${ticket.id}`}
+                            className="mt-2 w-full bg-black/30 border border-white/5 rounded-xl p-3 sm:p-4 text-left"
+                          >
+                            <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                              <ClipboardList className="w-3.5 h-3.5 text-indigo-400" />
+                              <span>Intake Responses for {ticket.attendee?.name || "Attendee"}</span>
+                            </div>
+                            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                              {validIntake.map((r, qIdx) => (
+                                <div key={r.questionId || qIdx} className="bg-white/5 rounded-lg p-2.5 border border-white/5">
+                                  <dt className="text-[11px] font-medium text-slate-400 mb-0.5">
+                                    {r.questionLabel || "Question"}
+                                  </dt>
+                                  <dd className="text-white font-medium break-words whitespace-pre-wrap">
+                                    {r.answer}
+                                  </dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </div>
+                        );
+                      })()}
                     </div>
                   ))
                 ) : (

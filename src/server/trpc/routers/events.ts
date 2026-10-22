@@ -3,6 +3,10 @@ import { router, protectedProcedure } from "../trpc";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { EVENT_CATEGORY_VALUES } from "@/lib/events/categories";
+import {
+  intakeSchemaValidator,
+  sanitizeIntakeSchema,
+} from "@/lib/events/intake";
 
 function isValidIanaTimezone(tz: string): boolean {
   try {
@@ -76,6 +80,7 @@ const createEventInput = z
       .refine(isValidIanaTimezone, "Timezone must be a valid IANA timezone"),
     mode: z.enum(["LIVE_QUEUE", "APPOINTMENT"]).default("LIVE_QUEUE"),
     appointmentConfig: appointmentConfigInput.optional(),
+    intakeSchema: intakeSchemaValidator.optional().default([]),
   })
   .refine(
     (input) => input.mode !== "APPOINTMENT" || !!input.appointmentConfig,
@@ -97,6 +102,7 @@ export const eventsRouter = router({
     const { adminFirestore } = getFirebaseAdmin();
 
     const eventRef = adminFirestore.collection("events").doc();
+    const sanitizedIntake = sanitizeIntakeSchema(input.intakeSchema ?? []);
 
     if (input.mode === "APPOINTMENT") {
       const apptConfig = input.appointmentConfig!;
@@ -129,7 +135,7 @@ export const eventsRouter = router({
           allowCancellation: apptConfig.allowCancellation,
           allowRescheduling: apptConfig.allowRescheduling,
         },
-        intakeSchema: [],
+        intakeSchema: sanitizedIntake,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -157,7 +163,7 @@ export const eventsRouter = router({
           startingSequence: 1,
           defaultServiceTimeMins: 8,
         },
-        intakeSchema: [],
+        intakeSchema: sanitizedIntake,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });

@@ -139,6 +139,7 @@ export default function TicketClient() {
             queueData: tData.queueData,
             apptData: tData.apptData,
             attendee: tData.attendee,
+            intakeResponses: Array.isArray(tData.intakeResponses) ? tData.intakeResponses : undefined,
             createdAt: tData.createdAt,
             calledAt: tData.calledAt,
             checkedInAt: tData.checkedInAt,

@@ -660,4 +660,90 @@ describe("Phase 8.5: Appointment Cancellation & Rescheduling", () => {
       });
     });
   });
+
+  /* -------------------------------------------------------------------------- */
+  /* Phase 5.3 Stage 2: Intake Responses Carry-Forward on Rescheduling          */
+  /* -------------------------------------------------------------------------- */
+  describe("Phase 5.3 Stage 2: Carrying Forward Intake Responses on Rescheduling", () => {
+    const intakeSnapshots = [
+      {
+        questionId: "q_student_id",
+        questionLabel: "Student ID Number",
+        type: "TEXT" as const,
+        answer: "S98765432",
+      },
+      {
+        questionId: "q_insurance",
+        questionLabel: "Insurance Provider",
+        type: "DROPDOWN" as const,
+        answer: "University Health Plan",
+        options: ["University Health Plan", "Private Insurance", "None / Self-pay"],
+      },
+    ];
+
+    it("carries forward validated answer snapshots to the new ticket and preserves the original snapshots", async () => {
+      seedEvent();
+      seedAppointmentSlot("2026-10-26", "0900", 1);
+      seedAppointmentSlot("2026-10-26", "1000", 0);
+
+      // Seed old ticket with intake snapshots
+      seedAppointmentTicket("tkt-with-intake", "BOOKED", {
+        intakeResponses: intakeSnapshots,
+      });
+
+      const caller = createCaller(ATTENDEE_UID);
+      const res = await caller.tickets.rescheduleAppointment({
+        eventId: EVENT_ID,
+        ticketId: "tkt-with-intake",
+        newDateId: "2026-10-26",
+        newSlotId: "1000",
+      });
+
+      expect(res.status).toBe("BOOKED");
+      expect(res.oldTicketId).toBe("tkt-with-intake");
+      expect(res.newTicketId).toBeDefined();
+
+      // Verify new ticket carries forward exact intake snapshots
+      const newTicketDoc = db.getData(`${EVENT_PATH}/tickets/${res.newTicketId}`);
+      expect(newTicketDoc).toBeDefined();
+      expect(newTicketDoc?.intakeResponses).toEqual(intakeSnapshots);
+
+      // Verify original ticket's snapshots remain untouched and preserved
+      const oldTicketDoc = db.getData(`${EVENT_PATH}/tickets/tkt-with-intake`);
+      expect(oldTicketDoc).toBeDefined();
+      expect(oldTicketDoc?.status).toBe("RESCHEDULED");
+      expect(oldTicketDoc?.rescheduledToTicketId).toBe(res.newTicketId);
+      expect(oldTicketDoc?.intakeResponses).toEqual(intakeSnapshots);
+
+      // Verify getTicket on new ticket returns the carried-forward snapshots
+      const readNewTicket = await caller.tickets.getTicket({
+        eventId: EVENT_ID,
+        ticketId: res.newTicketId,
+      });
+      expect(readNewTicket.intakeResponses).toEqual(intakeSnapshots);
+    });
+
+    it("handles legacy tickets without intakeResponses cleanly during rescheduling", async () => {
+      seedEvent();
+      seedAppointmentSlot("2026-10-26", "0900", 1);
+      seedAppointmentSlot("2026-10-26", "1000", 0);
+
+      // Seed legacy ticket with no intakeResponses field
+      seedAppointmentTicket("tkt-legacy-resched", "BOOKED", {
+        intakeResponses: undefined,
+      });
+
+      const caller = createCaller(ATTENDEE_UID);
+      const res = await caller.tickets.rescheduleAppointment({
+        eventId: EVENT_ID,
+        ticketId: "tkt-legacy-resched",
+        newDateId: "2026-10-26",
+        newSlotId: "1000",
+      });
+
+      expect(res.status).toBe("BOOKED");
+      const newTicketDoc = db.getData(`${EVENT_PATH}/tickets/${res.newTicketId}`);
+      expect(newTicketDoc?.intakeResponses).toEqual([]);
+    });
+  });
 });

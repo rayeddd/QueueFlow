@@ -340,4 +340,186 @@ describe("eventsRouter.create", () => {
     });
     expect(mockSet).not.toHaveBeenCalled();
   });
+
+  it("persists valid intakeSchema for LIVE_QUEUE events", async () => {
+    const caller = createCaller("host-uid-1");
+    const intake = [
+      { id: "q1", type: "TEXT" as const, label: "Reason for visit", required: true },
+      { id: "q2", type: "DROPDOWN" as const, label: "Urgency", required: false, options: ["Routine", "Urgent"] },
+    ];
+
+    const result = await caller.events.create({
+      ...validInput,
+      intakeSchema: intake,
+    });
+
+    expect(result).toEqual({ eventId: "new-event-123" });
+    const written = mockSet.mock.calls[0][0];
+    expect(written.intakeSchema).toEqual([
+      { id: "q1", type: "TEXT", label: "Reason for visit", required: true },
+      { id: "q2", type: "DROPDOWN", label: "Urgency", required: false, options: ["Routine", "Urgent"] },
+    ]);
+  });
+
+  it("persists valid intakeSchema for APPOINTMENT events", async () => {
+    const caller = createCaller("host-uid-1");
+    const intake = [
+      { id: "q_student_id", type: "TEXT" as const, label: "Student ID", required: true },
+      { id: "q_topic", type: "DROPDOWN" as const, label: "Advising Topic", required: true, options: ["Academics", "Career", "Graduation"] },
+    ];
+
+    const result = await caller.events.create({
+      ...validInput,
+      mode: "APPOINTMENT",
+      appointmentConfig: {
+        operatingDays: [1, 2, 3],
+        startTime: "10:00",
+        endTime: "16:00",
+        slotDurationMins: 30,
+        capacityPerSlot: 1,
+        advanceBookingDays: 7,
+      },
+      intakeSchema: intake,
+    });
+
+    expect(result).toEqual({ eventId: "new-event-123" });
+    const written = mockSet.mock.calls[0][0];
+    expect(written.supportedModes).toEqual(["APPOINTMENT"]);
+    expect(written.intakeSchema).toEqual([
+      { id: "q_student_id", type: "TEXT", label: "Student ID", required: true },
+      { id: "q_topic", type: "DROPDOWN", label: "Advising Topic", required: true, options: ["Academics", "Career", "Graduation"] },
+    ]);
+  });
+
+  it("sanitizes intakeSchema by trimming strings and removing options from TEXT questions", async () => {
+    const caller = createCaller("host-uid-1");
+    const intake = [
+      { id: "  q1  ", type: "TEXT" as const, label: "  Symptoms  ", required: true },
+      { id: "  q2  ", type: "DROPDOWN" as const, label: "  Dept  ", required: false, options: ["  Cardio  ", "  General  "] },
+    ];
+
+    await caller.events.create({
+      ...validInput,
+      intakeSchema: intake,
+    });
+
+    const written = mockSet.mock.calls[0][0];
+    expect(written.intakeSchema).toEqual([
+      { id: "q1", type: "TEXT", label: "Symptoms", required: true },
+      { id: "q2", type: "DROPDOWN", label: "Dept", required: false, options: ["Cardio", "General"] },
+    ]);
+  });
+
+  it.each([
+    [
+      "more than 10 questions",
+      {
+        intakeSchema: Array.from({ length: 11 }, (_, i) => ({
+          id: `q_${i}`,
+          type: "TEXT",
+          label: `Question ${i}`,
+          required: false,
+        })),
+      },
+    ],
+    [
+      "duplicate question IDs",
+      {
+        intakeSchema: [
+          { id: "dup", type: "TEXT", label: "Question 1", required: false },
+          { id: "dup", type: "TEXT", label: "Question 2", required: false },
+        ],
+      },
+    ],
+    [
+      "blank question ID",
+      {
+        intakeSchema: [{ id: "   ", type: "TEXT", label: "Question", required: false }],
+      },
+    ],
+    [
+      "blank question label",
+      {
+        intakeSchema: [{ id: "q1", type: "TEXT", label: "   ", required: false }],
+      },
+    ],
+    [
+      "overlong question label (> 120 chars)",
+      {
+        intakeSchema: [{ id: "q1", type: "TEXT", label: "x".repeat(121), required: false }],
+      },
+    ],
+    [
+      "unsupported question type",
+      {
+        intakeSchema: [{ id: "q1", type: "CHECKBOX", label: "Are you ready?", required: false }],
+      },
+    ],
+    [
+      "dropdown with no options",
+      {
+        intakeSchema: [{ id: "q1", type: "DROPDOWN", label: "Pick one", required: false }],
+      },
+    ],
+    [
+      "dropdown with fewer than 2 options",
+      {
+        intakeSchema: [{ id: "q1", type: "DROPDOWN", label: "Pick one", required: false, options: ["Only One"] }],
+      },
+    ],
+    [
+      "dropdown with more than 10 options",
+      {
+        intakeSchema: [
+          {
+            id: "q1",
+            type: "DROPDOWN",
+            label: "Pick one",
+            required: false,
+            options: Array.from({ length: 11 }, (_, i) => `Option ${i + 1}`),
+          },
+        ],
+      },
+    ],
+    [
+      "dropdown with duplicate options",
+      {
+        intakeSchema: [
+          { id: "q1", type: "DROPDOWN", label: "Pick one", required: false, options: ["Yes", "yes"] },
+        ],
+      },
+    ],
+    [
+      "dropdown with blank option",
+      {
+        intakeSchema: [
+          { id: "q1", type: "DROPDOWN", label: "Pick one", required: false, options: ["Valid Option", "   "] },
+        ],
+      },
+    ],
+    [
+      "dropdown with overlong option (> 60 chars)",
+      {
+        intakeSchema: [
+          { id: "q1", type: "DROPDOWN", label: "Pick one", required: false, options: ["Valid Option", "o".repeat(61)] },
+        ],
+      },
+    ],
+    [
+      "text question with dropdown options provided",
+      {
+        intakeSchema: [
+          { id: "q1", type: "TEXT", label: "Your name", required: false, options: ["Alice", "Bob"] },
+        ],
+      },
+    ],
+  ])("rejects invalid intake schema: %s", async (_label, override) => {
+    const caller = createCaller("host-uid-1");
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(caller.events.create({ ...validInput, ...(override as any) })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
 });

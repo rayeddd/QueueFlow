@@ -36,12 +36,18 @@ import {
 import { trpc } from "@/lib/trpc/client";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
+import type { IntakeQuestion } from "@/lib/events/intake";
+import {
+  IntakeQuestionnaire,
+  validateAttendeeIntake,
+} from "@/components/intake/IntakeQuestionnaire";
 
 export interface AppointmentSlotPickerProps {
   eventId: string;
   eventTitle: string;
   schedule: EventSchedule | null | undefined;
   defaultApptConfig: DefaultApptConfig | null | undefined;
+  intakeSchema?: IntakeQuestion[];
   onSlotSelected?: (selection: { dateId: string; slot: AppointmentSlot }) => void;
   onBookingConfirmed?: (booking: {
     ticketId: string;
@@ -66,6 +72,7 @@ export function AppointmentSlotPicker({
   eventTitle,
   schedule,
   defaultApptConfig,
+  intakeSchema,
   onSlotSelected,
   onBookingConfirmed,
   initialDateId,
@@ -116,6 +123,8 @@ export function AppointmentSlotPicker({
   const [attendeePhone, setAttendeePhone] = useState("");
   const [attendeeEmail, setAttendeeEmail] = useState("");
   const [attendeeNotes, setAttendeeNotes] = useState("");
+  const [intakeAnswers, setIntakeAnswers] = useState<Record<string, string>>({});
+  const [intakeErrors, setIntakeErrors] = useState<Record<string, string>>({});
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -286,6 +295,20 @@ export function AppointmentSlotPicker({
       return;
     }
 
+    // Validate intake questionnaire
+    const isSchemaMalformed = intakeSchema !== undefined && !Array.isArray(intakeSchema);
+    if (isSchemaMalformed) {
+      setSubmitError("Event intake configuration is malformed. Please reload the page.");
+      return;
+    }
+    const questions = Array.isArray(intakeSchema) ? intakeSchema : [];
+    const validation = validateAttendeeIntake(questions, intakeAnswers);
+    if (!validation.isValid) {
+      setIntakeErrors(validation.errors);
+      return;
+    }
+    setIntakeErrors({});
+
     setIsSubmitting(true);
     setSubmitError(null);
 
@@ -298,6 +321,7 @@ export function AppointmentSlotPicker({
         phone: attendeePhone.trim() || undefined,
         email: attendeeEmail.trim() || undefined,
         notes: attendeeNotes.trim() || undefined,
+        intakeResponses: validation.formattedResponses.length > 0 ? validation.formattedResponses : undefined,
         idempotencyKey: idempotencyKeyRef.current || undefined,
       });
 
@@ -742,6 +766,32 @@ export function AppointmentSlotPicker({
                     />
                   </div>
                 </div>
+
+                {intakeSchema !== undefined && !Array.isArray(intakeSchema) && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <p>Event intake configuration is malformed. Please reload the page.</p>
+                  </div>
+                )}
+
+                <IntakeQuestionnaire
+                  questions={Array.isArray(intakeSchema) ? intakeSchema : []}
+                  answers={intakeAnswers}
+                  errors={intakeErrors}
+                  onChange={(qId, val) => {
+                    setIntakeAnswers((prev) => ({ ...prev, [qId]: val }));
+                    setIntakeErrors((prev) => {
+                      if (!prev[qId]) return prev;
+                      const next = { ...prev };
+                      delete next[qId];
+                      return next;
+                    });
+                  }}
+                  disabled={isSubmitting || (intakeSchema !== undefined && !Array.isArray(intakeSchema))}
+                />
               </div>
 
               {/* Submit Error Banner */}
@@ -758,7 +808,7 @@ export function AppointmentSlotPicker({
               {/* Action Button */}
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (intakeSchema !== undefined && !Array.isArray(intakeSchema))}
                 className="w-full min-h-[48px] py-3.5 px-4 rounded-xl font-bold text-white text-sm bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 disabled:opacity-50 disabled:pointer-events-none transition-all shadow-lg shadow-cyan-950/30 flex items-center justify-center gap-2 active:scale-95"
               >
                 {isSubmitting ? (

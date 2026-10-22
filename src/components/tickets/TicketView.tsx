@@ -21,11 +21,13 @@ import {
   Calendar,
   Globe,
   ArrowRight,
+  ClipboardList,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { getTicketTimezoneDetails } from "@/lib/appointments/schedule";
+import type { IntakeResponseSnapshot } from "@/lib/events/intake";
 
 export interface TicketData {
   id: string;
@@ -49,6 +51,7 @@ export interface TicketData {
     name: string;
     phone?: string | null;
   };
+  intakeResponses?: IntakeResponseSnapshot[];
   createdAt?: string | { toDate?: () => Date } | null;
   calledAt?: string | { toDate?: () => Date } | null;
   checkedInAt?: string | { toDate?: () => Date } | null;
@@ -708,6 +711,56 @@ export function TicketView({
             </div>
           )}
         </article>
+
+        {/* Intake Summary Section (Displays immutable saved response snapshot) */}
+        {(() => {
+          if (!Array.isArray(ticket.intakeResponses)) return null;
+          const validResponses = ticket.intakeResponses.filter(
+            (r) =>
+              r &&
+              typeof r === "object" &&
+              typeof r.questionLabel === "string" &&
+              typeof r.answer === "string" &&
+              r.answer.trim().length > 0
+          );
+          if (validResponses.length === 0) return null;
+
+          return (
+            <section
+              aria-label="Intake Summary"
+              data-testid="intake-summary-section"
+              className="bg-[#131127]/60 border border-white/10 rounded-2xl p-4 sm:p-5 flex flex-col gap-3"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-300 uppercase tracking-wider">
+                <ClipboardList className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span>Intake Summary</span>
+              </div>
+              <dl className="space-y-3 text-xs">
+                {validResponses.map((r, idx) => (
+                  <div
+                    key={r.questionId || idx}
+                    className="pt-2.5 first:pt-0 border-t first:border-t-0 border-white/5"
+                    data-testid={`intake-response-${r.questionId || idx}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-0.5">
+                      <dt className="text-[11px] font-medium text-slate-400">
+                        {r.questionLabel || "Question"}
+                      </dt>
+                      {r.type && (
+                        <span className="text-[10px] uppercase font-mono text-slate-500 bg-white/5 px-1.5 py-0.5 rounded">
+                          {r.type === "DROPDOWN" ? "Choice" : "Text"}
+                        </span>
+                      )}
+                    </div>
+                    <dd className="text-white font-medium break-words whitespace-pre-wrap">
+                      {r.answer}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          );
+        })()}
 
         {/* Event Information Card */}
         {event && (

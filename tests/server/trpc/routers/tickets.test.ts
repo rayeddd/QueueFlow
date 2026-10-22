@@ -177,6 +177,442 @@ describe("ticketsRouter.joinQueue", () => {
     await expect(caller.tickets.joinQueue({ eventId: "event-1", name: "John" }))
       .rejects.toThrowError("You are already waiting in this queue");
   });
+
+  describe("Phase 5.3 Stage 2: Intake Response Validation & Persistence", () => {
+    const intakeSchema = [
+      {
+        id: "q_reason",
+        type: "TEXT" as const,
+        label: "Reason for Visit",
+        required: true,
+      },
+      {
+        id: "q_notes",
+        type: "TEXT" as const,
+        label: "Additional Notes",
+        required: false,
+      },
+      {
+        id: "q_urgency",
+        type: "DROPDOWN" as const,
+        label: "Urgency Level",
+        required: true,
+        options: ["Low", "Medium", "High"],
+      },
+    ];
+
+    it("accepts omitted responses for legacy events with no intakeSchema", async () => {
+      const caller = createCaller("test-user-legacy");
+
+      // Event doc without intakeSchema
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+        }),
+      });
+
+      // Session doc
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          queueState: { nextSequence: 1, activeWaitingCount: 0 },
+        }),
+      });
+
+      // Existing tickets query (empty)
+      mockGet.mockResolvedValueOnce({ empty: true });
+
+      const result = await caller.tickets.joinQueue({
+        eventId: "event-legacy",
+        name: "Legacy Attendee",
+      });
+
+      expect(result.ticketId).toBe("new-ticket-123");
+      expect(mockSet).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          intakeResponses: [],
+        })
+      );
+    });
+
+    it("rejects non-empty responses for legacy events with no intakeSchema", async () => {
+      const caller = createCaller("test-user-legacy-fail");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+        }),
+      });
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-legacy",
+          name: "Attacker",
+          intakeResponses: [{ questionId: "nonexistent", answer: "Sneaky" }],
+        })
+      ).rejects.toThrowError(/Unknown question ID: "nonexistent"/);
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("validates and persists authoritative answer snapshots for valid required, optional, and dropdown responses", async () => {
+      const caller = createCaller("test-user-valid");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          queueState: { nextSequence: 5, activeWaitingCount: 2 },
+        }),
+      });
+
+      mockGet.mockResolvedValueOnce({ empty: true });
+
+      const result = await caller.tickets.joinQueue({
+        eventId: "event-1",
+        name: "Valid Attendee",
+        intakeResponses: [
+          { questionId: "q_reason", answer: "  Annual Checkup  " },
+          { questionId: "q_notes", answer: "First time at this clinic" },
+          { questionId: "q_urgency", answer: "Medium" },
+        ],
+      });
+
+      expect(result.ticketId).toBe("new-ticket-123");
+      expect(mockSet).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          intakeResponses: [
+            {
+              questionId: "q_reason",
+              questionLabel: "Reason for Visit",
+              type: "TEXT",
+              answer: "Annual Checkup",
+            },
+            {
+              questionId: "q_notes",
+              questionLabel: "Additional Notes",
+              type: "TEXT",
+              answer: "First time at this clinic",
+            },
+            {
+              questionId: "q_urgency",
+              questionLabel: "Urgency Level",
+              type: "DROPDOWN",
+              answer: "Medium",
+              options: ["Low", "Medium", "High"],
+            },
+          ],
+        })
+      );
+    });
+
+    it("omits empty/whitespace-only optional responses from the snapshot", async () => {
+      const caller = createCaller("test-user-opt");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          queueState: { nextSequence: 1, activeWaitingCount: 0 },
+        }),
+      });
+
+      mockGet.mockResolvedValueOnce({ empty: true });
+
+      await caller.tickets.joinQueue({
+        eventId: "event-1",
+        name: "Optional Attendee",
+        intakeResponses: [
+          { questionId: "q_reason", answer: "Need assistance" },
+          { questionId: "q_notes", answer: "   " }, // Blank optional
+          { questionId: "q_urgency", answer: "Low" },
+        ],
+      });
+
+      expect(mockSet).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          intakeResponses: [
+            {
+              questionId: "q_reason",
+              questionLabel: "Reason for Visit",
+              type: "TEXT",
+              answer: "Need assistance",
+            },
+            {
+              questionId: "q_urgency",
+              questionLabel: "Urgency Level",
+              type: "DROPDOWN",
+              answer: "Low",
+              options: ["Low", "Medium", "High"],
+            },
+          ],
+        })
+      );
+    });
+
+    it("rejects missing required answer and leaves queue state untouched", async () => {
+      const caller = createCaller("test-user-missing");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Missing Attendee",
+          intakeResponses: [{ questionId: "q_urgency", answer: "Low" }],
+        })
+      ).rejects.toThrowError(/Answer is required for question: "Reason for Visit"/);
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects whitespace-only required answer and leaves queue state untouched", async () => {
+      const caller = createCaller("test-user-whitespace");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Whitespace Attendee",
+          intakeResponses: [
+            { questionId: "q_reason", answer: "    \t\n  " },
+            { questionId: "q_urgency", answer: "Low" },
+          ],
+        })
+      ).rejects.toThrowError(/Answer is required for question: "Reason for Visit"/);
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects unknown question ID and leaves queue state untouched", async () => {
+      const caller = createCaller("test-user-unknown");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Unknown Attendee",
+          intakeResponses: [
+            { questionId: "q_reason", answer: "Checkup" },
+            { questionId: "q_urgency", answer: "Low" },
+            { questionId: "q_forged_question", answer: "Hacked" },
+          ],
+        })
+      ).rejects.toThrowError(/Unknown question ID: "q_forged_question"/);
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects duplicate response IDs and leaves queue state untouched", async () => {
+      const caller = createCaller("test-user-duplicate");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Duplicate Attendee",
+          intakeResponses: [
+            { questionId: "q_reason", answer: "Answer 1" },
+            { questionId: "q_reason", answer: "Answer 2" },
+            { questionId: "q_urgency", answer: "Low" },
+          ],
+        })
+      ).rejects.toThrow();
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid dropdown option and leaves queue state untouched", async () => {
+      const caller = createCaller("test-user-invalid-dropdown");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Invalid Option Attendee",
+          intakeResponses: [
+            { questionId: "q_reason", answer: "Checkup" },
+            { questionId: "q_urgency", answer: "UltraExtreme" }, // Not in Low, Medium, High
+          ],
+        })
+      ).rejects.toThrowError(/Invalid option "UltraExtreme" selected for question: "Urgency Level"/);
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects text answer over 500 characters", async () => {
+      const caller = createCaller("test-user-long");
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Long Attendee",
+          intakeResponses: [
+            { questionId: "q_reason", answer: "A".repeat(501) },
+            { questionId: "q_urgency", answer: "Low" },
+          ],
+        })
+      ).rejects.toThrow();
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects malformed response structure or wrong answer type", async () => {
+      const caller = createCaller("test-user-malformed");
+
+      await expect(
+        caller.tickets.joinQueue({
+          eventId: "event-1",
+          name: "Malformed Attendee",
+          intakeResponses: [{ questionId: "q_reason", answer: 12345 as unknown as string }],
+        })
+      ).rejects.toThrow();
+
+      expect(mockSet).not.toHaveBeenCalled();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("ignores forged client-supplied question labels or types and uses server authoritative definitions", async () => {
+      const caller = createCaller("test-user-forged-meta");
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+          intakeSchema,
+        }),
+      });
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          queueState: { nextSequence: 1, activeWaitingCount: 0 },
+        }),
+      });
+
+      mockGet.mockResolvedValueOnce({ empty: true });
+
+      await caller.tickets.joinQueue({
+        eventId: "event-1",
+        name: "Forged Meta Attendee",
+        intakeResponses: [
+          {
+            questionId: "q_reason",
+            answer: "Checkup",
+            questionLabel: "Forged Label",
+            type: "DROPDOWN",
+            options: ["Forged Option"],
+          } as unknown as { questionId: string; answer: string },
+          { questionId: "q_urgency", answer: "High" },
+        ],
+      });
+
+      expect(mockSet).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          intakeResponses: [
+            {
+              questionId: "q_reason",
+              questionLabel: "Reason for Visit", // Authoritative server label
+              type: "TEXT", // Authoritative server type
+              answer: "Checkup",
+            },
+            {
+              questionId: "q_urgency",
+              questionLabel: "Urgency Level",
+              type: "DROPDOWN",
+              answer: "High",
+              options: ["Low", "Medium", "High"],
+            },
+          ],
+        })
+      );
+    });
+  });
 });
 
 describe("ticketsRouter.callNext", () => {

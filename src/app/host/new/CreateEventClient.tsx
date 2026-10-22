@@ -15,12 +15,189 @@ import {
   Globe,
   Users,
   Calendar,
+  HelpCircle,
+  Plus,
+  Trash2,
+  AlignLeft,
+  List,
+  Eye,
+  AlertCircle,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { trpc } from "@/lib/trpc/client";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { EVENT_CATEGORIES } from "@/lib/events/categories";
+export {
+  MAX_INTAKE_QUESTIONS,
+  MIN_DROPDOWN_OPTIONS,
+  MAX_DROPDOWN_OPTIONS,
+  MAX_QUESTION_LABEL_LENGTH,
+  MAX_DROPDOWN_OPTION_LENGTH,
+};
+import {
+  type IntakeQuestion,
+  MAX_INTAKE_QUESTIONS,
+  MIN_DROPDOWN_OPTIONS,
+  MAX_DROPDOWN_OPTIONS,
+  MAX_QUESTION_LABEL_LENGTH,
+  MAX_DROPDOWN_OPTION_LENGTH,
+  generateQuestionId,
+  sanitizeIntakeSchema,
+} from "@/lib/events/intake";
+
+/**
+ * Creates a blank new draft intake question with a stable unique ID.
+ */
+export function createIntakeQuestionDraft(): IntakeQuestion {
+  return {
+    id: generateQuestionId(),
+    type: "TEXT",
+    label: "",
+    required: false,
+  };
+}
+
+/**
+ * Pure helper to switch question type between TEXT and DROPDOWN.
+ * Preserves question ID and label; removes options for TEXT,
+ * and initializes a sensible editable set of 2 options for DROPDOWN if needed.
+ */
+export function switchQuestionType(
+  question: IntakeQuestion,
+  targetType: "TEXT" | "DROPDOWN"
+): IntakeQuestion {
+  if (targetType === "TEXT") {
+    return {
+      id: question.id,
+      label: question.label,
+      required: question.required,
+      type: "TEXT",
+      options: undefined,
+    };
+  }
+
+  const currentOpts = question.options ?? [];
+  const initialOpts =
+    currentOpts.length >= MIN_DROPDOWN_OPTIONS
+      ? currentOpts
+      : ["Option 1", "Option 2"];
+
+  return {
+    id: question.id,
+    label: question.label,
+    required: question.required,
+    type: "DROPDOWN",
+    options: initialOpts,
+  };
+}
+
+/**
+ * Pure helper to add an option to a DROPDOWN question up to MAX_DROPDOWN_OPTIONS.
+ */
+export function addDropdownOption(question: IntakeQuestion): IntakeQuestion {
+  const currentOpts = question.options ?? [];
+  if (currentOpts.length >= MAX_DROPDOWN_OPTIONS) return question;
+  return {
+    ...question,
+    options: [...currentOpts, `Option ${currentOpts.length + 1}`],
+  };
+}
+
+/**
+ * Pure helper to update a dropdown option value by index.
+ */
+export function updateDropdownOption(
+  question: IntakeQuestion,
+  index: number,
+  value: string
+): IntakeQuestion {
+  const currentOpts = [...(question.options ?? [])];
+  if (index < 0 || index >= currentOpts.length) return question;
+  currentOpts[index] = value;
+  return {
+    ...question,
+    options: currentOpts,
+  };
+}
+
+/**
+ * Pure helper to remove a dropdown option, stopping at MIN_DROPDOWN_OPTIONS (2).
+ */
+export function removeDropdownOption(
+  question: IntakeQuestion,
+  index: number
+): IntakeQuestion {
+  const currentOpts = question.options ?? [];
+  if (currentOpts.length <= MIN_DROPDOWN_OPTIONS) return question;
+  return {
+    ...question,
+    options: currentOpts.filter((_, i) => i !== index),
+  };
+}
+
+/**
+ * Pure helper to reorder questions in the list while keeping question IDs unchanged.
+ */
+export function reorderQuestions(
+  questions: IntakeQuestion[],
+  fromIndex: number,
+  toIndex: number
+): IntakeQuestion[] {
+  if (
+    fromIndex < 0 ||
+    fromIndex >= questions.length ||
+    toIndex < 0 ||
+    toIndex >= questions.length ||
+    fromIndex === toIndex
+  ) {
+    return questions;
+  }
+  const next = [...questions];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+/**
+ * Validates a single question draft and returns an actionable error message if invalid.
+ */
+export function validateIntakeQuestion(q: IntakeQuestion): string | null {
+  const trimmedLabel = q.label.trim();
+  if (trimmedLabel.length === 0) {
+    return "Question label is required";
+  }
+  if (trimmedLabel.length > MAX_QUESTION_LABEL_LENGTH) {
+    return `Question label cannot exceed ${MAX_QUESTION_LABEL_LENGTH} characters`;
+  }
+  if (q.type === "DROPDOWN") {
+    const opts = q.options ?? [];
+    if (opts.length < MIN_DROPDOWN_OPTIONS) {
+      return `Dropdown questions must have at least ${MIN_DROPDOWN_OPTIONS} options`;
+    }
+    if (opts.length > MAX_DROPDOWN_OPTIONS) {
+      return `Dropdown questions cannot exceed ${MAX_DROPDOWN_OPTIONS} options`;
+    }
+    const seen = new Set<string>();
+    for (let i = 0; i < opts.length; i++) {
+      const opt = opts[i].trim();
+      if (opt.length === 0) {
+        return `Option ${i + 1} cannot be blank`;
+      }
+      if (opt.length > MAX_DROPDOWN_OPTION_LENGTH) {
+        return `Option ${i + 1} cannot exceed ${MAX_DROPDOWN_OPTION_LENGTH} characters`;
+      }
+      const lower = opt.toLowerCase();
+      if (seen.has(lower)) {
+        return `Dropdown options must be unique ("${opt}" is repeated)`;
+      }
+      seen.add(lower);
+    }
+  }
+  return null;
+}
 
 const inputClass =
   "w-full bg-[#0B0A1A] border border-white/10 rounded-xl py-3 pr-4 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-all";
@@ -114,6 +291,64 @@ export default function CreateEventClient() {
   const [allowCancellation, setAllowCancellation] = useState(true);
   const [allowRescheduling, setAllowRescheduling] = useState(true);
 
+  // Intake Questions Configuration
+  const [questions, setQuestions] = useState<IntakeQuestion[]>([]);
+
+  const questionErrors = useMemo(() => {
+    const errs: Record<string, string | null> = {};
+    for (const q of questions) {
+      errs[q.id] = validateIntakeQuestion(q);
+    }
+    return errs;
+  }, [questions]);
+
+  const isIntakeValid = useMemo(() => {
+    return questions.every((q) => validateIntakeQuestion(q) === null);
+  }, [questions]);
+
+  const handleAddQuestion = () => {
+    if (questions.length >= MAX_INTAKE_QUESTIONS) return;
+    setQuestions((prev) => [...prev, createIntakeQuestionDraft()]);
+  };
+
+  const handleRemoveQuestion = (id: string) => {
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  };
+
+  const handleUpdateQuestion = (id: string, updates: Partial<IntakeQuestion>) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, ...updates } : q))
+    );
+  };
+
+  const handleTypeChange = (id: string, newType: "TEXT" | "DROPDOWN") => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? switchQuestionType(q, newType) : q))
+    );
+  };
+
+  const handleAddOption = (questionId: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === questionId ? addDropdownOption(q) : q))
+    );
+  };
+
+  const handleUpdateOption = (questionId: string, index: number, value: string) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === questionId ? updateDropdownOption(q, index, value) : q))
+    );
+  };
+
+  const handleRemoveOption = (questionId: string, index: number) => {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === questionId ? removeDropdownOption(q, index) : q))
+    );
+  };
+
+  const handleMoveQuestion = (fromIndex: number, toIndex: number) => {
+    setQuestions((prev) => reorderQuestions(prev, fromIndex, toIndex));
+  };
+
   // Identity: reuse the existing Firebase Auth session, or provision an anonymous one.
   useEffect(() => {
     const { auth } = getFirebaseClient();
@@ -151,7 +386,8 @@ export default function CreateEventClient() {
       title.trim() &&
       description.trim() &&
       placeName.trim() &&
-      timezone;
+      timezone &&
+      isIntakeValid;
 
     if (!baseValid) return false;
 
@@ -178,14 +414,25 @@ export default function CreateEventClient() {
     isOperatingHoursValid,
     capacityPerSlot,
     advanceBookingDays,
+    isIntakeValid,
   ]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
 
+    if (questions.length > 0) {
+      const invalid = questions.find((q) => validateIntakeQuestion(q) !== null);
+      if (invalid) {
+        setError(`Intake Question Error: ${validateIntakeQuestion(invalid)}`);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     setError(null);
+
+    const sanitizedIntake = questions.length > 0 ? sanitizeIntakeSchema(questions) : [];
 
     try {
       const payload =
@@ -211,6 +458,7 @@ export default function CreateEventClient() {
                 allowCancellation,
                 allowRescheduling,
               },
+              intakeSchema: sanitizedIntake,
             }
           : {
               hostDisplayName: hostDisplayName.trim(),
@@ -223,6 +471,7 @@ export default function CreateEventClient() {
               },
               timezone,
               mode: "LIVE_QUEUE" as const,
+              intakeSchema: sanitizedIntake,
             };
 
       const result = await trpc.events.create.mutate(payload);
@@ -688,6 +937,317 @@ export default function CreateEventClient() {
                 </div>
               </motion.div>
             )}
+
+            {/* Custom Intake Questions Section */}
+            <div className="space-y-4 pt-4 border-t border-white/10" data-testid="intake-questions-section">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm font-semibold text-slate-200">
+                      Intake Questions
+                    </label>
+                    <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                      {questions.length}/{MAX_INTAKE_QUESTIONS}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Attendees will answer these questions when joining the queue or booking an appointment.
+                  </p>
+                </div>
+                {questions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleAddQuestion}
+                    disabled={questions.length >= MAX_INTAKE_QUESTIONS}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                    aria-label={
+                      questions.length >= MAX_INTAKE_QUESTIONS
+                        ? `Maximum question limit reached (${MAX_INTAKE_QUESTIONS})`
+                        : "Add another intake question"
+                    }
+                    title={
+                      questions.length >= MAX_INTAKE_QUESTIONS
+                        ? `Maximum of ${MAX_INTAKE_QUESTIONS} questions reached`
+                        : undefined
+                    }
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Question
+                  </button>
+                )}
+              </div>
+
+              {questions.length === 0 ? (
+                <div className="p-6 rounded-2xl border border-dashed border-white/10 bg-white/[0.01] text-center">
+                  <div className="w-10 h-10 rounded-full bg-cyan-500/10 text-cyan-400 flex items-center justify-center mx-auto mb-3">
+                    <HelpCircle className="w-5 h-5" />
+                  </div>
+                  <p className="text-sm font-medium text-slate-300 mb-1">No intake questions added</p>
+                  <p className="text-xs text-slate-500 max-w-sm mx-auto mb-4">
+                    Add optional questions if you need information from attendees when they join the queue or book an appointment.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleAddQuestion}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-cyan-400 rounded-xl text-xs font-semibold transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add First Question
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {questions.map((q, qIndex) => {
+                    const qError = questionErrors[q.id];
+                    return (
+                      <div
+                        key={q.id}
+                        className="p-4 sm:p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-4 focus-within:border-cyan-500/40 transition-colors"
+                        data-testid={`intake-question-card-${qIndex}`}
+                      >
+                        {/* Question Card Header */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-slate-300">
+                              Question {qIndex + 1}
+                            </span>
+
+                            {/* Reordering controls */}
+                            <div className="flex items-center gap-0.5 bg-[#0B0A1A] border border-white/10 rounded-lg p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleMoveQuestion(qIndex, qIndex - 1)}
+                                disabled={qIndex === 0}
+                                className="p-1 text-slate-400 hover:text-white disabled:opacity-20 disabled:hover:text-slate-400 transition-colors rounded"
+                                aria-label={`Move question ${qIndex + 1} up`}
+                                title="Move question up"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveQuestion(qIndex, qIndex + 1)}
+                                disabled={qIndex === questions.length - 1}
+                                className="p-1 text-slate-400 hover:text-white disabled:opacity-20 disabled:hover:text-slate-400 transition-colors rounded"
+                                aria-label={`Move question ${qIndex + 1} down`}
+                                title="Move question down"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Question Type Toggle */}
+                            <div
+                              className="flex items-center p-0.5 bg-[#0B0A1A] border border-white/10 rounded-lg text-xs"
+                              role="radiogroup"
+                              aria-label={`Question ${qIndex + 1} type`}
+                            >
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={q.type === "TEXT"}
+                                onClick={() => handleTypeChange(q.id, "TEXT")}
+                                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
+                                  q.type === "TEXT"
+                                    ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-semibold"
+                                    : "text-slate-400 hover:text-white"
+                                }`}
+                              >
+                                <AlignLeft className="w-3 h-3" />
+                                Text
+                              </button>
+                              <button
+                                type="button"
+                                role="radio"
+                                aria-checked={q.type === "DROPDOWN"}
+                                onClick={() => handleTypeChange(q.id, "DROPDOWN")}
+                                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
+                                  q.type === "DROPDOWN"
+                                    ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-semibold"
+                                    : "text-slate-400 hover:text-white"
+                                }`}
+                              >
+                                <List className="w-3 h-3" />
+                                Dropdown
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            {/* Required Checkbox Toggle */}
+                            <label className="flex items-center gap-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={q.required}
+                                onChange={(e) =>
+                                  handleUpdateQuestion(q.id, { required: e.target.checked })
+                                }
+                                className="w-3.5 h-3.5 rounded text-cyan-600 focus:ring-cyan-500 border-white/20 bg-[#0B0A1A]"
+                                aria-label={`Question ${qIndex + 1} required`}
+                              />
+                              <span className="text-xs text-slate-300 font-medium">Required</span>
+                            </label>
+
+                            {/* Remove Question Button */}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveQuestion(q.id)}
+                              className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-500/10 transition-colors"
+                              aria-label={`Remove question ${qIndex + 1}`}
+                              title={`Remove question ${qIndex + 1}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Question Prompt Input */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <label htmlFor={`q-label-${q.id}`} className="font-medium text-slate-300">
+                              Question Prompt / Label
+                            </label>
+                            <span className="text-slate-500 text-[11px]">
+                              {q.label.length}/{MAX_QUESTION_LABEL_LENGTH}
+                            </span>
+                          </div>
+                          <input
+                            id={`q-label-${q.id}`}
+                            type="text"
+                            maxLength={MAX_QUESTION_LABEL_LENGTH}
+                            value={q.label}
+                            onChange={(e) => handleUpdateQuestion(q.id, { label: e.target.value })}
+                            placeholder="e.g. Reason for consultation, Student ID number..."
+                            className={`${inputClass} pl-3.5 text-sm`}
+                          />
+                        </div>
+
+                        {/* Dropdown Options Manager (if DROPDOWN) */}
+                        {q.type === "DROPDOWN" && (
+                          <div className="space-y-3 pt-2">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-semibold text-slate-300">
+                                Dropdown Options ({(q.options || []).length}/{MAX_DROPDOWN_OPTIONS})
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => handleAddOption(q.id)}
+                                disabled={(q.options || []).length >= MAX_DROPDOWN_OPTIONS}
+                                className="text-xs text-cyan-400 hover:text-cyan-300 disabled:opacity-40 disabled:cursor-not-allowed font-medium inline-flex items-center gap-1"
+                                aria-label={`Add option to question ${qIndex + 1}`}
+                                title={
+                                  (q.options || []).length >= MAX_DROPDOWN_OPTIONS
+                                    ? `Maximum of ${MAX_DROPDOWN_OPTIONS} options reached`
+                                    : undefined
+                                }
+                              >
+                                <Plus className="w-3 h-3" />
+                                Add Option
+                              </button>
+                            </div>
+
+                            <div className="space-y-2">
+                              {(q.options || []).map((opt, optIndex) => (
+                                <div key={optIndex} className="flex items-center gap-2">
+                                  <div className="relative flex-1">
+                                    <input
+                                      type="text"
+                                      maxLength={MAX_DROPDOWN_OPTION_LENGTH}
+                                      value={opt}
+                                      onChange={(e) =>
+                                        handleUpdateOption(q.id, optIndex, e.target.value)
+                                      }
+                                      placeholder={`Option ${optIndex + 1}`}
+                                      aria-label={`Question ${qIndex + 1} option ${optIndex + 1}`}
+                                      className={`${inputClass} pl-3 pr-14 py-2 text-xs`}
+                                    />
+                                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-slate-500 pointer-events-none">
+                                      {opt.length}/{MAX_DROPDOWN_OPTION_LENGTH}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveOption(q.id, optIndex)}
+                                    disabled={(q.options || []).length <= MIN_DROPDOWN_OPTIONS}
+                                    className="p-2 text-slate-400 hover:text-rose-400 disabled:opacity-30 disabled:hover:text-slate-400 disabled:cursor-not-allowed rounded-lg hover:bg-rose-500/10 transition-colors"
+                                    aria-label={`Remove option ${optIndex + 1} from question ${qIndex + 1}`}
+                                    title={
+                                      (q.options || []).length <= MIN_DROPDOWN_OPTIONS
+                                        ? `Dropdown requires at least ${MIN_DROPDOWN_OPTIONS} options`
+                                        : undefined
+                                    }
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Inline Validation Error for Question */}
+                        {qError && (
+                          <div
+                            role="alert"
+                            className="flex items-center gap-2 text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
+                          >
+                            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{qError}</span>
+                          </div>
+                        )}
+
+                        {/* Live Attendee Preview Card */}
+                        <div className="mt-3 p-3 bg-black/30 border border-white/5 rounded-xl space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
+                            <span className="flex items-center gap-1 font-medium text-slate-400">
+                              <Eye className="w-3 h-3 text-cyan-400" />
+                              Attendee Preview
+                            </span>
+                            {q.required ? (
+                              <span className="text-rose-400 font-semibold">* Required</span>
+                            ) : (
+                              <span className="text-slate-500 text-[10px]">Optional</span>
+                            )}
+                          </div>
+
+                          <div className="text-xs font-medium text-slate-200">
+                            {q.label.trim() || (
+                              <span className="italic text-slate-500">(Untitled question)</span>
+                            )}
+                            {q.required && <span className="text-rose-400 ml-0.5">*</span>}
+                          </div>
+
+                          {q.type === "TEXT" ? (
+                            <div className="w-full bg-[#0B0A1A]/80 border border-white/10 rounded-lg px-3 py-2 text-xs text-slate-500 select-none">
+                              Attendee text answer (max 500 characters)
+                            </div>
+                          ) : (
+                            <div className="w-full bg-[#0B0A1A]/80 border border-white/10 rounded-lg px-3 py-2 text-xs text-slate-300 flex items-center justify-between select-none">
+                              <span>{(q.options || []).filter(Boolean)[0] || "Select an option..."}</span>
+                              <span className="text-slate-500 text-[10px]">▼</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Informative limit notice */}
+              {questions.length >= MAX_INTAKE_QUESTIONS && (
+                <p className="text-xs text-amber-400/90 bg-amber-500/10 border border-amber-500/20 px-3 py-2 rounded-xl">
+                  Maximum limit of {MAX_INTAKE_QUESTIONS} intake questions reached.
+                </p>
+              )}
+
+              {/* Actionable notice if intake questions are invalid */}
+              {!isIntakeValid && questions.length > 0 && (
+                <p className="text-xs text-rose-400/90 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl">
+                  Please resolve the question issues highlighted above before creating the event.
+                </p>
+              )}
+            </div>
 
             <button
               type="submit"

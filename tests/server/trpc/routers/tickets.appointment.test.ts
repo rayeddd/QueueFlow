@@ -495,4 +495,295 @@ describe("Phase 8.2: ticketsRouter.bookAppointment", () => {
       expect(activeTicket).toBeNull();
     });
   });
+
+  /* -------------------------------------------------------------------------- */
+  /* 8. Phase 5.3 Stage 2: Custom Intake Responses                             */
+  /* -------------------------------------------------------------------------- */
+  describe("Phase 5.3 Stage 2: Custom Intake Responses", () => {
+    const intakeSchema = [
+      {
+        id: "q_student_id",
+        type: "TEXT" as const,
+        label: "Student ID Number",
+        required: true,
+      },
+      {
+        id: "q_concerns",
+        type: "TEXT" as const,
+        label: "Primary Concerns",
+        required: false,
+      },
+      {
+        id: "q_insurance",
+        type: "DROPDOWN" as const,
+        label: "Insurance Provider",
+        required: true,
+        options: ["University Health Plan", "Private Insurance", "None / Self-pay"],
+      },
+    ];
+
+    it("persists authoritative snapshots on appointment ticket and verifies via getTicket", async () => {
+      seedEvent({ intakeSchema });
+
+      const booking = await book("user-intake-1", "0900", "2026-10-26", {
+        intakeResponses: [
+          { questionId: "q_student_id", answer: "  S12345678  " },
+          { questionId: "q_concerns", answer: "Routine checkup and blood pressure reading" },
+          { questionId: "q_insurance", answer: "University Health Plan" },
+        ],
+      });
+
+      expect(booking.status).toBe("BOOKED");
+
+      // Verify ticket document in FakeFirestore
+      const ticketDoc = db.getData(`${EVENT_PATH}/tickets/${booking.ticketId}`);
+      expect(ticketDoc).toBeDefined();
+      expect(ticketDoc?.intakeResponses).toEqual([
+        {
+          questionId: "q_student_id",
+          questionLabel: "Student ID Number",
+          type: "TEXT",
+          answer: "S12345678",
+        },
+        {
+          questionId: "q_concerns",
+          questionLabel: "Primary Concerns",
+          type: "TEXT",
+          answer: "Routine checkup and blood pressure reading",
+        },
+        {
+          questionId: "q_insurance",
+          questionLabel: "Insurance Provider",
+          type: "DROPDOWN",
+          answer: "University Health Plan",
+          options: ["University Health Plan", "Private Insurance", "None / Self-pay"],
+        },
+      ]);
+
+      // Verify slot occupancy was incremented to 1
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc?.currentOccupancy).toBe(1);
+
+      // Verify getTicket returns the intakeResponses snapshots
+      const ticketRead = await createCaller("user-intake-1").tickets.getTicket({
+        eventId: EVENT_ID,
+        ticketId: booking.ticketId,
+      });
+      expect(ticketRead.intakeResponses).toEqual(ticketDoc?.intakeResponses);
+    });
+
+    it("accepts omitted intakeResponses for legacy events without intakeSchema", async () => {
+      // Event without intakeSchema
+      seedEvent();
+
+      const booking = await book("user-legacy", "0900", "2026-10-26");
+      expect(booking.status).toBe("BOOKED");
+
+      const ticketDoc = db.getData(`${EVENT_PATH}/tickets/${booking.ticketId}`);
+      expect(ticketDoc?.intakeResponses).toEqual([]);
+    });
+
+    it("rejects non-empty intakeResponses on legacy event without consuming slot capacity", async () => {
+      seedEvent();
+
+      await expect(
+        book("user-legacy-fail", "0900", "2026-10-26", {
+          intakeResponses: [{ questionId: "q_fake", answer: "value" }],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Unknown question ID: "q_fake"'),
+      });
+
+      // Slot document should not have been created or incremented
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("rejects missing required answer and does not consume slot capacity", async () => {
+      seedEvent({ intakeSchema });
+
+      await expect(
+        book("user-missing", "0900", "2026-10-26", {
+          intakeResponses: [
+            // q_student_id missing
+            { questionId: "q_insurance", answer: "Private Insurance" },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Answer is required for question: "Student ID Number"'),
+      });
+
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("rejects whitespace-only required answer and does not consume slot capacity", async () => {
+      seedEvent({ intakeSchema });
+
+      await expect(
+        book("user-whitespace", "0900", "2026-10-26", {
+          intakeResponses: [
+            { questionId: "q_student_id", answer: "   \n\t  " },
+            { questionId: "q_insurance", answer: "Private Insurance" },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Answer is required for question: "Student ID Number"'),
+      });
+
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("rejects unknown question ID and does not consume slot capacity", async () => {
+      seedEvent({ intakeSchema });
+
+      await expect(
+        book("user-unknown-qid", "0900", "2026-10-26", {
+          intakeResponses: [
+            { questionId: "q_student_id", answer: "S123" },
+            { questionId: "q_insurance", answer: "Private Insurance" },
+            { questionId: "q_nonexistent", answer: "attack" },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Unknown question ID: "q_nonexistent"'),
+      });
+
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("rejects invalid dropdown option and does not consume slot capacity", async () => {
+      seedEvent({ intakeSchema });
+
+      await expect(
+        book("user-invalid-opt", "0900", "2026-10-26", {
+          intakeResponses: [
+            { questionId: "q_student_id", answer: "S123" },
+            { questionId: "q_insurance", answer: "Unapproved Provider" },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining('Invalid option "Unapproved Provider" selected for question: "Insurance Provider"'),
+      });
+
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("rejects text answer exceeding 500 characters", async () => {
+      seedEvent({ intakeSchema });
+
+      await expect(
+        book("user-too-long", "0900", "2026-10-26", {
+          intakeResponses: [
+            { questionId: "q_student_id", answer: "A".repeat(501) },
+            { questionId: "q_insurance", answer: "Private Insurance" },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("rejects duplicate question IDs in intakeResponses", async () => {
+      seedEvent({ intakeSchema });
+
+      await expect(
+        book("user-duplicate-qid", "0900", "2026-10-26", {
+          intakeResponses: [
+            { questionId: "q_student_id", answer: "S123" },
+            { questionId: "q_student_id", answer: "S456" },
+            { questionId: "q_insurance", answer: "Private Insurance" },
+          ],
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+
+      const slotDoc = db.getData(`${EVENT_PATH}/sessions/2026-10-26/slots/0900`);
+      expect(slotDoc).toBeUndefined();
+    });
+
+    it("retrying with idempotencyKey returns existing booking without overwriting answers", async () => {
+      seedEvent({ intakeSchema });
+
+      const idempotencyKey = "repeat-intake-key-1";
+
+      const firstBooking = await book("user-repeat", "0900", "2026-10-26", {
+        idempotencyKey,
+        intakeResponses: [
+          { questionId: "q_student_id", answer: "S99999" },
+          { questionId: "q_insurance", answer: "Private Insurance" },
+        ],
+      });
+
+      expect(firstBooking.alreadyBooked).toBe(false);
+
+      // Repeat request with different intake responses attempted
+      const secondBooking = await book("user-repeat", "0900", "2026-10-26", {
+        idempotencyKey,
+        intakeResponses: [
+          { questionId: "q_student_id", answer: "SMODIFIED" },
+          { questionId: "q_insurance", answer: "Private Insurance" },
+        ],
+      });
+
+      expect(secondBooking.ticketId).toBe(firstBooking.ticketId);
+      expect(secondBooking.alreadyBooked).toBe(true);
+
+      // Verify the persisted ticket's intake responses were NOT overwritten
+      const ticketDoc = db.getData(`${EVENT_PATH}/tickets/${firstBooking.ticketId}`);
+      expect(ticketDoc?.intakeResponses).toEqual([
+        {
+          questionId: "q_student_id",
+          questionLabel: "Student ID Number",
+          type: "TEXT",
+          answer: "S99999",
+        },
+        {
+          questionId: "q_insurance",
+          questionLabel: "Insurance Provider",
+          type: "DROPDOWN",
+          answer: "Private Insurance",
+          options: ["University Health Plan", "Private Insurance", "None / Self-pay"],
+        },
+      ]);
+    });
+
+    it("ignores forged client-supplied labels or types and uses server authoritative definitions", async () => {
+      seedEvent({ intakeSchema });
+
+      const booking = await book("user-forged", "0900", "2026-10-26", {
+        intakeResponses: [
+          {
+            questionId: "q_student_id",
+            answer: "S12345",
+            questionLabel: "Forged Student Label",
+            type: "DROPDOWN",
+            options: ["Evil Option"],
+          } as unknown as { questionId: string; answer: string },
+          { questionId: "q_insurance", answer: "None / Self-pay" },
+        ],
+      });
+
+      const ticketDoc = db.getData(`${EVENT_PATH}/tickets/${booking.ticketId}`);
+      const intakeList = Array.isArray(ticketDoc?.intakeResponses) ? ticketDoc.intakeResponses : [];
+      expect(intakeList[0]).toEqual({
+        questionId: "q_student_id",
+        questionLabel: "Student ID Number", // From authoritative event schema
+        type: "TEXT", // From authoritative event schema
+        answer: "S12345",
+      });
+    });
+  });
 });
