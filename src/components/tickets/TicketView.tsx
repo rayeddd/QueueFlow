@@ -16,20 +16,33 @@ import {
   MapPin, 
   Sparkles,
   Building2,
-  RotateCcw
+  RotateCcw,
+  User,
+  Calendar,
+  Globe,
+  ArrowRight,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
+import { getTicketTimezoneDetails } from "@/lib/appointments/schedule";
 
 export interface TicketData {
   id: string;
   type?: string;
-  status: "WAITING" | "NEXT" | "CALLED" | "COMPLETED" | "SKIPPED" | "NO_SHOW" | "CANCELLED" | string;
+  status: "WAITING" | "NEXT" | "CALLED" | "COMPLETED" | "SKIPPED" | "NO_SHOW" | "CANCELLED" | "BOOKED" | "CHECKED_IN" | "RESCHEDULED" | string;
   sessionId?: string;
   queueData?: {
     tokenSequence: number;
     displayToken: string;
+  };
+  apptData?: {
+    slotId: string;
+    startTime: string;
+    endTime: string;
+    displayTime: string;
+    date: string;
+    timezone: string;
   };
   attendee?: {
     userId: string;
@@ -38,7 +51,13 @@ export interface TicketData {
   };
   createdAt?: string | { toDate?: () => Date } | null;
   calledAt?: string | { toDate?: () => Date } | null;
+  checkedInAt?: string | { toDate?: () => Date } | null;
+  completedAt?: string | { toDate?: () => Date } | null;
+  noShowAt?: string | { toDate?: () => Date } | null;
+  cancelledAt?: string | { toDate?: () => Date } | null;
   resolvedAt?: string | { toDate?: () => Date } | null;
+  rescheduledFromTicketId?: string | null;
+  rescheduledToTicketId?: string | null;
 }
 
 export interface SessionData {
@@ -121,15 +140,19 @@ export function TicketView({
   const [showCancelModal, setShowCancelModal] = useState(false);
 
   // Authoritative status resolution
+  const isAppointment = ticket?.type === "APPOINTMENT";
+  const apptTimezoneDetails =
+    isAppointment && ticket?.apptData ? getTicketTimezoneDetails(ticket.apptData) : null;
   const status = ticket?.status;
-  const isWaiting = status === "WAITING";
-  const isNext = status === "NEXT";
-  const isCalled = status === "CALLED";
+  const isWaiting = !isAppointment && status === "WAITING";
+  const isNext = !isAppointment && status === "NEXT";
+  const isCalled = !isAppointment && status === "CALLED";
   const isCompleted = status === "COMPLETED";
   const isSkipped = status === "SKIPPED";
   const isNoShow = status === "NO_SHOW";
   const isCancelled = status === "CANCELLED";
-  const isTerminal = isCompleted || isSkipped || isNoShow || isCancelled;
+  const isRescheduled = status === "RESCHEDULED";
+  const isTerminal = isCompleted || isSkipped || isNoShow || isCancelled || isRescheduled;
 
   // Currently Serving derived token
   const currentlyServingSeq = session?.queueState?.currentlyServingSequence ?? 0;
@@ -337,7 +360,15 @@ export function TicketView({
 
           {/* Eyebrow State Heading */}
           <span className="text-[11px] font-bold tracking-widest text-slate-400 uppercase mb-2">
-            {isCalled ? "Now Calling" :
+            {isAppointment ? (
+              status === "CHECKED_IN" ? "You've checked in" :
+              status === "COMPLETED" ? "Appointment completed" :
+              status === "NO_SHOW" ? "Marked as no-show" :
+              status === "CANCELLED" ? "Appointment cancelled" :
+              status === "RESCHEDULED" ? "Appointment rescheduled" :
+              "Your appointment is booked"
+            ) :
+             isCalled ? "Now Calling" :
              isNext ? "Up Next" :
              isWaiting ? "Your Queue Token" :
              isCompleted ? "Service Completed" :
@@ -346,11 +377,15 @@ export function TicketView({
              "Cancelled Ticket"}
           </span>
 
-          {/* Massive, Highly Legible Token (Visible from a distance) */}
+          {/* Massive, Highly Legible Token / Slot Time (Visible from a distance) */}
           <div
             data-testid="ticket-token-display"
-            className={`text-6xl sm:text-7xl font-black tracking-tight my-4 select-all ${
-              isCancelled
+            className={`text-4xl sm:text-6xl font-black tracking-tight my-4 select-all ${
+              isAppointment
+                ? (isCancelled || isRescheduled
+                  ? "text-slate-500 line-through font-mono"
+                  : "bg-gradient-to-r from-cyan-300 via-teal-200 to-indigo-300 bg-clip-text text-transparent font-mono")
+                : isCancelled
                 ? "text-slate-500 line-through"
                 : isCompleted
                 ? "bg-gradient-to-r from-teal-300 via-emerald-400 to-cyan-400 bg-clip-text text-transparent"
@@ -363,13 +398,21 @@ export function TicketView({
                 : "bg-gradient-to-r from-cyan-300 via-cyan-400 to-indigo-400 bg-clip-text text-transparent"
             }`}
           >
-            {ticket.queueData?.displayToken || "--"}
+            {isAppointment ? (ticket.apptData?.displayTime || "Booked") : (ticket.queueData?.displayToken || "--")}
           </div>
 
           {/* Status Badge */}
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs font-semibold text-slate-200 mb-6">
             <span
               className={`w-2 h-2 rounded-full ${
+                isAppointment ? (
+                  status === "CHECKED_IN" ? "bg-emerald-400 animate-pulse" :
+                  status === "COMPLETED" ? "bg-teal-400" :
+                  status === "NO_SHOW" ? "bg-rose-400" :
+                  status === "CANCELLED" ? "bg-slate-500" :
+                  status === "RESCHEDULED" ? "bg-amber-400" :
+                  "bg-cyan-400"
+                ) :
                 isWaiting ? "bg-amber-400" :
                 isNext ? "bg-cyan-400 animate-ping" :
                 isCalled ? "bg-emerald-400 animate-pulse" :
@@ -381,7 +424,15 @@ export function TicketView({
               }`}
             />
             <span>
-              {isWaiting ? "Waiting in Queue" :
+              {isAppointment ? (
+                status === "CHECKED_IN" ? "Checked In" :
+                status === "COMPLETED" ? "Completed" :
+                status === "NO_SHOW" ? "No-Show" :
+                status === "CANCELLED" ? "Cancelled" :
+                status === "RESCHEDULED" ? "Rescheduled" :
+                "Confirmed Reservation"
+              ) :
+               isWaiting ? "Waiting in Queue" :
                isNext ? "You're Next" :
                isCalled ? "Being Called Now" :
                isCompleted ? "Completed" :
@@ -392,8 +443,49 @@ export function TicketView({
             </span>
           </div>
 
-          {/* Queue Metrics Card (Waiting & Next states) */}
-          {(isWaiting || isNext) && (
+          {/* Appointment Details Card */}
+          {isAppointment && (
+            <div className="w-full bg-black/25 border border-white/5 rounded-2xl p-4 sm:p-5 text-left mb-6 flex flex-col gap-2.5">
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <Calendar className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span>Venue Date: <strong className="text-white">{ticket.apptData?.date || ticket.sessionId || "Scheduled Date"}</strong></span>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-slate-300">
+                <Clock className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span>
+                  Venue Time: <strong className="text-white">{ticket.apptData?.displayTime || "Scheduled Slot"}</strong> (<span className="font-mono text-cyan-300">{apptTimezoneDetails?.eventTzName || ticket.apptData?.timezone || "UTC"}</span>)
+                </span>
+              </div>
+              {apptTimezoneDetails?.isDifferentTz && (
+                <div className="flex items-start gap-2.5 text-xs text-indigo-200 pt-2 border-t border-white/5">
+                  <Globe className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+                  <div>
+                    <div><strong>Your Local Time:</strong> {apptTimezoneDetails.localSummary}</div>
+                    {apptTimezoneDetails.crossesDateBoundary && (
+                      <p className="text-[11px] text-amber-300 mt-0.5">
+                        Venue date is {ticket.apptData?.date}. Corresponds to {apptTimezoneDetails.dateBoundaryLabel} in your local timezone.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+              {ticket.attendee?.name && (
+                <div className="flex items-center gap-2 text-xs text-slate-300 pt-1">
+                  <User className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>Attendee: <strong className="text-white">{ticket.attendee.name}</strong></span>
+                </div>
+              )}
+              {ticket.rescheduledFromTicketId && (
+                <div className="flex items-center gap-2 text-xs text-amber-300/90 pt-1 border-t border-white/5">
+                  <RotateCcw className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Rescheduled from previous booking</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Queue Metrics Card (Waiting & Next states for Live Queue) */}
+          {!isAppointment && (isWaiting || isNext) && (
             <div className="w-full bg-black/25 border border-white/5 rounded-2xl p-4 sm:p-5 grid grid-cols-3 gap-2 text-left mb-6">
               {/* 1. People Ahead */}
               <div className="flex flex-col">
@@ -446,9 +538,13 @@ export function TicketView({
             <div className="w-full bg-teal-500/10 border border-teal-500/20 rounded-2xl p-4 text-left flex items-start gap-3 mb-6">
               <CheckCircle2 className="w-5 h-5 text-teal-400 shrink-0 mt-0.5" />
               <div>
-                <h3 className="text-sm font-bold text-white">Service Complete</h3>
+                <h3 className="text-sm font-bold text-white">
+                  {isAppointment ? "Appointment Completed" : "Service Complete"}
+                </h3>
                 <p className="text-xs text-teal-200/90 mt-0.5">
-                  Thank you for visiting! We hope you enjoyed seamless queueing with QueueFlow.
+                  {isAppointment
+                    ? "Your appointment has concluded. Thank you for visiting!"
+                    : "Thank you for visiting! We hope you enjoyed seamless queueing with QueueFlow."}
                 </p>
                 {resolvedTimeStr && (
                   <span className="inline-block mt-2 text-[10px] font-mono text-teal-300/80">
@@ -463,13 +559,43 @@ export function TicketView({
             <div className="w-full bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-left flex items-start gap-3 mb-6">
               <XCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
               <div>
-                <h3 className="text-sm font-bold text-white">Ticket Cancelled</h3>
+                <h3 className="text-sm font-bold text-white">
+                  {isAppointment ? "Appointment Cancelled" : "Ticket Cancelled"}
+                </h3>
                 <p className="text-xs text-rose-200/90 mt-0.5">
-                  You left this queue. This ticket is no longer active and your place has been released.
+                  {isAppointment
+                    ? "This appointment reservation has been cancelled."
+                    : "You left this queue. This ticket is no longer active and your place has been released."}
                 </p>
                 {resolvedTimeStr && (
                   <span className="inline-block mt-2 text-[10px] font-mono text-rose-300/80">
                     Cancelled at {resolvedTimeStr}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {isRescheduled && (
+            <div className="w-full bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 text-left flex items-start gap-3 mb-6">
+              <RotateCcw className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="w-full">
+                <h3 className="text-sm font-bold text-white">Appointment Rescheduled</h3>
+                <p className="text-xs text-amber-200/90 mt-0.5">
+                  This booking was moved to a new appointment slot.
+                </p>
+                {ticket.rescheduledToTicketId && (
+                  <Link
+                    href={`/ticket/${eventId}/${ticket.rescheduledToTicketId}`}
+                    className="inline-flex items-center gap-1.5 mt-3 px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold transition-colors min-h-[44px]"
+                  >
+                    <span>View New Appointment</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+                {resolvedTimeStr && (
+                  <span className="block mt-2 text-[10px] font-mono text-amber-300/80">
+                    Rescheduled at {resolvedTimeStr}
                   </span>
                 )}
               </div>
@@ -497,9 +623,13 @@ export function TicketView({
             <div className="w-full bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-left flex items-start gap-3 mb-6">
               <UserX className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
               <div>
-                <h3 className="text-sm font-bold text-white">Missed Call (No-Show)</h3>
+                <h3 className="text-sm font-bold text-white">
+                  {isAppointment ? "Marked as No-Show" : "Missed Call (No-Show)"}
+                </h3>
                 <p className="text-xs text-rose-200/90 mt-0.5">
-                  You were called for service but were not present at the counter. This ticket is now closed.
+                  {isAppointment
+                    ? "You were marked as a no-show for this appointment. If this was an error, please speak with the host."
+                    : "You were called for service but were not present at the counter. This ticket is now closed."}
                 </p>
                 {resolvedTimeStr && (
                   <span className="inline-block mt-2 text-[10px] font-mono text-rose-300/80">
@@ -510,15 +640,43 @@ export function TicketView({
             </div>
           )}
 
+          {/* Checked In Banner for Appointments */}
+          {isAppointment && status === "CHECKED_IN" && (
+            <div className="w-full bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-4 text-left flex items-start gap-3 mb-6">
+              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-white">Checked In</h3>
+                <p className="text-xs text-emerald-200/90 mt-0.5">
+                  You are checked in and ready for your appointment.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Realtime Assurance Text for Active Tickets */}
-          {!isTerminal && (
+          {isAppointment && (
+            <p className="text-xs text-slate-300 max-w-xs leading-relaxed">
+              {status === "CHECKED_IN"
+                ? "You've checked in. Please wait in the reception area to be greeted by the host."
+                : status === "COMPLETED"
+                ? "This appointment has been completed. Thank you for visiting!"
+                : status === "NO_SHOW"
+                ? "You were marked as a no-show for this appointment. Please contact the host if you need assistance."
+                : status === "CANCELLED"
+                ? "This appointment has been cancelled."
+                : status === "RESCHEDULED"
+                ? "This appointment has been rescheduled."
+                : "Your appointment is confirmed. Please arrive at the venue a few minutes before your scheduled slot."}
+            </p>
+          )}
+          {!isAppointment && !isTerminal && (
             <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
               We&apos;ll update this screen automatically as the queue moves forward. You can keep this tab open or save the URL.
             </p>
           )}
 
-          {/* Attendee Cancellation Action (Strictly allowed while WAITING) */}
-          {isWaiting && (
+          {/* Attendee Cancellation Action (Strictly allowed for Live Queue while WAITING) */}
+          {!isAppointment && isWaiting && (
             <div className="mt-6 pt-5 border-t border-white/5 w-full flex justify-center">
               <button
                 type="button"
@@ -526,6 +684,26 @@ export function TicketView({
                 className="min-h-[44px] py-2 px-4 rounded-xl text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors"
               >
                 Cancel Ticket &amp; Leave Queue
+              </button>
+            </div>
+          )}
+
+          {/* Attendee Appointment Actions (Cancel or Reschedule while BOOKED) */}
+          {isAppointment && status === "BOOKED" && (
+            <div className="mt-6 pt-5 border-t border-white/5 w-full flex flex-col sm:flex-row gap-2.5 justify-center">
+              <Link
+                href={`/events/${eventId}#appointment-booking`}
+                className="min-h-[44px] py-2 px-4 rounded-xl text-xs font-semibold text-cyan-300 hover:text-cyan-200 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/20 transition-colors flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reschedule Appointment</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(true)}
+                className="min-h-[44px] py-2 px-4 rounded-xl text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors"
+              >
+                Cancel Reservation
               </button>
             </div>
           )}
@@ -539,7 +717,7 @@ export function TicketView({
                 {event.category || "Live Event"}
               </span>
               <span className="text-[10px] font-medium text-slate-400">
-                Live Queue
+                {isAppointment ? "Scheduled Appointment" : "Live Queue"}
               </span>
             </div>
 
@@ -576,9 +754,22 @@ export function TicketView({
               <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-400 flex items-center justify-center mx-auto mb-4 border border-rose-500/20">
                 <AlertTriangle className="w-6 h-6" />
               </div>
-              <h3 className="text-lg font-bold text-white mb-2">Leave Queue?</h3>
+              <h3 className="text-lg font-bold text-white mb-2">
+                {isAppointment ? "Cancel Appointment?" : "Leave Queue?"}
+              </h3>
               <p className="text-xs sm:text-sm text-slate-400 mb-6 leading-relaxed">
-                Are you sure you want to cancel ticket <span className="font-bold text-slate-200">{ticket.queueData?.displayToken}</span>? You will surrender your position in line.
+                {isAppointment ? (
+                  <>
+                    Are you sure you want to cancel your appointment for{" "}
+                    <strong className="text-white">{ticket.apptData?.date || "this date"}</strong> at{" "}
+                    <strong className="text-white">{ticket.apptData?.displayTime || "this slot"}</strong>? Your reserved slot will be released.
+                  </>
+                ) : (
+                  <>
+                    Are you sure you want to cancel ticket{" "}
+                    <span className="font-bold text-slate-200">{ticket.queueData?.displayToken}</span>? You will surrender your position in line.
+                  </>
+                )}
               </p>
 
               {cancelError && (
@@ -594,7 +785,7 @@ export function TicketView({
                   disabled={cancelling}
                   className="flex-1 min-h-[44px] py-2.5 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-50"
                 >
-                  Keep Spot
+                  {isAppointment ? "Keep Booking" : "Keep Spot"}
                 </button>
                 <button
                   type="button"

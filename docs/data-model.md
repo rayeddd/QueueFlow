@@ -85,9 +85,9 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
   * `eventId`: string
   * `date`: string (YYYY-MM-DD)
   * `status`: string (SCHEDULED, ACTIVE, PAUSED, ENDED)
-  * `effectiveQueueConfig`: map (Snapshotted from Event)
-  * `effectiveApptConfig`: map (Snapshotted from Event)
-  * `queueState`: map (nextSequence, currentlyServingSequence, activeWaitingCount)
+  * `effectiveQueueConfig`: map (Snapshotted from Event) - *omitted in APPOINTMENT mode*
+  * `effectiveApptConfig`: map (Snapshotted from Event) - *omitted in LIVE_QUEUE mode*
+  * `queueState`: map (nextSequence, currentlyServingSequence, activeWaitingCount) - *omitted in APPOINTMENT mode; slot capacity is tracked per-slot in the slots subcollection*
   * `createdAt`, `updatedAt`: timestamp
 * **`events/{eventId}/sessions/{sessionId}/slots/{slotId}`** (ID = HHmm)
   * `startTime`: timestamp
@@ -99,18 +99,21 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
 * **`events/{eventId}/tickets/{ticketId}`**
   * `type`: string (LIVE_QUEUE | APPOINTMENT)
   * `sessionId`: string
-  * `attendee`: map (userId [optional], name, phone)
+  * `attendee`: map (userId [optional], name, phone, email [optional])
   * `recoverySecretHash`: string (SHA-256 hash for anon recovery)
   * `intakeResponses`: array<map> (question, answer)
   * `status`: string (See state machines below)
   * `queueData`: map (tokenSequence, displayToken) - *null if Appt*
-  * `apptData`: map (slotId, startTime, endTime) - *null if Queue*
+  * `apptData`: map (slotId, startTime, endTime, displayTime, date, timezone) - *null if Queue*
   * `rescheduledFromTicketId`: string (optional)
   * `rescheduledToTicketId`: string (optional)
   * `createdAt`: timestamp
   * `calledAt`: timestamp (Queue only)
-  * `checkedInAt`: timestamp (Appt only)
-  * `resolvedAt`: timestamp (Completed/Cancelled/No-show/Skipped/Rescheduled)
+  * `checkedInAt`: timestamp (Appt only, set on check-in)
+  * `completedAt`: timestamp (Appt only, set on completion)
+  * `noShowAt`: timestamp (Appt only, set on no-show)
+  * `resolvedAt`: timestamp (Queue: Completed/Cancelled/No-show/Skipped; Appt: Completed/No-show/Cancelled)
+  * `updatedAt`: timestamp (Set on lifecycle mutations)
 
 ### 5.5. Social & Feedback
 * **`events/{eventId}/comments/{commentId}`**
@@ -135,12 +138,30 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
 ## 6. Ticket State Machines
 
 **Live Queue:**
-`WAITING` $\rightarrow$ `NEXT` $\rightarrow$ `CALLED` $\rightarrow$ (`COMPLETED` | `SKIPPED`)
+`WAITING` $\rightarrow$ `NEXT` $\rightarrow$ `CALLED` $\rightarrow$ (`COMPLETED` | `SKIPPED` | `NO_SHOW`)
 *Terminal alternative:* `WAITING/NEXT` $\rightarrow$ `CANCELLED`
 
 **Appointment:**
-`BOOKED` $\rightarrow$ `CHECKED_IN` $\rightarrow$ (`COMPLETED` | `NO_SHOW`)
-*Terminal alternatives:* `BOOKED` $\rightarrow$ `CANCELLED` | `RESCHEDULED`
+- `BOOKED` $\rightarrow$ `CHECKED_IN` $\rightarrow$ `COMPLETED` (Terminal)
+- `BOOKED` $\rightarrow$ `NO_SHOW` (Terminal)
+- `BOOKED` $\rightarrow$ `CANCELLED` (Terminal)
+- `BOOKED` $\rightarrow$ `RESCHEDULED` (Terminal for old ticket, links to new `BOOKED` ticket)
+
+*Appointment Lifecycle Rules & Invariants (Phases 8.4 - 8.5)*:
+- Strictly separated from Live Queue states: never uses `WAITING`, `NEXT`, `CALLED`, or `SKIPPED`.
+- Host-authorized mutations: only authorized event hosts (`ctx.user.uid === event.hostUserId`) can check in, complete, or mark an appointment as no-show.
+- Cancellation authorization: authorized hosts or ticket attendees (provided `allowCancellation !== false`) can cancel.
+- Rescheduling authorization: authorized hosts or ticket attendees (provided `allowRescheduling !== false`) can reschedule.
+- State guards:
+  - `BOOKED` allows `CHECKED_IN`, `NO_SHOW`, `CANCELLED`, or `RESCHEDULED`. Direct completion is rejected.
+  - `CHECKED_IN` allows `COMPLETED`. Reverting to `BOOKED` or transitioning to `NO_SHOW`, `CANCELLED`, or `RESCHEDULED` is rejected.
+  - `COMPLETED` is terminal.
+  - `NO_SHOW` is terminal.
+  - `CANCELLED` is terminal.
+  - `RESCHEDULED` is terminal.
+- Capacity management: cancellation and rescheduling release the old slot capacity immediately by decrementing `currentOccupancy`. Rescheduling reserves the target slot atomically.
+- Idempotency: repeated requests for already-applied target transitions return idempotent success.
+- Server-authoritative timestamps: `checkedInAt`, `completedAt`, `noShowAt`, `cancelledAt`, and `resolvedAt` use server timestamps without altering `createdAt`.
 
 ## 7. Anonymous Ticket Recovery Mechanism
 To prevent PII exposure in URLs while supporting transient anonymous users:

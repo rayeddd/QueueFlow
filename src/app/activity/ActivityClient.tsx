@@ -15,12 +15,14 @@ import {
   Sparkles,
   ArrowRight,
   Compass,
+  Globe,
 } from "lucide-react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { trpc } from "@/lib/trpc/client";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
+import { getTicketTimezoneDetails } from "@/lib/appointments/schedule";
 
 type TabType = "active" | "appointments" | "history";
 
@@ -59,8 +61,19 @@ interface AppointmentTicketItem {
   eventId: string;
   eventTitle: string;
   eventCategory: string;
+  hostDisplayName?: string;
+  location?: { placeName?: string; address?: string };
   status: string;
   type: string;
+  sessionId: string;
+  apptData?: {
+    slotId: string;
+    startTime: string;
+    endTime: string;
+    displayTime: string;
+    date: string;
+    timezone: string;
+  } | null;
   createdAt: string | null;
 }
 
@@ -71,7 +84,7 @@ export default function ActivityClient() {
 
   const [activeTickets, setActiveTickets] = useState<ActiveTicketItem[]>([]);
   const [historyTickets, setHistoryTickets] = useState<HistoryTicketItem[]>([]);
-  const [, setAppointments] = useState<AppointmentTicketItem[]>([]);
+  const [appointments, setAppointments] = useState<AppointmentTicketItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -267,6 +280,15 @@ export default function ActivityClient() {
           >
             <Calendar className="w-4 h-4 shrink-0" />
             <span>Appointments</span>
+            {appointments.length > 0 && (
+              <span
+                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                  activeTab === "appointments" ? "bg-cyan-950 text-cyan-200" : "bg-indigo-500/20 text-indigo-300"
+                }`}
+              >
+                {appointments.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -460,32 +482,140 @@ export default function ActivityClient() {
 
         {/* Tab 2: Upcoming Appointments */}
         {!isLoading && authReady && activeTab === "appointments" && (
-          <motion.div
-            key="tab-appointments"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-col items-center justify-center p-8 sm:p-12 text-center rounded-3xl bg-[#131127]/50 border border-white/5 shadow-xl max-w-lg mx-auto w-full my-4"
-          >
-            <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4 shadow-lg shadow-indigo-950/40">
-              <Calendar className="w-8 h-8 text-indigo-400" />
-            </div>
-            <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 mb-3">
-              <span>Roadmap Phase 8</span>
-            </div>
-            <h2 className="text-lg sm:text-xl font-bold text-white mb-2">
-              Scheduled Appointments
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-400 mb-6 leading-relaxed">
-              Appointment booking, timeslot reservations, and calendar synchronization are scheduled for Phase 8. Currently, all live walk-in queues are active and available.
-            </p>
-            <Link
-              href="/events"
-              className="min-h-[44px] px-6 py-2.5 rounded-xl font-semibold text-white text-sm bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 transition-all shadow-md shadow-cyan-950/40 flex items-center justify-center gap-2"
+          appointments.length === 0 ? (
+            <motion.div
+              key="tab-appointments-empty"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="flex flex-col items-center justify-center p-8 sm:p-12 text-center rounded-3xl bg-[#131127]/50 border border-white/5 shadow-xl max-w-lg mx-auto w-full my-4"
             >
-              <Compass className="w-4 h-4" />
-              <span>Explore Live Queues</span>
-            </Link>
-          </motion.div>
+              <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4 shadow-lg shadow-indigo-950/40">
+                <Calendar className="w-8 h-8 text-indigo-400" />
+              </div>
+              <h2 className="text-lg sm:text-xl font-bold text-white mb-2">
+                No Scheduled Appointments
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-400 mb-6 leading-relaxed">
+                You do not have any upcoming appointments. Explore public services and choose an available appointment date and time slot.
+              </p>
+              <Link
+                href="/events"
+                className="min-h-[44px] px-6 py-2.5 rounded-xl font-semibold text-white text-sm bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 transition-all shadow-md shadow-cyan-950/40 flex items-center justify-center gap-2"
+              >
+                <Compass className="w-4 h-4" />
+                <span>Explore Events</span>
+              </Link>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="tab-appointments-list"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="flex flex-col gap-4"
+            >
+              <div className="flex items-center justify-between text-xs text-slate-400 px-1">
+                <span>
+                  {appointments.length} {appointments.length === 1 ? "upcoming appointment" : "upcoming appointments"}
+                </span>
+                <span className="text-indigo-400 font-medium">Scheduled services</span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4">
+                {appointments.map((apt) => {
+                  const tzDetails = getTicketTimezoneDetails(apt.apptData);
+
+                  return (
+                    <div
+                      key={apt.id}
+                      className="p-5 rounded-2xl bg-[#131127]/90 border border-indigo-500/25 hover:border-indigo-500/40 transition-all shadow-lg shadow-black/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                    >
+                      <div className="flex items-start gap-4">
+                        <div className="w-14 h-14 rounded-2xl flex flex-col items-center justify-center shrink-0 border border-indigo-500/30 bg-indigo-500/20 text-indigo-300 font-mono font-bold shadow-[0_0_15px_rgba(99,102,241,0.2)]">
+                          <Clock className="w-5 h-5 text-indigo-400 mb-0.5" />
+                          <span className="text-[10px] leading-none">{apt.apptData?.slotId || "APPT"}</span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-white/5 text-slate-300 border border-white/10">
+                              {apt.eventCategory?.replace(/_/g, " ") || "EVENT"}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                apt.status === "CHECKED_IN"
+                                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                  : apt.status === "COMPLETED"
+                                  ? "bg-teal-500/15 text-teal-300 border border-teal-500/30"
+                                  : apt.status === "NO_SHOW"
+                                  ? "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                                  : apt.status === "CANCELLED"
+                                  ? "bg-slate-500/15 text-slate-400 border border-slate-500/30"
+                                  : apt.status === "RESCHEDULED"
+                                  ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                  : "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                              }`}
+                            >
+                              {apt.status === "CHECKED_IN" && (
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              )}
+                              <span>{apt.status || "CONFIRMED"}</span>
+                            </span>
+                          </div>
+
+                          <h2 className="text-base sm:text-lg font-bold text-white line-clamp-1">
+                            {apt.eventTitle}
+                          </h2>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                            {apt.apptData?.date && (
+                              <div className="flex items-center gap-1.5 text-cyan-300 font-medium">
+                                <Calendar className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                <span>{apt.apptData.date}</span>
+                              </div>
+                            )}
+                            {apt.apptData?.displayTime && (
+                              <div className="flex items-center gap-1.5 text-slate-300">
+                                <Clock className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                <span>{apt.apptData.displayTime}</span>
+                                {tzDetails?.eventTzName && (
+                                  <span className="text-[11px] text-slate-400 font-normal">
+                                    ({tzDetails.eventTzName})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {apt.location?.placeName && (
+                              <div className="flex items-center gap-1.5 text-slate-400">
+                                <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                                <span className="truncate">{apt.location.placeName}</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {tzDetails?.isDifferentTz && tzDetails.localSummary && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-cyan-300 font-medium bg-cyan-950/40 border border-cyan-800/40 px-2.5 py-1 rounded-lg mt-1 w-fit">
+                              <Globe className="w-3 h-3 text-cyan-400 shrink-0" />
+                              <span>Your time: {tzDetails.localSummary}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                    <div className="w-full sm:w-auto flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-white/5">
+                      <Link
+                        href={`/ticket/${apt.eventId}/${apt.id}`}
+                        className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 shadow-md shadow-cyan-950/40 flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                      >
+                        <span>View Details</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+              </div>
+            </motion.div>
+          )
         )}
 
         {/* Tab 3: History */}

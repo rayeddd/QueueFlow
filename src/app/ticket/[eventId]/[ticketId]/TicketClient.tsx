@@ -137,10 +137,17 @@ export default function TicketClient() {
             status: tData.status,
             sessionId: tData.sessionId,
             queueData: tData.queueData,
+            apptData: tData.apptData,
             attendee: tData.attendee,
             createdAt: tData.createdAt,
             calledAt: tData.calledAt,
+            checkedInAt: tData.checkedInAt,
+            completedAt: tData.completedAt,
+            noShowAt: tData.noShowAt,
+            cancelledAt: tData.cancelledAt,
             resolvedAt: tData.resolvedAt,
+            rescheduledFromTicketId: tData.rescheduledFromTicketId,
+            rescheduledToTicketId: tData.rescheduledToTicketId,
           };
           setTicket(currentTicket);
           setLoading(false);
@@ -155,7 +162,7 @@ export default function TicketClient() {
           // Local ticket continuity persistence (Task 7.6A / DEC-02)
           if (["WAITING", "NEXT", "CALLED"].includes(tData.status)) {
             saveActiveTicketPointer(eventId, snap.id, tData.queueData?.displayToken);
-          } else if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW"].includes(tData.status)) {
+          } else if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW", "RESCHEDULED"].includes(tData.status)) {
             clearActiveTicketPointer(eventId);
           }
 
@@ -235,7 +242,11 @@ export default function TicketClient() {
     setCancelling(true);
     setCancelError(null);
     try {
-      await trpc.tickets.cancelTicket.mutate({ eventId, ticketId });
+      if (ticket?.type === "APPOINTMENT") {
+        await trpc.tickets.cancelAppointment.mutate({ eventId, ticketId });
+      } else {
+        await trpc.tickets.cancelTicket.mutate({ eventId, ticketId });
+      }
       clearActiveTicketPointer(eventId);
     } catch (err: unknown) {
       console.error("Failed to cancel ticket:", err);

@@ -5,10 +5,13 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ChevronLeft, MapPin, Users, Calendar, AlertCircle, Loader2, Ticket } from "lucide-react";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+import { BottomNav } from "@/components/navigation/BottomNav";
 import { getFirebaseClient } from "@/lib/firebase/client";
-import { onAuthStateChanged } from "firebase/auth";
+import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { trpc } from "@/lib/trpc/client";
 import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
+import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlotPicker";
+import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
 
 interface Event {
   id: string;
@@ -23,9 +26,12 @@ interface Event {
     placeName?: string;
     address?: string;
   };
-  schedule?: {
-    type: string;
-    timezone: string;
+  schedule?: EventSchedule;
+  defaultApptConfig?: DefaultApptConfig;
+  defaultQueueConfig?: {
+    tokenPrefix?: string;
+    startingSequence?: number;
+    defaultServiceTimeMins?: number;
   };
   createdAt: string;
 }
@@ -47,6 +53,11 @@ export default function EventDetailsClient() {
     const { auth } = getFirebaseClient();
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       if (!user) {
+        try {
+          await signInAnonymously(auth);
+        } catch (err) {
+          console.error("Anonymous sign-in failed:", err);
+        }
         setActiveTicket(null);
         return;
       }
@@ -113,7 +124,7 @@ export default function EventDetailsClient() {
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 max-w-4xl mx-auto w-full px-6 py-12">
+      <main className="relative z-10 flex-1 max-w-4xl mx-auto w-full px-6 py-8 pb-28 md:pb-12">
         {loading ? (
           <div className="flex flex-col items-center justify-center py-32">
             <Loader2 className="w-8 h-8 text-cyan-500 animate-spin mb-4" />
@@ -214,65 +225,111 @@ export default function EventDetailsClient() {
                 <div className="bg-[#131127]/80 backdrop-blur-md border border-white/10 rounded-3xl p-6 sticky top-24 shadow-2xl">
                   <h3 className="text-lg font-semibold text-white mb-4">Availability</h3>
 
-                  <div className="flex flex-col gap-3 mb-6">
-                    {event.supportedModes?.includes("LIVE_QUEUE") && (
-                      <div className="flex items-center gap-2 text-sm text-slate-300">
-                        <div className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
-                        Live Queue supported
-                      </div>
-                    )}
-                    {event.supportedModes?.includes("APPOINTMENT") && (
-                      <div className="flex items-center gap-2 text-sm text-slate-300">
-                        <div className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                        Appointments supported
-                      </div>
-                    )}
-                    {!event.supportedModes?.length && (
-                      <p className="text-sm text-slate-400">No availability modes configured.</p>
-                    )}
-                  </div>
+                  {(() => {
+                    const isLiveQueue =
+                      Array.isArray(event.supportedModes) &&
+                      event.supportedModes.includes("LIVE_QUEUE") &&
+                      !event.supportedModes.includes("APPOINTMENT");
 
-                  {activeTicket ? (
-                    <div className="flex flex-col gap-2">
-                      <Link
-                        href={`/ticket/${eventId}/${activeTicket.ticketId}`}
-                        className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 border border-emerald-500/30 rounded-xl text-sm font-bold text-white transition-all shadow-lg shadow-emerald-950/20 flex items-center justify-center gap-2"
-                      >
-                        <Ticket className="w-4 h-4" />
-                        View Active Ticket {activeTicket.displayToken ? `(${activeTicket.displayToken})` : ""}
-                      </Link>
-                      <p className="text-[11px] text-center text-emerald-400/80 mt-1">
-                        You currently hold an active ticket in this queue.
-                      </p>
-                    </div>
-                  ) : event.supportedModes?.includes("LIVE_QUEUE") ? (
-                    <Link
-                      href={`/join/${eventId}`}
-                      className="w-full py-3 px-4 bg-cyan-600 hover:bg-cyan-500 border border-cyan-500 rounded-xl text-sm font-bold text-white transition-colors flex items-center justify-center gap-2"
-                    >
-                      Join Queue
-                    </Link>
-                  ) : (
-                    <button
-                      disabled
-                      className="w-full py-3 px-4 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-slate-400 cursor-not-allowed flex items-center justify-center gap-2"
-                    >
-                      Action Coming Soon
-                    </button>
-                  )}
-                  {!activeTicket && (
-                    <p className="text-[11px] text-center text-slate-500 mt-3">
-                      {event.supportedModes?.includes("LIVE_QUEUE")
-                        ? "Join the live queue from your device instantly."
-                        : "Booking will be available in the next milestone."}
-                    </p>
-                  )}
+                    const isAppointment =
+                      Array.isArray(event.supportedModes) &&
+                      event.supportedModes.includes("APPOINTMENT") &&
+                      !event.supportedModes.includes("LIVE_QUEUE");
+
+                    return (
+                      <>
+                        <div className="flex flex-col gap-3 mb-6">
+                          {isLiveQueue && (
+                            <div className="flex items-center gap-2 text-sm text-slate-300">
+                              <div className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+                              Live Queue Mode
+                            </div>
+                          )}
+                          {isAppointment && (
+                            <div className="flex items-center gap-2 text-sm text-slate-300">
+                              <div className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
+                              Appointment Booking Mode
+                            </div>
+                          )}
+                          {!isLiveQueue && !isAppointment && (
+                            <p className="text-sm text-slate-400">No supported queue mode configured.</p>
+                          )}
+                        </div>
+
+                        {activeTicket ? (
+                          <div className="flex flex-col gap-2">
+                            <Link
+                              href={`/ticket/${eventId}/${activeTicket.ticketId}`}
+                              className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 border border-emerald-500/30 rounded-xl text-sm font-bold text-white transition-all shadow-lg shadow-emerald-950/20 flex items-center justify-center gap-2"
+                            >
+                              <Ticket className="w-4 h-4" />
+                              View Active Ticket {activeTicket.displayToken ? `(${activeTicket.displayToken})` : ""}
+                            </Link>
+                            <p className="text-[11px] text-center text-emerald-400/80 mt-1">
+                              You currently hold an active ticket in this queue.
+                            </p>
+                          </div>
+                        ) : isLiveQueue ? (
+                          <div className="flex flex-col gap-2.5">
+                            <Link
+                              href={`/join/${eventId}`}
+                              className="w-full py-3.5 px-4 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 border border-cyan-500/30 rounded-xl text-sm font-bold text-white transition-all shadow-lg shadow-cyan-950/20 flex items-center justify-center gap-2"
+                            >
+                              <span>Join Live Queue</span>
+                            </Link>
+                          </div>
+                        ) : isAppointment ? (
+                          <a
+                            href="#appointment-booking"
+                            className="w-full py-3.5 px-4 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 border border-cyan-500/30 rounded-xl text-sm font-bold text-white transition-all shadow-lg shadow-cyan-950/20 flex items-center justify-center gap-2"
+                          >
+                            <Calendar className="w-4 h-4" />
+                            <span>Select Appointment Slot</span>
+                          </a>
+                        ) : (
+                          <button
+                            disabled
+                            className="w-full py-3 px-4 bg-white/5 border border-white/10 rounded-xl text-sm font-medium text-slate-400 cursor-not-allowed flex items-center justify-center gap-2"
+                          >
+                            No Modes Available
+                          </button>
+                        )}
+
+                        {!activeTicket && (
+                          <p className="text-[11px] text-center text-slate-500 mt-3">
+                            {isLiveQueue
+                              ? "Join the live queue from your device instantly."
+                              : isAppointment
+                              ? "Choose an appointment date and time slot below."
+                              : "No active queue or appointment modes."}
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
+
+            {/* Appointment Slot Picker Section (Phase 8.1 & 8.2) */}
+            {Array.isArray(event.supportedModes) &&
+              event.supportedModes.includes("APPOINTMENT") &&
+              !event.supportedModes.includes("LIVE_QUEUE") && (
+                <section id="appointment-booking" className="pt-8 border-t border-white/10 flex flex-col gap-4">
+                  <AppointmentSlotPicker
+                    eventId={event.id}
+                    eventTitle={event.title}
+                    schedule={event.schedule}
+                    defaultApptConfig={event.defaultApptConfig}
+                  />
+                </section>
+              )}
           </div>
         )}
       </main>
+
+      {/* Global Bottom Navigation */}
+      <BottomNav />
     </div>
   );
 }

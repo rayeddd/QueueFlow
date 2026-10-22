@@ -1,14 +1,67 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useParams } from "next/navigation";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { doc, onSnapshot, collection, query, where, orderBy, getDoc } from "firebase/firestore";
 import { trpc } from "@/lib/trpc/client";
 import { onAuthStateChanged } from "firebase/auth";
-import { ChevronLeft, Loader2, Play, Users, CheckCircle2, SkipForward, UserX, X } from "lucide-react";
+import {
+  ChevronLeft,
+  Loader2,
+  Play,
+  Users,
+  CheckCircle2,
+  SkipForward,
+  UserX,
+  X,
+  Calendar,
+  Clock,
+  Phone,
+  Mail,
+  Check,
+  CalendarDays,
+  RotateCcw,
+} from "lucide-react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+import {
+  formatDateDisplay,
+  getEventLocalTime,
+  getFriendlyTimezoneName,
+} from "@/lib/appointments/schedule";
+
+type ApptFilterStatus = "ALL" | "BOOKED" | "CHECKED_IN" | "COMPLETED" | "NO_SHOW" | "CANCELLED" | "RESCHEDULED";
+
+interface AppointmentTicket {
+  id: string;
+  type: string;
+  status: "BOOKED" | "CHECKED_IN" | "COMPLETED" | "NO_SHOW" | "CANCELLED" | "RESCHEDULED";
+  sessionId?: string;
+  apptData?: {
+    slotId: string;
+    startTime: string;
+    endTime: string;
+    displayTime: string;
+    date: string;
+    timezone: string;
+  };
+  attendee?: {
+    userId: string;
+    name: string;
+    phone?: string | null;
+    email?: string | null;
+  };
+  notes?: string | null;
+  createdAt?: unknown;
+  checkedInAt?: unknown;
+  completedAt?: unknown;
+  noShowAt?: unknown;
+  cancelledAt?: unknown;
+  resolvedAt?: unknown;
+  rescheduledFromTicketId?: string | null;
+  rescheduledToTicketId?: string | null;
+}
 
 export default function HostDashboardClient() {
   const params = useParams<{ eventId: string }>();
@@ -16,7 +69,7 @@ export default function HostDashboardClient() {
 
   const [authChecked, setAuthChecked] = useState(false);
   const [isHost, setIsHost] = useState(false);
-  
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [eventData, setEventData] = useState<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -25,12 +78,26 @@ export default function HostDashboardClient() {
   const [waitingTickets, setWaitingTickets] = useState<any[]>([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [calledTickets, setCalledTickets] = useState<any[]>([]);
-  
+
+  // Appointment mode state
+  const [appointmentTickets, setAppointmentTickets] = useState<AppointmentTicket[]>([]);
+  const [apptStatusFilter, setApptStatusFilter] = useState<ApptFilterStatus>("ALL");
+  const [apptDateFilter, setApptDateFilter] = useState<string>("ALL");
+  const [apptActionTicketId, setApptActionTicketId] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [callingNext, setCallingNext] = useState(false);
   const [resolvingAction, setResolvingAction] = useState<string | null>(null);
   const [cancellingTicketId, setCancellingTicketId] = useState<string | null>(null);
+
+  const isAppointmentMode = useMemo(() => {
+    return (
+      Array.isArray(eventData?.supportedModes) &&
+      eventData.supportedModes.includes("APPOINTMENT") &&
+      !eventData.supportedModes.includes("LIVE_QUEUE")
+    );
+  }, [eventData]);
 
   useEffect(() => {
     if (!eventId) return;
@@ -56,7 +123,7 @@ export default function HostDashboardClient() {
             await new Promise((r) => setTimeout(r, 2000));
           }
         }
-        
+
         if (!eventSnap || !eventSnap.exists()) {
           setError("Event not found");
           setLoading(false);
@@ -74,11 +141,34 @@ export default function HostDashboardClient() {
         setEventData(data);
         setIsHost(true);
         setAuthChecked(true);
-        
-        // Find session ID
-        const tz = data.schedule?.timezone || "UTC";
+
+        const ticketsRef = collection(firestore, `events/${eventId}/tickets`);
+        const eventTz = data.schedule?.timezone || "UTC";
+
+        // MODE 1: APPOINTMENT MODE
+        if (
+          Array.isArray(data.supportedModes) &&
+          data.supportedModes.includes("APPOINTMENT") &&
+          !data.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          const apptQuery = query(ticketsRef, where("type", "==", "APPOINTMENT"));
+          const unsubAppt = onSnapshot(apptQuery, (snap) => {
+            const list: AppointmentTicket[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<AppointmentTicket, "id">),
+            }));
+            setAppointmentTickets(list);
+            setLoading(false);
+          });
+
+          return () => {
+            unsubAppt();
+          };
+        }
+
+        // MODE 2: LIVE_QUEUE MODE
         const parts = new Intl.DateTimeFormat("en-US", {
-          timeZone: tz,
+          timeZone: eventTz,
           year: "numeric",
           month: "2-digit",
           day: "2-digit",
@@ -100,8 +190,6 @@ export default function HostDashboardClient() {
           setLoading(false);
         });
 
-        const ticketsRef = collection(firestore, `events/${eventId}/tickets`);
-        
         // Waiting tickets
         const waitingQuery = query(
           ticketsRef,
@@ -110,7 +198,7 @@ export default function HostDashboardClient() {
           orderBy("queueData.tokenSequence", "asc")
         );
         const unsubWaiting = onSnapshot(waitingQuery, (snap) => {
-          setWaitingTickets(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+          setWaitingTickets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
         });
 
         // Called tickets (for recently called/current ticket)
@@ -121,7 +209,7 @@ export default function HostDashboardClient() {
           orderBy("calledAt", "desc")
         );
         const unsubCalled = onSnapshot(calledQuery, (snap) => {
-          setCalledTickets(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+          setCalledTickets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
         });
 
         return () => {
@@ -129,8 +217,7 @@ export default function HostDashboardClient() {
           unsubWaiting();
           unsubCalled();
         };
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } catch (err: any) {
+      } catch (err: unknown) {
         console.error(err);
         setError("Failed to initialize dashboard.");
         setLoading(false);
@@ -140,6 +227,76 @@ export default function HostDashboardClient() {
     return () => unsubscribeAuth();
   }, [eventId]);
 
+  /* -------------------------------------------------------------------------- */
+  /* Appointment Actions                                                        */
+  /* -------------------------------------------------------------------------- */
+  const handleCheckIn = async (ticketId: string) => {
+    if (!eventId || apptActionTicketId) return;
+    setApptActionTicketId(ticketId);
+    setError(null);
+    try {
+      await trpc.tickets.checkInAppointment.mutate({ eventId, ticketId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to check in appointment.");
+    } finally {
+      setApptActionTicketId(null);
+    }
+  };
+
+  const handleCompleteAppt = async (ticketId: string) => {
+    if (!eventId || apptActionTicketId) return;
+    setApptActionTicketId(ticketId);
+    setError(null);
+    try {
+      await trpc.tickets.completeAppointment.mutate({ eventId, ticketId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to complete appointment.");
+    } finally {
+      setApptActionTicketId(null);
+    }
+  };
+
+  const handleMarkNoShow = async (ticketId: string, attendeeName?: string) => {
+    if (!eventId || apptActionTicketId) return;
+    const confirmed = window.confirm(
+      `Mark ${attendeeName || "this attendee"} as No-Show? This is a terminal action.`
+    );
+    if (!confirmed) return;
+    setApptActionTicketId(ticketId);
+    setError(null);
+    try {
+      await trpc.tickets.markAppointmentNoShow.mutate({ eventId, ticketId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to mark appointment as no-show.");
+    } finally {
+      setApptActionTicketId(null);
+    }
+  };
+
+  const handleCancelAppointment = async (ticketId: string, attendeeName?: string) => {
+    if (!eventId || apptActionTicketId) return;
+    const confirmed = window.confirm(
+      `Cancel appointment for ${attendeeName || "this attendee"}? This will release their reserved slot.`
+    );
+    if (!confirmed) return;
+    setApptActionTicketId(ticketId);
+    setError(null);
+    try {
+      await trpc.tickets.cancelAppointment.mutate({ eventId, ticketId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to cancel appointment.");
+    } finally {
+      setApptActionTicketId(null);
+    }
+  };
+
+  /* -------------------------------------------------------------------------- */
+  /* Live Queue Actions                                                         */
+  /* -------------------------------------------------------------------------- */
   const handleCallNext = async () => {
     if (!eventId || callingNext) return;
     setCallingNext(true);
@@ -200,10 +357,15 @@ export default function HostDashboardClient() {
     }
   };
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handleCancelWaitingTicket = async (ticket: any) => {
+  const handleCancelWaitingTicket = async (ticket: {
+    id: string;
+    queueData?: { displayToken?: string };
+    attendee?: { name?: string };
+  }) => {
     if (!eventId || cancellingTicketId) return;
-    const confirmed = window.confirm(`Cancel waiting ticket ${ticket.queueData?.displayToken || ""} (${ticket.attendee?.name || "Attendee"})?`);
+    const confirmed = window.confirm(
+      `Cancel waiting ticket ${ticket.queueData?.displayToken || ""} (${ticket.attendee?.name || "Attendee"})?`
+    );
     if (!confirmed) return;
     setCancellingTicketId(ticket.id);
     setError(null);
@@ -216,6 +378,85 @@ export default function HostDashboardClient() {
       setCancellingTicketId(null);
     }
   };
+
+  /* -------------------------------------------------------------------------- */
+  /* Computed Data for Appointments                                             */
+  /* -------------------------------------------------------------------------- */
+  const eventTimezone = eventData?.schedule?.timezone || "UTC";
+  const friendlyEventTz = useMemo(() => getFriendlyTimezoneName(eventTimezone), [eventTimezone]);
+
+  const todayDateId = useMemo(() => {
+    return getEventLocalTime(eventTimezone, new Date()).dateId;
+  }, [eventTimezone]);
+
+  const availableDates = useMemo(() => {
+    const dates = new Set<string>();
+    for (const t of appointmentTickets) {
+      if (t.apptData?.date) dates.add(t.apptData.date);
+    }
+    return Array.from(dates).sort();
+  }, [appointmentTickets]);
+
+  const apptCounts = useMemo(() => {
+    let booked = 0;
+    let checkedIn = 0;
+    let completed = 0;
+    let noShow = 0;
+    let cancelled = 0;
+    let rescheduled = 0;
+
+    for (const t of appointmentTickets) {
+      if (t.status === "BOOKED") booked++;
+      else if (t.status === "CHECKED_IN") checkedIn++;
+      else if (t.status === "COMPLETED") completed++;
+      else if (t.status === "NO_SHOW") noShow++;
+      else if (t.status === "CANCELLED") cancelled++;
+      else if (t.status === "RESCHEDULED") rescheduled++;
+    }
+
+    return {
+      total: appointmentTickets.length,
+      booked,
+      checkedIn,
+      completed,
+      noShow,
+      cancelled,
+      rescheduled,
+    };
+  }, [appointmentTickets]);
+
+  const groupedAppointments = useMemo(() => {
+    let filtered = appointmentTickets;
+    if (apptStatusFilter !== "ALL") {
+      filtered = filtered.filter((t) => t.status === apptStatusFilter);
+    }
+    if (apptDateFilter !== "ALL") {
+      filtered = filtered.filter((t) => t.apptData?.date === apptDateFilter);
+    }
+
+    // Chronological sort: event-local date, then startTime, then createdAt
+    const sorted = [...filtered].sort((a, b) => {
+      const dateA = a.apptData?.date || "";
+      const dateB = b.apptData?.date || "";
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
+
+      const timeA = a.apptData?.startTime || "";
+      const timeB = b.apptData?.startTime || "";
+      if (timeA !== timeB) return timeA.localeCompare(timeB);
+
+      return (a.id || "").localeCompare(b.id || "");
+    });
+
+    // Group by date
+    const groups: { [date: string]: AppointmentTicket[] } = {};
+    for (const appt of sorted) {
+      const d = appt.apptData?.date || "Unscheduled";
+      if (!groups[d]) groups[d] = [];
+      groups[d].push(appt);
+    }
+
+    return groups;
+  }, [appointmentTickets, apptStatusFilter, apptDateFilter]);
 
   if (loading || !authChecked) {
     return (
@@ -231,7 +472,10 @@ export default function HostDashboardClient() {
       <div className="min-h-screen bg-[#0B0A1A] flex flex-col items-center justify-center text-slate-400 px-6">
         <div className="bg-[#131127] border border-rose-500/20 p-8 rounded-3xl text-center shadow-2xl max-w-md w-full">
           <p className="text-rose-400 font-medium mb-4">You are not authorized to view this dashboard.</p>
-          <Link href="/events" className="px-6 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-sm text-slate-300 transition-colors inline-block">
+          <Link
+            href="/events"
+            className="px-6 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-sm text-slate-300 transition-colors inline-block"
+          >
             Return to Events
           </Link>
         </div>
@@ -239,17 +483,395 @@ export default function HostDashboardClient() {
     );
   }
 
+  /* -------------------------------------------------------------------------- */
+  /* RENDER: APPOINTMENT MODE DASHBOARD                                         */
+  /* -------------------------------------------------------------------------- */
+  if (isAppointmentMode) {
+    return (
+      <div className="min-h-screen bg-[#0B0A1A] text-slate-100 font-sans selection:bg-cyan-500/30 pb-20">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
+          {/* Header */}
+          <div className="flex items-center justify-between mb-8">
+            <Link
+              href={`/events/${eventId}`}
+              className="flex items-center gap-2 text-sm font-medium text-slate-400 hover:text-white transition-colors group"
+            >
+              <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
+              Back to Event
+            </Link>
+            <QueueFlowLogo />
+          </div>
+
+          <div className="mb-8">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white mb-2 tracking-tight">
+              {eventData?.title}
+            </h1>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
+              <span className="px-2.5 py-1 rounded-md font-semibold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                Mode: Appointments
+              </span>
+              <span>•</span>
+              <span className="flex items-center gap-1 text-slate-300">
+                <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                <span>{friendlyEventTz}</span>
+              </span>
+              <span>•</span>
+              <span>Authoritative venue scheduling</span>
+            </div>
+          </div>
+
+          {error && (
+            <div className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-400 text-sm flex items-center justify-between">
+              <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="text-slate-400 hover:text-white text-xs underline ml-4"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Metrics Summary Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-8">
+            <div className="bg-[#131127]/80 border border-white/5 rounded-2xl p-4">
+              <div className="text-[11px] text-slate-400 uppercase tracking-wider font-semibold mb-1">Booked</div>
+              <div className="text-2xl sm:text-3xl font-black text-cyan-300">{apptCounts.booked}</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Awaiting arrival</div>
+            </div>
+            <div className="bg-[#131127]/80 border border-white/5 rounded-2xl p-4">
+              <div className="text-[11px] text-slate-400 uppercase tracking-wider font-semibold mb-1">Checked In</div>
+              <div className="text-2xl sm:text-3xl font-black text-emerald-300">{apptCounts.checkedIn}</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Ready for service</div>
+            </div>
+            <div className="bg-[#131127]/80 border border-white/5 rounded-2xl p-4">
+              <div className="text-[11px] text-slate-400 uppercase tracking-wider font-semibold mb-1">Completed</div>
+              <div className="text-2xl sm:text-3xl font-black text-teal-300">{apptCounts.completed}</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Services concluded</div>
+            </div>
+            <div className="bg-[#131127]/80 border border-white/5 rounded-2xl p-4">
+              <div className="text-[11px] text-slate-400 uppercase tracking-wider font-semibold mb-1">No-Show</div>
+              <div className="text-2xl sm:text-3xl font-black text-rose-400">{apptCounts.noShow}</div>
+              <div className="text-[10px] text-slate-500 mt-0.5">Missed arrivals</div>
+            </div>
+          </div>
+
+          {/* Filter Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-white/5">
+            {/* Status Tabs */}
+            <div
+              role="tablist"
+              aria-label="Appointment Status Filter"
+              className="flex items-center gap-1.5 p-1 bg-[#131127]/80 border border-white/10 rounded-xl overflow-x-auto max-w-full"
+            >
+              {(
+                [
+                  { id: "ALL", label: `All (${apptCounts.total})` },
+                  { id: "BOOKED", label: `Booked (${apptCounts.booked})` },
+                  { id: "CHECKED_IN", label: `Checked In (${apptCounts.checkedIn})` },
+                  { id: "COMPLETED", label: `Completed (${apptCounts.completed})` },
+                  { id: "NO_SHOW", label: `No-Show (${apptCounts.noShow})` },
+                  { id: "CANCELLED", label: `Cancelled (${apptCounts.cancelled})` },
+                  { id: "RESCHEDULED", label: `Rescheduled (${apptCounts.rescheduled})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={apptStatusFilter === tab.id}
+                  onClick={() => setApptStatusFilter(tab.id)}
+                  className={`min-h-[44px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+                    apptStatusFilter === tab.id
+                      ? "bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-900/30"
+                      : "text-slate-400 hover:text-white hover:bg-white/5"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Date Filter Dropdown */}
+            {availableDates.length > 1 && (
+              <div className="flex items-center gap-2 text-xs">
+                <CalendarDays className="w-4 h-4 text-cyan-400" />
+                <label htmlFor="host-date-filter" className="text-slate-400 font-medium">
+                  Date:
+                </label>
+                <select
+                  id="host-date-filter"
+                  value={apptDateFilter}
+                  onChange={(e) => setApptDateFilter(e.target.value)}
+                  className="bg-[#131127] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:ring-1 focus:ring-cyan-400 min-h-[44px]"
+                >
+                  <option value="ALL">All Dates</option>
+                  {availableDates.map((d) => (
+                    <option key={d} value={d}>
+                      {d === todayDateId ? `Today (${d})` : d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* Appointment Chronological List Grouped by Date */}
+          {Object.keys(groupedAppointments).length === 0 ? (
+            <div className="bg-[#131127]/50 border border-white/5 rounded-3xl p-12 text-center text-slate-400">
+              <Calendar className="w-12 h-12 text-slate-600 mx-auto mb-3" />
+              <h3 className="text-base font-bold text-white mb-1">No Appointments Found</h3>
+              <p className="text-xs text-slate-400 max-w-sm mx-auto">
+                {apptStatusFilter !== "ALL" || apptDateFilter !== "ALL"
+                  ? "No bookings match the selected status or date filter."
+                  : "No appointments have been booked for this event yet."}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              {Object.entries(groupedAppointments).map(([dateId, appts]) => {
+                const isToday = dateId === todayDateId;
+                const formattedDateHeading =
+                  dateId === "Unscheduled"
+                    ? "Unscheduled"
+                    : isToday
+                    ? `Today · ${formatDateDisplay(dateId, true)}`
+                    : formatDateDisplay(dateId, true);
+
+                return (
+                  <div key={dateId} className="space-y-3">
+                    {/* Date Section Header */}
+                    <div className="flex items-center justify-between px-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full ${
+                            isToday ? "bg-cyan-400 shadow-[0_0_8px_rgba(6,182,212,0.8)]" : "bg-slate-500"
+                          }`}
+                        />
+                        <h2 className="text-sm font-bold text-white tracking-wide">{formattedDateHeading}</h2>
+                      </div>
+                      <span className="text-xs text-slate-400 font-mono">
+                        {appts.length} {appts.length === 1 ? "booking" : "bookings"}
+                      </span>
+                    </div>
+
+                    {/* Appointment Cards */}
+                    <div className="grid grid-cols-1 gap-3">
+                      {appts.map((ticket) => {
+                        const isActionBusy = apptActionTicketId === ticket.id;
+                        const isBooked = ticket.status === "BOOKED";
+                        const isCheckedIn = ticket.status === "CHECKED_IN";
+                        const isCompleted = ticket.status === "COMPLETED";
+                        const isNoShow = ticket.status === "NO_SHOW";
+                        const isCancelled = ticket.status === "CANCELLED";
+                        const isRescheduled = ticket.status === "RESCHEDULED";
+
+                        return (
+                          <div
+                            key={ticket.id}
+                            className={`p-4 sm:p-5 rounded-2xl bg-[#131127]/90 border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                              isCheckedIn
+                                ? "border-emerald-500/40 bg-emerald-950/10 shadow-[0_0_15px_rgba(16,185,129,0.1)]"
+                                : isCompleted
+                                ? "border-teal-500/25 bg-teal-950/5 opacity-85"
+                                : isNoShow
+                                ? "border-rose-500/25 bg-rose-950/5 opacity-85"
+                                : isCancelled
+                                ? "border-slate-800/40 bg-slate-950/10 opacity-70"
+                                : isRescheduled
+                                ? "border-amber-500/25 bg-amber-950/5 opacity-85"
+                                : "border-white/10 hover:border-cyan-500/30"
+                            }`}
+                          >
+                            {/* Left: Time badge + Attendee info */}
+                            <div className="flex items-start gap-4">
+                              <div
+                                className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center shrink-0 border font-mono font-bold ${
+                                  isCheckedIn
+                                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+                                    : isCompleted
+                                    ? "bg-teal-500/10 text-teal-400 border-teal-500/20"
+                                    : isNoShow
+                                    ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                                    : isCancelled
+                                    ? "bg-slate-500/10 text-slate-500 border-slate-500/20"
+                                    : isRescheduled
+                                    ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                                    : "bg-cyan-500/10 text-cyan-300 border-cyan-500/30"
+                                }`}
+                              >
+                                <Clock className="w-4 h-4 mb-0.5" />
+                                <span className="text-[10px] leading-tight">
+                                  {ticket.apptData?.startTime || "APPT"}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                                      isCheckedIn
+                                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                                        : isCompleted
+                                        ? "bg-teal-500/15 text-teal-300 border-teal-500/30"
+                                        : isNoShow
+                                        ? "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                                        : isCancelled
+                                        ? "bg-slate-500/15 text-slate-400 border-slate-500/30"
+                                        : isRescheduled
+                                        ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                                        : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                                    }`}
+                                  >
+                                    {isCheckedIn && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />}
+                                    <span>{ticket.status.replace(/_/g, " ")}</span>
+                                  </span>
+
+                                  <span className="text-[11px] text-slate-400">
+                                    {ticket.apptData?.displayTime || "Scheduled Slot"} ({friendlyEventTz})
+                                  </span>
+                                </div>
+
+                                <h3 className="text-base sm:text-lg font-bold text-white truncate">
+                                  {ticket.attendee?.name || "Guest Attendee"}
+                                </h3>
+
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                                  {ticket.attendee?.phone && (
+                                    <span className="flex items-center gap-1 text-slate-300">
+                                      <Phone className="w-3.5 h-3.5 text-slate-500" />
+                                      <span>{ticket.attendee.phone}</span>
+                                    </span>
+                                  )}
+                                  {ticket.attendee?.email && (
+                                    <span className="flex items-center gap-1 text-slate-400">
+                                      <Mail className="w-3.5 h-3.5 text-slate-500" />
+                                      <span className="truncate max-w-[200px]">{ticket.attendee.email}</span>
+                                    </span>
+                                  )}
+                                  {ticket.notes && (
+                                    <span className="text-slate-400 italic truncate max-w-xs">
+                                      &ldquo;{ticket.notes}&rdquo;
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Right: Actions */}
+                            <div className="flex items-center gap-2 self-end sm:self-center shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/5 w-full sm:w-auto justify-end">
+                              {isBooked && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCheckIn(ticket.id)}
+                                    disabled={isActionBusy}
+                                    className="min-h-[44px] px-4 py-2 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 active:scale-95 text-white font-semibold text-xs rounded-xl transition-all shadow-md shadow-cyan-900/30 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    {isActionBusy ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Check className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Check In</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkNoShow(ticket.id, ticket.attendee?.name)}
+                                    disabled={isActionBusy}
+                                    className="min-h-[44px] px-3.5 py-2 bg-white/5 hover:bg-rose-500/10 border border-white/10 hover:border-rose-500/30 text-rose-400 text-xs font-medium rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    <UserX className="w-3.5 h-3.5" />
+                                    <span>No-Show</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCancelAppointment(ticket.id, ticket.attendee?.name)}
+                                    disabled={isActionBusy}
+                                    className="min-h-[44px] px-3.5 py-2 bg-white/5 hover:bg-rose-500/10 border border-white/10 hover:border-rose-500/30 text-rose-400 text-xs font-medium rounded-xl transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    <span>Cancel</span>
+                                  </button>
+                                </>
+                              )}
+
+                              {isCheckedIn && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCompleteAppt(ticket.id)}
+                                  disabled={isActionBusy}
+                                  className="min-h-[44px] px-4 py-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 active:scale-95 text-white font-semibold text-xs rounded-xl transition-all shadow-md shadow-emerald-900/30 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                >
+                                  {isActionBusy ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Complete</span>
+                                </button>
+                              )}
+
+                              {isCompleted && (
+                                <span className="text-xs text-teal-300 font-medium flex items-center gap-1 px-3 py-2 bg-teal-950/20 rounded-xl border border-teal-800/30 min-h-[44px]">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-400" />
+                                  <span>Completed</span>
+                                </span>
+                              )}
+
+                              {isNoShow && (
+                                <span className="text-xs text-rose-300 font-medium flex items-center gap-1 px-3 py-2 bg-rose-950/20 rounded-xl border border-rose-800/30 min-h-[44px]">
+                                  <UserX className="w-3.5 h-3.5 text-rose-400" />
+                                  <span>No-Show</span>
+                                </span>
+                              )}
+
+                              {isCancelled && (
+                                <span className="text-xs text-slate-400 font-medium flex items-center gap-1 px-3 py-2 bg-slate-900/30 rounded-xl border border-slate-700/30 min-h-[44px]">
+                                  <X className="w-3.5 h-3.5 text-slate-500" />
+                                  <span>Cancelled</span>
+                                </span>
+                              )}
+
+                              {isRescheduled && (
+                                <span className="text-xs text-amber-300 font-medium flex items-center gap-1 px-3 py-2 bg-amber-950/20 rounded-xl border border-amber-800/30 min-h-[44px]">
+                                  <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                                  <span>Rescheduled</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /* -------------------------------------------------------------------------- */
+  /* RENDER: LIVE QUEUE DASHBOARD (EXISTING WALK-IN EXPERIENCE)                 */
+  /* -------------------------------------------------------------------------- */
   const currentServingSequence = sessionData?.queueState?.currentlyServingSequence || 0;
-  // If currentlyServingSequence is 0, station is vacant. Otherwise find the matching CALLED ticket.
-  const currentTicket = currentServingSequence > 0
-    ? calledTickets.find(t => t.queueData?.tokenSequence === currentServingSequence)
-    : null;
+  const currentTicket =
+    currentServingSequence > 0
+      ? calledTickets.find((t) => t.queueData?.tokenSequence === currentServingSequence)
+      : null;
 
   return (
     <div className="min-h-screen bg-[#0B0A1A] text-slate-100 font-sans selection:bg-cyan-500/30 pb-20">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8">
         <div className="flex items-center justify-between mb-8">
-          <Link href={`/events/${eventId}`} className="flex items-center gap-2 text-sm font-medium text-slate-400 hover:text-white transition-colors group">
+          <Link
+            href={`/events/${eventId}`}
+            className="flex items-center gap-2 text-sm font-medium text-slate-400 hover:text-white transition-colors group"
+          >
             <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
             Back to Event
           </Link>
@@ -259,8 +881,14 @@ export default function HostDashboardClient() {
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-white mb-2">{eventData?.title}</h1>
           <div className="flex items-center gap-3 text-sm">
-            <span className={`px-2 py-1 rounded-md font-medium ${sessionData?.status === 'ACTIVE' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-400'}`}>
-              Session {sessionData?.status || 'INACTIVE'}
+            <span
+              className={`px-2 py-1 rounded-md font-medium ${
+                sessionData?.status === "ACTIVE"
+                  ? "bg-emerald-500/10 text-emerald-400"
+                  : "bg-slate-800 text-slate-400"
+              }`}
+            >
+              Session {sessionData?.status || "INACTIVE"}
             </span>
             <span className="text-slate-500">•</span>
             <span className="text-slate-400">{sessionData?.date || "No session date"}</span>
@@ -274,16 +902,15 @@ export default function HostDashboardClient() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          
           <div className="lg:col-span-2 space-y-8">
             {/* Current Ticket Panel */}
             <div className="bg-[#131127]/80 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl relative overflow-hidden">
               <div className="absolute top-0 right-0 w-64 h-64 bg-cyan-500/10 blur-3xl rounded-full -translate-y-1/2 translate-x-1/3" />
-              
+
               <h2 className="text-sm font-bold tracking-widest text-slate-400 uppercase mb-6 flex items-center gap-2">
                 <Play className="w-4 h-4 text-cyan-400" /> Currently Serving
               </h2>
-              
+
               {currentTicket ? (
                 <div>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
@@ -313,34 +940,48 @@ export default function HostDashboardClient() {
                       type="button"
                       onClick={() => handleComplete(currentTicket.id)}
                       disabled={!!resolvingAction}
-                      className="flex-1 min-w-[130px] py-3 px-4 bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-lg shadow-emerald-500/20"
+                      className="flex-1 min-w-[130px] min-h-[44px] py-3 px-4 bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 shadow-lg shadow-emerald-500/20"
                     >
-                      {resolvingAction === "complete" ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                      {resolvingAction === "complete" ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4" />
+                      )}
                       Complete
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSkip(currentTicket.id)}
                       disabled={!!resolvingAction}
-                      className="flex-1 min-w-[110px] py-3 px-4 bg-white/5 hover:bg-white/10 text-amber-400 border border-amber-500/20 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="flex-1 min-w-[110px] min-h-[44px] py-3 px-4 bg-white/5 hover:bg-white/10 text-amber-400 border border-amber-500/20 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                      {resolvingAction === "skip" ? <Loader2 className="w-4 h-4 animate-spin" /> : <SkipForward className="w-4 h-4" />}
+                      {resolvingAction === "skip" ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <SkipForward className="w-4 h-4" />
+                      )}
                       Skip
                     </button>
                     <button
                       type="button"
                       onClick={() => handleNoShow(currentTicket.id)}
                       disabled={!!resolvingAction}
-                      className="flex-1 min-w-[110px] py-3 px-4 bg-white/5 hover:bg-white/10 text-rose-400 border border-rose-500/20 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                      className="flex-1 min-w-[110px] min-h-[44px] py-3 px-4 bg-white/5 hover:bg-white/10 text-rose-400 border border-rose-500/20 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                     >
-                      {resolvingAction === "noshow" ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />}
+                      {resolvingAction === "noshow" ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <UserX className="w-4 h-4" />
+                      )}
                       No-Show
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="text-center py-12 text-slate-500 text-sm">
-                  {calledTickets.length > 0 ? "No ticket currently being served. Ready to call next." : "No tickets have been called yet today."}
+                  {calledTickets.length > 0
+                    ? "No ticket currently being served. Ready to call next."
+                    : "No tickets have been called yet today."}
                 </div>
               )}
             </div>
@@ -357,37 +998,42 @@ export default function HostDashboardClient() {
               </div>
 
               <div className="space-y-3">
-                {waitingTickets.length > 0 ? waitingTickets.map((ticket, idx) => (
-                  <div key={ticket.id} className="flex items-center justify-between p-4 rounded-xl bg-white/5 border border-white/5">
-                    <div className="flex items-center gap-4">
-                      <div className="w-12 h-12 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-lg border border-indigo-500/30">
-                        {ticket.queueData?.displayToken}
+                {waitingTickets.length > 0 ? (
+                  waitingTickets.map((ticket, idx) => (
+                    <div
+                      key={ticket.id}
+                      className="flex items-center justify-between p-4 rounded-xl bg-white/5 border border-white/5"
+                    >
+                      <div className="flex items-center gap-4">
+                        <div className="w-12 h-12 rounded-lg bg-indigo-500/20 text-indigo-300 flex items-center justify-center font-bold text-lg border border-indigo-500/30">
+                          {ticket.queueData?.displayToken}
+                        </div>
+                        <div>
+                          <div className="font-medium text-slate-200">{ticket.attendee?.name}</div>
+                          <div className="text-xs text-slate-500">Pos #{idx + 1}</div>
+                        </div>
                       </div>
-                      <div>
-                        <div className="font-medium text-slate-200">{ticket.attendee?.name}</div>
-                        <div className="text-xs text-slate-500">Pos #{idx + 1}</div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-xs font-medium px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                          WAITING
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCancelWaitingTicket(ticket)}
+                          disabled={cancellingTicketId === ticket.id}
+                          title="Cancel ticket"
+                          className="min-h-[44px] min-w-[44px] p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center"
+                        >
+                          {cancellingTicketId === ticket.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                          ) : (
+                            <X className="w-3.5 h-3.5" />
+                          )}
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <div className="text-xs font-medium px-2 py-1 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                        WAITING
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCancelWaitingTicket(ticket)}
-                        disabled={cancellingTicketId === ticket.id}
-                        title="Cancel ticket"
-                        className="p-1.5 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors disabled:opacity-50"
-                      >
-                        {cancellingTicketId === ticket.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
-                        ) : (
-                          <X className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )) : (
+                  ))
+                ) : (
                   <div className="text-center py-8 text-slate-500 text-sm">
                     The queue is currently empty.
                   </div>
@@ -400,11 +1046,13 @@ export default function HostDashboardClient() {
             {/* Action Panel */}
             <div className="bg-gradient-to-b from-indigo-500/10 to-transparent border border-indigo-500/20 rounded-3xl p-6 sticky top-8">
               <h3 className="text-sm font-bold text-slate-300 mb-6">Queue Controls</h3>
-              
+
               <div className="grid grid-cols-2 gap-4 mb-8">
                 <div className="bg-black/20 rounded-xl p-4 border border-white/5">
                   <div className="text-xs text-slate-500 mb-1">Waiting</div>
-                  <div className="text-2xl font-bold text-white">{sessionData?.queueState?.activeWaitingCount || 0}</div>
+                  <div className="text-2xl font-bold text-white">
+                    {sessionData?.queueState?.activeWaitingCount || 0}
+                  </div>
                 </div>
                 <div className="bg-black/20 rounded-xl p-4 border border-white/5">
                   <div className="text-xs text-slate-500 mb-1">Called</div>
@@ -414,8 +1062,8 @@ export default function HostDashboardClient() {
 
               <button
                 onClick={handleCallNext}
-                disabled={callingNext || waitingTickets.length === 0 || sessionData?.status !== 'ACTIVE'}
-                className="w-full py-4 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 disabled:hover:bg-cyan-500 text-black font-bold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(6,182,212,0.3)] disabled:shadow-none"
+                disabled={callingNext || waitingTickets.length === 0 || sessionData?.status !== "ACTIVE"}
+                className="w-full min-h-[44px] py-4 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 disabled:hover:bg-cyan-500 text-black font-bold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(6,182,212,0.3)] disabled:shadow-none"
               >
                 {callingNext ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
@@ -426,13 +1074,12 @@ export default function HostDashboardClient() {
                   </>
                 )}
               </button>
-              
-              {waitingTickets.length === 0 && sessionData?.status === 'ACTIVE' && (
+
+              {waitingTickets.length === 0 && sessionData?.status === "ACTIVE" && (
                 <p className="text-xs text-center text-slate-500 mt-4">Queue is empty</p>
               )}
             </div>
           </div>
-
         </div>
       </div>
     </div>

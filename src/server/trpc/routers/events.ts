@@ -13,6 +13,45 @@ function isValidIanaTimezone(tz: string): boolean {
   }
 }
 
+const appointmentConfigInput = z
+  .object({
+    operatingDays: z
+      .array(
+        z
+          .number()
+          .int("Day must be an integer")
+          .min(0, "Day must be between 0 and 6")
+          .max(6, "Day must be between 0 and 6")
+      )
+      .min(1, "Select at least one operating day"),
+    startTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Start time must be HH:mm"),
+    endTime: z
+      .string()
+      .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "End time must be HH:mm"),
+    slotDurationMins: z.union([
+      z.literal(15),
+      z.literal(30),
+      z.literal(45),
+      z.literal(60),
+    ]),
+    capacityPerSlot: z
+      .number()
+      .int("Capacity must be an integer")
+      .min(1, "Capacity per slot must be at least 1"),
+    advanceBookingDays: z
+      .number()
+      .int("Advance booking days must be an integer")
+      .min(1, "Advance booking days must be at least 1"),
+    allowCancellation: z.boolean().default(true),
+    allowRescheduling: z.boolean().default(true),
+  })
+  .refine((cfg) => cfg.endTime > cfg.startTime, {
+    message: "End time must be later than start time",
+    path: ["endTime"],
+  });
+
 /**
  * Input for `events.create`.
  *
@@ -20,21 +59,31 @@ function isValidIanaTimezone(tz: string): boolean {
  * and timestamps: those are derived/defaulted on the server and must never be
  * trusted from the client (docs/architecture.md §10.1).
  */
-const createEventInput = z.object({
-  hostDisplayName: z.string().trim().min(1, "Host display name is required").max(100),
-  title: z.string().trim().min(1, "Title is required").max(120),
-  description: z.string().trim().min(1, "Description is required").max(2000),
-  category: z.enum(EVENT_CATEGORY_VALUES),
-  location: z.object({
-    placeName: z.string().trim().min(1, "Place name is required").max(120),
-    address: z.string().trim().max(250).optional(),
-  }),
-  timezone: z
-    .string()
-    .trim()
-    .min(1, "Timezone is required")
-    .refine(isValidIanaTimezone, "Timezone must be a valid IANA timezone"),
-});
+const createEventInput = z
+  .object({
+    hostDisplayName: z.string().trim().min(1, "Host display name is required").max(100),
+    title: z.string().trim().min(1, "Title is required").max(120),
+    description: z.string().trim().min(1, "Description is required").max(2000),
+    category: z.enum(EVENT_CATEGORY_VALUES),
+    location: z.object({
+      placeName: z.string().trim().min(1, "Place name is required").max(120),
+      address: z.string().trim().max(250).optional(),
+    }),
+    timezone: z
+      .string()
+      .trim()
+      .min(1, "Timezone is required")
+      .refine(isValidIanaTimezone, "Timezone must be a valid IANA timezone"),
+    mode: z.enum(["LIVE_QUEUE", "APPOINTMENT"]).default("LIVE_QUEUE"),
+    appointmentConfig: appointmentConfigInput.optional(),
+  })
+  .refine(
+    (input) => input.mode !== "APPOINTMENT" || !!input.appointmentConfig,
+    {
+      message: "Appointment configuration is required for appointment events",
+      path: ["appointmentConfig"],
+    }
+  );
 
 export const eventsRouter = router({
   /**
@@ -49,33 +98,70 @@ export const eventsRouter = router({
 
     const eventRef = adminFirestore.collection("events").doc();
 
-    await eventRef.set({
-      hostUserId: ctx.user.uid,
-      hostDisplayName: input.hostDisplayName,
-      title: input.title,
-      description: input.description,
-      category: input.category,
-      status: "ACTIVE",
-      supportedModes: ["LIVE_QUEUE"],
-      location: {
-        placeName: input.location.placeName,
-        ...(input.location.address ? { address: input.location.address } : {}),
-      },
-      schedule: {
-        type: "RECURRING",
-        timezone: input.timezone,
-        rules: [],
-        exceptions: [],
-      },
-      defaultQueueConfig: {
-        tokenPrefix: "A",
-        startingSequence: 1,
-        defaultServiceTimeMins: 8,
-      },
-      intakeSchema: [],
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    if (input.mode === "APPOINTMENT") {
+      const apptConfig = input.appointmentConfig!;
+      await eventRef.set({
+        hostUserId: ctx.user.uid,
+        hostDisplayName: input.hostDisplayName,
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        status: "ACTIVE",
+        supportedModes: ["APPOINTMENT"],
+        location: {
+          placeName: input.location.placeName,
+          ...(input.location.address ? { address: input.location.address } : {}),
+        },
+        schedule: {
+          type: "RECURRING",
+          timezone: input.timezone,
+          rules: apptConfig.operatingDays.map((dayOfWeek) => ({
+            dayOfWeek,
+            startTime: apptConfig.startTime,
+            endTime: apptConfig.endTime,
+          })),
+          exceptions: [],
+        },
+        defaultApptConfig: {
+          slotDurationMins: apptConfig.slotDurationMins,
+          capacityPerSlot: apptConfig.capacityPerSlot,
+          advanceBookingDays: apptConfig.advanceBookingDays,
+          allowCancellation: apptConfig.allowCancellation,
+          allowRescheduling: apptConfig.allowRescheduling,
+        },
+        intakeSchema: [],
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } else {
+      await eventRef.set({
+        hostUserId: ctx.user.uid,
+        hostDisplayName: input.hostDisplayName,
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        status: "ACTIVE",
+        supportedModes: ["LIVE_QUEUE"],
+        location: {
+          placeName: input.location.placeName,
+          ...(input.location.address ? { address: input.location.address } : {}),
+        },
+        schedule: {
+          type: "RECURRING",
+          timezone: input.timezone,
+          rules: [],
+          exceptions: [],
+        },
+        defaultQueueConfig: {
+          tokenPrefix: "A",
+          startingSequence: 1,
+          defaultServiceTimeMins: 8,
+        },
+        intakeSchema: [],
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
 
     return { eventId: eventRef.id };
   }),
@@ -107,6 +193,13 @@ export const eventsRouter = router({
           tokenPrefix: "A",
           defaultServiceTimeMins: 8,
         },
+        defaultApptConfig: (data.defaultApptConfig as {
+          slotDurationMins?: number;
+          capacityPerSlot?: number;
+          advanceBookingDays?: number;
+          allowCancellation?: boolean;
+          allowRescheduling?: boolean;
+        }) ?? null,
         createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : null,
         updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
       };

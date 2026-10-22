@@ -114,6 +114,215 @@ describe("eventsRouter.create", () => {
     expect(mockSet.mock.calls[0][0].title).toBe("Padded Title");
   });
 
+  it("creates an appointment event with canonical schedule rules and defaultApptConfig", async () => {
+    const caller = createCaller("host-uid-1");
+
+    const appointmentInput = {
+      ...validInput,
+      mode: "APPOINTMENT" as const,
+      appointmentConfig: {
+        operatingDays: [1, 2, 3, 4, 5],
+        startTime: "09:00",
+        endTime: "17:00",
+        slotDurationMins: 30 as const,
+        capacityPerSlot: 2,
+        advanceBookingDays: 14,
+        allowCancellation: true,
+        allowRescheduling: false,
+      },
+    };
+
+    const result = await caller.events.create(appointmentInput);
+
+    expect(result).toEqual({ eventId: "new-event-123" });
+    expect(mockSet).toHaveBeenCalledTimes(1);
+
+    const written = mockSet.mock.calls[0][0];
+    expect(written.hostUserId).toBe("host-uid-1");
+    expect(written.hostDisplayName).toBe("Downtown Clinic");
+    expect(written.title).toBe("Walk-in Consultations");
+    expect(written.category).toBe("CLINIC");
+    expect(written.status).toBe("ACTIVE");
+    expect(written.supportedModes).toEqual(["APPOINTMENT"]);
+    expect(written.supportedModes).not.toContain("LIVE_QUEUE");
+    expect(written.location).toEqual({ placeName: "Main Street Clinic", address: "1 Main St" });
+    expect(written.schedule).toEqual({
+      type: "RECURRING",
+      timezone: "Asia/Dhaka",
+      rules: [
+        { dayOfWeek: 1, startTime: "09:00", endTime: "17:00" },
+        { dayOfWeek: 2, startTime: "09:00", endTime: "17:00" },
+        { dayOfWeek: 3, startTime: "09:00", endTime: "17:00" },
+        { dayOfWeek: 4, startTime: "09:00", endTime: "17:00" },
+        { dayOfWeek: 5, startTime: "09:00", endTime: "17:00" },
+      ],
+      exceptions: [],
+    });
+    expect(written.defaultApptConfig).toEqual({
+      slotDurationMins: 30,
+      capacityPerSlot: 2,
+      advanceBookingDays: 14,
+      allowCancellation: true,
+      allowRescheduling: false,
+    });
+    expect(written.defaultQueueConfig).toBeUndefined();
+    expect(written.intakeSchema).toEqual([]);
+    expect(written.createdAt).toBeDefined();
+    expect(written.updatedAt).toBeDefined();
+  });
+
+  it.each([
+    ["missing appointmentConfig when mode is APPOINTMENT", { mode: "APPOINTMENT" }],
+    [
+      "empty operatingDays",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "invalid day number (> 6)",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [7],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "invalid day number (< 0)",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [-1],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "invalid start time format",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "9:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "invalid end time format",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "09:00",
+          endTime: "25:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "endTime earlier than startTime",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "17:00",
+          endTime: "09:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "endTime equal to startTime",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "10:00",
+          endTime: "10:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "invalid slotDurationMins",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 20,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "capacityPerSlot <= 0",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 0,
+          advanceBookingDays: 14,
+        },
+      },
+    ],
+    [
+      "advanceBookingDays <= 0",
+      {
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 0,
+        },
+      },
+    ],
+  ])("rejects invalid appointment configuration: %s", async (_label, override) => {
+    const caller = createCaller("host-uid-1");
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(caller.events.create({ ...validInput, ...(override as any) })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["blank title", { title: "   " }],
     ["blank description", { description: "" }],

@@ -4,6 +4,12 @@ import { TRPCError } from "@trpc/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue, type DocumentData, type DocumentReference } from "firebase-admin/firestore";
 import { checkOperatingHours, ensureSession, getSessionDateId } from "@/server/queue/sessions";
+import {
+  isDateEligible,
+  getSlotsForDate,
+  type EventSchedule,
+  type DefaultApptConfig,
+} from "@/lib/appointments/schedule";
 
 const QUEUE_PAUSED_MESSAGE = "The queue is currently paused. Please try again shortly.";
 const QUEUE_ENDED_MESSAGE = "The queue has ended for today.";
@@ -25,7 +31,11 @@ export const ticketsRouter = router({
 
       const ticketData = ticketSnap.data()!;
       if (ticketData.attendee?.userId !== uid) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized to view this ticket" });
+        const eventRef = adminFirestore.collection("events").doc(input.eventId);
+        const eventSnap = await eventRef.get();
+        if (!eventSnap.exists || eventSnap.data()?.hostUserId !== uid) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized to view this ticket" });
+        }
       }
 
       // Safe fields
@@ -33,8 +43,20 @@ export const ticketsRouter = router({
         id: ticketSnap.id,
         type: ticketData.type,
         status: ticketData.status,
+        sessionId: ticketData.sessionId || null,
         queueData: ticketData.queueData || null,
+        apptData: ticketData.apptData || null,
+        attendee: ticketData.attendee || null,
+        notes: ticketData.notes || null,
         createdAt: ticketData.createdAt?.toDate ? ticketData.createdAt.toDate().toISOString() : null,
+        calledAt: ticketData.calledAt?.toDate ? ticketData.calledAt.toDate().toISOString() : null,
+        checkedInAt: ticketData.checkedInAt?.toDate ? ticketData.checkedInAt.toDate().toISOString() : null,
+        completedAt: ticketData.completedAt?.toDate ? ticketData.completedAt.toDate().toISOString() : null,
+        noShowAt: ticketData.noShowAt?.toDate ? ticketData.noShowAt.toDate().toISOString() : null,
+        cancelledAt: ticketData.cancelledAt?.toDate ? ticketData.cancelledAt.toDate().toISOString() : null,
+        resolvedAt: ticketData.resolvedAt?.toDate ? ticketData.resolvedAt.toDate().toISOString() : null,
+        rescheduledFromTicketId: ticketData.rescheduledFromTicketId || null,
+        rescheduledToTicketId: ticketData.rescheduledToTicketId || null,
       };
     }),
 
@@ -176,8 +198,19 @@ export const ticketsRouter = router({
       eventId: string;
       eventTitle: string;
       eventCategory: string;
+      hostDisplayName?: string;
+      location?: { placeName?: string; address?: string };
       status: string;
       type: string;
+      sessionId: string;
+      apptData: {
+        slotId: string;
+        startTime: string;
+        endTime: string;
+        displayTime: string;
+        date: string;
+        timezone: string;
+      } | null;
       createdAt: string | null;
     }> = [];
 
@@ -199,8 +232,12 @@ export const ticketsRouter = router({
           eventId,
           eventTitle: event.title,
           eventCategory: event.category,
+          hostDisplayName: event.hostDisplayName,
+          location: event.location,
           status: d.status,
           type: d.type,
+          sessionId: d.sessionId || "",
+          apptData: d.apptData || null,
           createdAt,
         });
       } else if (["WAITING", "NEXT", "CALLED"].includes(d.status)) {
@@ -312,7 +349,11 @@ export const ticketsRouter = router({
           throw new TRPCError({ code: "BAD_REQUEST", message: "Event is not active" });
         }
 
-        if (!Array.isArray(eventData.supportedModes) || !eventData.supportedModes.includes("LIVE_QUEUE")) {
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("LIVE_QUEUE") ||
+          eventData.supportedModes.includes("APPOINTMENT")
+        ) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Event does not support live queues" });
         }
 
@@ -428,6 +469,232 @@ export const ticketsRouter = router({
         transaction.set(newTicketRef, ticketData);
 
         return { ticketId: newTicketRef.id, displayToken };
+      });
+    }),
+
+  bookAppointment: protectedProcedure
+    .input(
+      z.object({
+        eventId: z.string().min(1),
+        dateId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)"),
+        slotId: z.string().regex(/^\d{4}$/, "Invalid slot format (HHmm)"),
+        name: z.string().min(1, "Name is required").max(100),
+        phone: z.string().max(20).optional(),
+        email: z.string().email().optional(),
+        notes: z.string().max(500).optional(),
+        idempotencyKey: z.string().max(64).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { eventId, dateId, slotId, name, phone, email, notes, idempotencyKey } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+      const uid = ctx.user.uid;
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        // 1. Fetch Event
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+
+        const eventData = eventSnap.data()!;
+        if (eventData.status !== "ACTIVE") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Event is not active" });
+        }
+
+        // Strict single-mode invariant
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("APPOINTMENT") ||
+          eventData.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support appointment bookings.",
+          });
+        }
+
+        // 2. Validate Schedule and Config
+        if (!eventData.schedule) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Event schedule is not configured." });
+        }
+
+        const apptConfig = eventData.defaultApptConfig as DefaultApptConfig | undefined;
+        if (!apptConfig || typeof apptConfig.slotDurationMins !== "number" || apptConfig.slotDurationMins <= 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Event appointment slot duration is not configured.",
+          });
+        }
+
+        const capacityPerSlot = apptConfig.capacityPerSlot;
+        if (typeof capacityPerSlot !== "number" || capacityPerSlot <= 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Event appointment capacity is not configured.",
+          });
+        }
+
+        // 3. Server-side Date and Slot Validation
+        const now = new Date();
+        const eligibility = isDateEligible(dateId, eventData.schedule as EventSchedule, apptConfig, now);
+        if (!eligibility.eligible) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: eligibility.reason || "Selected date is not available for appointments.",
+          });
+        }
+
+        const slotsResult = getSlotsForDate(dateId, eventData.schedule as EventSchedule, apptConfig, now);
+        const slot = slotsResult.slots.find((s) => s.slotId === slotId);
+
+        if (!slot) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Invalid appointment slot for this date.",
+          });
+        }
+
+        if (slot.status === "PAST") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This appointment time slot has already passed.",
+          });
+        }
+
+        if (slot.status !== "AVAILABLE") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Selected time slot is unavailable.",
+          });
+        }
+
+        // 4. Session & Slot References
+        const sessionRef = eventRef.collection("sessions").doc(dateId);
+        const sessionSnap = await transaction.get(sessionRef);
+
+        const slotRef = sessionRef.collection("slots").doc(slotId);
+        const slotSnap = await transaction.get(slotRef);
+
+        // 5. Idempotency & Duplicate Submission Prevention
+        const ticketsRef = eventRef.collection("tickets");
+        const existingTicketsSnap = await transaction.get(
+          ticketsRef
+            .where("attendee.userId", "==", uid)
+            .where("sessionId", "==", dateId)
+            .where("type", "==", "APPOINTMENT")
+            .where("status", "==", "BOOKED")
+            .limit(10)
+        );
+
+        const existingMatch = existingTicketsSnap.docs.find((d) => {
+          const tData = d.data();
+          if (idempotencyKey && tData.idempotencyKey === idempotencyKey) return true;
+          return tData.apptData?.slotId === slotId;
+        });
+
+        if (existingMatch) {
+          const matchData = existingMatch.data();
+          return {
+            ticketId: existingMatch.id,
+            eventId,
+            sessionId: dateId,
+            slotId,
+            displayTime: matchData.apptData?.displayTime || slot.displayTime,
+            date: dateId,
+            status: "BOOKED" as const,
+            attendeeName: matchData.attendee?.name || name.trim(),
+            alreadyBooked: true,
+          };
+        }
+
+        // 6. Slot Capacity Check
+        const currentOccupancy = slotSnap.exists ? (slotSnap.data()!.currentOccupancy ?? 0) : 0;
+        const maxCapacity = slotSnap.exists ? (slotSnap.data()!.capacity ?? capacityPerSlot) : capacityPerSlot;
+
+        if (currentOccupancy >= maxCapacity) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This appointment slot is fully booked. Please choose another slot.",
+          });
+        }
+
+        // 7. Atomic Writes (Session, Slot Capacity, Ticket)
+        if (!sessionSnap.exists) {
+          transaction.set(sessionRef, {
+            eventId,
+            date: dateId,
+            status: "ACTIVE",
+            effectiveApptConfig: apptConfig,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          transaction.update(sessionRef, {
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        if (!slotSnap.exists) {
+          transaction.set(slotRef, {
+            slotId,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            displayTime: slot.displayTime,
+            capacity: maxCapacity,
+            currentOccupancy: 1,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          transaction.update(slotRef, {
+            currentOccupancy: currentOccupancy + 1,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        const newTicketRef = ticketsRef.doc();
+        const ticketData = {
+          type: "APPOINTMENT",
+          sessionId: dateId,
+          attendee: {
+            userId: uid,
+            name: name.trim(),
+            phone: phone?.trim() || null,
+            email: email?.trim() || ctx.user.email || null,
+          },
+          status: "BOOKED",
+          apptData: {
+            slotId,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            displayTime: slot.displayTime,
+            date: dateId,
+            timezone: eventData.schedule?.timezone || "UTC",
+          },
+          notes: notes?.trim() || null,
+          idempotencyKey: idempotencyKey || null,
+          createdAt: FieldValue.serverTimestamp(),
+          calledAt: null,
+          checkedInAt: null,
+          resolvedAt: null,
+        };
+
+        transaction.set(newTicketRef, ticketData);
+
+        return {
+          ticketId: newTicketRef.id,
+          eventId,
+          sessionId: dateId,
+          slotId,
+          displayTime: slot.displayTime,
+          date: dateId,
+          status: "BOOKED" as const,
+          attendeeName: name.trim(),
+          alreadyBooked: false,
+        };
       });
     }),
 
@@ -552,6 +819,14 @@ export const ticketsRouter = router({
           return { ticketId, status: "CANCELLED", alreadyCancelled: true };
         }
 
+        // Mode isolation guard
+        if (ticketData.type === "APPOINTMENT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Walk-in queue ticket cancellation only applies to live queue tickets. Use cancelAppointment for appointment tickets.",
+          });
+        }
+
         // Source state guard: only WAITING tickets may be cancelled
         if (ticketData.status !== "WAITING") {
           throw new TRPCError({
@@ -608,12 +883,748 @@ export const ticketsRouter = router({
       const { adminFirestore } = getFirebaseAdmin();
       return resolveCalledTicket(adminFirestore, input.eventId, input.ticketId, "NO_SHOW");
     }),
+
+  listEventAppointments: hostProcedure
+    .input(
+      z.object({
+        eventId: z.string().min(1),
+        date: z.string().optional(),
+        status: z.enum(["ALL", "BOOKED", "CHECKED_IN", "COMPLETED", "NO_SHOW", "CANCELLED", "RESCHEDULED"]).optional(),
+      })
+    )
+    .query(async ({ input }) => {
+      const { eventId, date, status } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      const eventRef = adminFirestore.collection("events").doc(eventId);
+      const eventSnap = await eventRef.get();
+      if (!eventSnap.exists) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+      }
+      const eventData = eventSnap.data()!;
+      if (
+        !Array.isArray(eventData.supportedModes) ||
+        !eventData.supportedModes.includes("APPOINTMENT") ||
+        eventData.supportedModes.includes("LIVE_QUEUE")
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Event does not support appointments",
+        });
+      }
+
+      const ticketsRef = eventRef.collection("tickets");
+      let q = ticketsRef.where("type", "==", "APPOINTMENT");
+      if (date) {
+        q = q.where("apptData.date", "==", date);
+      }
+
+      interface AppointmentTicketDoc {
+        id: string;
+        sessionId?: string;
+        status: string;
+        apptData?: {
+          slotId: string;
+          startTime: string;
+          endTime: string;
+          displayTime: string;
+          date: string;
+          timezone: string;
+        };
+        attendee?: {
+          userId: string;
+          name: string;
+          phone?: string | null;
+          email?: string | null;
+        };
+        notes?: string | null;
+        createdAt?: { toDate?: () => Date };
+        checkedInAt?: { toDate?: () => Date };
+        completedAt?: { toDate?: () => Date };
+        noShowAt?: { toDate?: () => Date };
+        cancelledAt?: { toDate?: () => Date };
+        resolvedAt?: { toDate?: () => Date };
+        rescheduledFromTicketId?: string | null;
+        rescheduledToTicketId?: string | null;
+      }
+
+      const snap = await q.get();
+      let docs: AppointmentTicketDoc[] = snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as AppointmentTicketDoc));
+
+      if (status && status !== "ALL") {
+        docs = docs.filter((d) => d.status === status);
+      }
+
+      // Chronological sort: event-local date, then startTime, then createdAt
+      docs.sort((a, b) => {
+        const dateA = a.apptData?.date || "";
+        const dateB = b.apptData?.date || "";
+        if (dateA !== dateB) return dateA.localeCompare(dateB);
+
+        const timeA = a.apptData?.startTime || "";
+        const timeB = b.apptData?.startTime || "";
+        if (timeA !== timeB) return timeA.localeCompare(timeB);
+
+        const createdA = a.createdAt?.toDate ? a.createdAt.toDate().toISOString() : "";
+        const createdB = b.createdAt?.toDate ? b.createdAt.toDate().toISOString() : "";
+        return createdA.localeCompare(createdB);
+      });
+
+      return docs.map((d) => ({
+        id: d.id,
+        eventId,
+        sessionId: d.sessionId || null,
+        status: d.status,
+        apptData: d.apptData
+          ? {
+              slotId: d.apptData.slotId,
+              startTime: d.apptData.startTime,
+              endTime: d.apptData.endTime,
+              displayTime: d.apptData.displayTime,
+              date: d.apptData.date,
+              timezone: d.apptData.timezone,
+            }
+          : null,
+        attendee: d.attendee
+          ? {
+              userId: d.attendee.userId,
+              name: d.attendee.name,
+              phone: d.attendee.phone || null,
+              email: d.attendee.email || null,
+            }
+          : null,
+        notes: d.notes || null,
+        createdAt: d.createdAt?.toDate ? d.createdAt.toDate().toISOString() : null,
+        checkedInAt: d.checkedInAt?.toDate ? d.checkedInAt.toDate().toISOString() : null,
+        completedAt: d.completedAt?.toDate ? d.completedAt.toDate().toISOString() : null,
+        noShowAt: d.noShowAt?.toDate ? d.noShowAt.toDate().toISOString() : null,
+        cancelledAt: d.cancelledAt?.toDate ? d.cancelledAt.toDate().toISOString() : null,
+        resolvedAt: d.resolvedAt?.toDate ? d.resolvedAt.toDate().toISOString() : null,
+        rescheduledFromTicketId: d.rescheduledFromTicketId || null,
+        rescheduledToTicketId: d.rescheduledToTicketId || null,
+      }));
+    }),
+
+  checkInAppointment: hostProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId, ticketId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("APPOINTMENT") ||
+          eventData.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support appointments",
+          });
+        }
+
+        const ticketRef = eventRef.collection("tickets").doc(ticketId);
+        const ticketSnap = await transaction.get(ticketRef);
+        if (!ticketSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+        }
+        const ticketData = ticketSnap.data()!;
+
+        if (ticketData.type !== "APPOINTMENT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Ticket is not an appointment ticket",
+          });
+        }
+
+        // Idempotent return if already in target state
+        if (ticketData.status === "CHECKED_IN") {
+          return { ticketId, status: "CHECKED_IN" as const, alreadyCheckedIn: true };
+        }
+
+        // State guard: only BOOKED can transition to CHECKED_IN
+        if (ticketData.status !== "BOOKED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot check in appointment with status '${ticketData.status}'. Only BOOKED appointments can be checked in.`,
+          });
+        }
+
+        transaction.update(ticketRef, {
+          status: "CHECKED_IN",
+          checkedInAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return { ticketId, status: "CHECKED_IN" as const };
+      });
+    }),
+
+  completeAppointment: hostProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId, ticketId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("APPOINTMENT") ||
+          eventData.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support appointments",
+          });
+        }
+
+        const ticketRef = eventRef.collection("tickets").doc(ticketId);
+        const ticketSnap = await transaction.get(ticketRef);
+        if (!ticketSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+        }
+        const ticketData = ticketSnap.data()!;
+
+        if (ticketData.type !== "APPOINTMENT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Ticket is not an appointment ticket",
+          });
+        }
+
+        // Idempotent return if already in target state
+        if (ticketData.status === "COMPLETED") {
+          return { ticketId, status: "COMPLETED" as const, alreadyCompleted: true };
+        }
+
+        // State guard: only CHECKED_IN can transition to COMPLETED
+        if (ticketData.status !== "CHECKED_IN") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot complete appointment with status '${ticketData.status}'. Appointment must be CHECKED_IN before completion.`,
+          });
+        }
+
+        transaction.update(ticketRef, {
+          status: "COMPLETED",
+          completedAt: FieldValue.serverTimestamp(),
+          resolvedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return { ticketId, status: "COMPLETED" as const };
+      });
+    }),
+
+  markAppointmentNoShow: hostProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId, ticketId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("APPOINTMENT") ||
+          eventData.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support appointments",
+          });
+        }
+
+        const ticketRef = eventRef.collection("tickets").doc(ticketId);
+        const ticketSnap = await transaction.get(ticketRef);
+        if (!ticketSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+        }
+        const ticketData = ticketSnap.data()!;
+
+        if (ticketData.type !== "APPOINTMENT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Ticket is not an appointment ticket",
+          });
+        }
+
+        // Idempotent return if already in target state
+        if (ticketData.status === "NO_SHOW") {
+          return { ticketId, status: "NO_SHOW" as const, alreadyNoShow: true };
+        }
+
+        // State guard: only BOOKED can transition to NO_SHOW
+        if (ticketData.status !== "BOOKED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot mark appointment as no-show with status '${ticketData.status}'. Only BOOKED appointments can be marked as no-show.`,
+          });
+        }
+
+        transaction.update(ticketRef, {
+          status: "NO_SHOW",
+          noShowAt: FieldValue.serverTimestamp(),
+          resolvedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return { ticketId, status: "NO_SHOW" as const };
+      });
+    }),
+
+  cancelAppointment: protectedProcedure
+    .input(
+      z.object({
+        eventId: z.string().min(1),
+        ticketId: z.string().min(1),
+        reason: z.string().max(500).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { eventId, ticketId, reason } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+      const uid = ctx.user.uid;
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        // 1. Fetch Event
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("APPOINTMENT") ||
+          eventData.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support appointments",
+          });
+        }
+
+        // 2. Fetch Ticket
+        const ticketRef = eventRef.collection("tickets").doc(ticketId);
+        const ticketSnap = await transaction.get(ticketRef);
+        if (!ticketSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+        }
+        const ticketData = ticketSnap.data()!;
+
+        if (ticketData.type !== "APPOINTMENT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Ticket is not an appointment ticket",
+          });
+        }
+
+        // 3. Authorization: ticket owner or event host
+        const isOwner = ticketData.attendee?.userId === uid;
+        const isHost = eventData.hostUserId === uid;
+        if (!isOwner && !isHost) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Not authorized to cancel this appointment",
+          });
+        }
+
+        // 4. Policy check: allowCancellation (attendee only)
+        if (!isHost) {
+          const apptConfig = eventData.defaultApptConfig as DefaultApptConfig | undefined;
+          if (apptConfig && apptConfig.allowCancellation === false) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Cancellation is not permitted for this event's appointments.",
+            });
+          }
+        }
+
+        // 5. Idempotent return if already CANCELLED
+        if (ticketData.status === "CANCELLED") {
+          return { ticketId, status: "CANCELLED" as const, alreadyCancelled: true };
+        }
+
+        // 6. State guards
+        if (ticketData.status === "COMPLETED" || ticketData.status === "NO_SHOW") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot cancel appointment with terminal status '${ticketData.status}'.`,
+          });
+        }
+
+        if (ticketData.status === "RESCHEDULED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Cannot cancel an appointment that has already been rescheduled.",
+          });
+        }
+
+        if (ticketData.status === "CHECKED_IN") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Cannot cancel an appointment that has already checked in.",
+          });
+        }
+
+        if (ticketData.status !== "BOOKED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot cancel appointment with status '${ticketData.status}'. Only BOOKED appointments can be cancelled.`,
+          });
+        }
+
+        // 7. Reads: Fetch slot to release capacity (all reads must precede all writes)
+        const dateId = ticketData.apptData?.date || ticketData.sessionId;
+        const slotId = ticketData.apptData?.slotId;
+        const slotRef = (dateId && slotId)
+          ? eventRef.collection("sessions").doc(dateId).collection("slots").doc(slotId)
+          : null;
+        const slotSnap = slotRef ? await transaction.get(slotRef) : null;
+
+        // 8. Writes: Update ticket
+        transaction.update(ticketRef, {
+          status: "CANCELLED",
+          cancelledAt: FieldValue.serverTimestamp(),
+          resolvedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+          cancellationReason: reason?.trim() || null,
+          cancelledBy: isHost ? "HOST" : "ATTENDEE",
+        });
+
+        // Release slot capacity if slot exists
+        if (slotRef && slotSnap && slotSnap.exists) {
+          const currentOccupancy = slotSnap.data()?.currentOccupancy ?? 1;
+          transaction.update(slotRef, {
+            currentOccupancy: Math.max(0, currentOccupancy - 1),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        return { ticketId, status: "CANCELLED" as const };
+      });
+    }),
+
+  rescheduleAppointment: protectedProcedure
+    .input(
+      z.object({
+        eventId: z.string().min(1),
+        ticketId: z.string().min(1),
+        newDateId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)"),
+        newSlotId: z.string().regex(/^\d{4}$/, "Invalid slot format (HHmm)"),
+        notes: z.string().max(500).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const { eventId, ticketId, newDateId, newSlotId, notes } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+      const uid = ctx.user.uid;
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        // 1. Fetch Event
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (eventData.status !== "ACTIVE") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Event is not active" });
+        }
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("APPOINTMENT") ||
+          eventData.supportedModes.includes("LIVE_QUEUE")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support appointments",
+          });
+        }
+
+        // 2. Fetch Old Ticket
+        const ticketRef = eventRef.collection("tickets").doc(ticketId);
+        const ticketSnap = await transaction.get(ticketRef);
+        if (!ticketSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
+        }
+        const oldTicketData = ticketSnap.data()!;
+        if (oldTicketData.type !== "APPOINTMENT") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Ticket is not an appointment ticket",
+          });
+        }
+
+        // 3. Authorization: ticket owner or event host
+        const isOwner = oldTicketData.attendee?.userId === uid;
+        const isHost = eventData.hostUserId === uid;
+        if (!isOwner && !isHost) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Not authorized to reschedule this appointment",
+          });
+        }
+
+        // 4. Policy check: allowRescheduling (attendee only)
+        const apptConfig = eventData.defaultApptConfig as DefaultApptConfig | undefined;
+        if (!isHost && apptConfig && apptConfig.allowRescheduling === false) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Rescheduling is not permitted for this event's appointments.",
+          });
+        }
+
+        // 5. Idempotent return if already RESCHEDULED to target slot
+        if (oldTicketData.status === "RESCHEDULED" && oldTicketData.rescheduledToTicketId) {
+          const reschedRef = eventRef.collection("tickets").doc(oldTicketData.rescheduledToTicketId);
+          const reschedSnap = await transaction.get(reschedRef);
+          if (reschedSnap.exists) {
+            const reschedData = reschedSnap.data()!;
+            if (
+              reschedData.apptData?.date === newDateId &&
+              reschedData.apptData?.slotId === newSlotId
+            ) {
+              return {
+                oldTicketId: ticketId,
+                newTicketId: oldTicketData.rescheduledToTicketId,
+                status: "BOOKED" as const,
+                date: newDateId,
+                slotId: newSlotId,
+                displayTime: reschedData.apptData.displayTime,
+                alreadyRescheduled: true,
+              };
+            }
+          }
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This appointment has already been rescheduled.",
+          });
+        }
+
+        // 6. State guard: only BOOKED can be rescheduled
+        if (oldTicketData.status !== "BOOKED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `Cannot reschedule appointment with status '${oldTicketData.status}'. Only BOOKED appointments can be rescheduled.`,
+          });
+        }
+
+        // 7. Ensure target slot is not identical to current booking
+        const oldDateId = oldTicketData.apptData?.date || oldTicketData.sessionId;
+        const oldSlotId = oldTicketData.apptData?.slotId;
+        if (oldDateId === newDateId && oldSlotId === newSlotId) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "New appointment slot must be different from current slot.",
+          });
+        }
+
+        // 8. Schedule and Config Validation for target slot
+        if (!eventData.schedule) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Event schedule is not configured." });
+        }
+        if (!apptConfig || typeof apptConfig.slotDurationMins !== "number" || apptConfig.slotDurationMins <= 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Event appointment slot duration is not configured.",
+          });
+        }
+        const capacityPerSlot = apptConfig.capacityPerSlot;
+        if (typeof capacityPerSlot !== "number" || capacityPerSlot <= 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Event appointment capacity is not configured.",
+          });
+        }
+
+        const now = new Date();
+        const eligibility = isDateEligible(newDateId, eventData.schedule as EventSchedule, apptConfig, now);
+        if (!eligibility.eligible) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: eligibility.reason || "Selected date is not available for appointments.",
+          });
+        }
+
+        const slotsResult = getSlotsForDate(newDateId, eventData.schedule as EventSchedule, apptConfig, now);
+        const newSlot = slotsResult.slots.find((s) => s.slotId === newSlotId);
+        if (!newSlot) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Invalid appointment slot for this date.",
+          });
+        }
+        if (newSlot.status === "PAST") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This appointment time slot has already passed.",
+          });
+        }
+        if (newSlot.status !== "AVAILABLE") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Selected time slot is unavailable.",
+          });
+        }
+
+        // 9. Prevent Duplicate Active Booking on Target Slot
+        const attendeeUserId = oldTicketData.attendee?.userId;
+        const ticketsRef = eventRef.collection("tickets");
+        const existingTicketsSnap = await transaction.get(
+          ticketsRef
+            .where("attendee.userId", "==", attendeeUserId)
+            .where("sessionId", "==", newDateId)
+            .where("type", "==", "APPOINTMENT")
+            .where("status", "==", "BOOKED")
+            .limit(10)
+        );
+        const hasDuplicate = existingTicketsSnap.docs.some((d) => {
+          if (d.id === ticketId) return false;
+          return d.data().apptData?.slotId === newSlotId;
+        });
+        if (hasDuplicate) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "You already have an appointment booked for this slot.",
+          });
+        }
+
+        // 10. References & Reads (All reads precede all writes)
+        const oldSlotRef = (oldDateId && oldSlotId)
+          ? eventRef.collection("sessions").doc(oldDateId).collection("slots").doc(oldSlotId)
+          : null;
+        const oldSlotSnap = oldSlotRef ? await transaction.get(oldSlotRef) : null;
+
+        const newSessionRef = eventRef.collection("sessions").doc(newDateId);
+        const newSessionSnap = await transaction.get(newSessionRef);
+
+        const newSlotRef = newSessionRef.collection("slots").doc(newSlotId);
+        const newSlotSnap = await transaction.get(newSlotRef);
+
+        // 11. Capacity Check on New Slot
+        const currentOccupancy = newSlotSnap.exists ? (newSlotSnap.data()!.currentOccupancy ?? 0) : 0;
+        const maxCapacity = newSlotSnap.exists ? (newSlotSnap.data()!.capacity ?? capacityPerSlot) : capacityPerSlot;
+        if (currentOccupancy >= maxCapacity) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This appointment slot is fully booked. Please choose another slot.",
+          });
+        }
+
+        // 12. Atomic Writes:
+        // A. Release old slot capacity
+        if (oldSlotRef && oldSlotSnap && oldSlotSnap.exists) {
+          const oldOccupancy = oldSlotSnap.data()?.currentOccupancy ?? 1;
+          transaction.update(oldSlotRef, {
+            currentOccupancy: Math.max(0, oldOccupancy - 1),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        // B. Ensure new session
+        if (!newSessionSnap.exists) {
+          transaction.set(newSessionRef, {
+            eventId,
+            date: newDateId,
+            status: "ACTIVE",
+            effectiveApptConfig: apptConfig,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          transaction.update(newSessionRef, {
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        // C. Reserve new slot
+        if (!newSlotSnap.exists) {
+          transaction.set(newSlotRef, {
+            slotId: newSlotId,
+            startTime: newSlot.startTime,
+            endTime: newSlot.endTime,
+            displayTime: newSlot.displayTime,
+            capacity: maxCapacity,
+            currentOccupancy: 1,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          transaction.update(newSlotRef, {
+            currentOccupancy: currentOccupancy + 1,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+
+        // D. Create new Ticket
+        const newTicketRef = ticketsRef.doc();
+        transaction.set(newTicketRef, {
+          type: "APPOINTMENT",
+          sessionId: newDateId,
+          attendee: oldTicketData.attendee,
+          status: "BOOKED",
+          apptData: {
+            slotId: newSlotId,
+            startTime: newSlot.startTime,
+            endTime: newSlot.endTime,
+            displayTime: newSlot.displayTime,
+            date: newDateId,
+            timezone: eventData.schedule?.timezone || "UTC",
+          },
+          notes: notes?.trim() || oldTicketData.notes || null,
+          rescheduledFromTicketId: ticketId,
+          createdAt: FieldValue.serverTimestamp(),
+          calledAt: null,
+          checkedInAt: null,
+          completedAt: null,
+          noShowAt: null,
+          resolvedAt: null,
+        });
+
+        // E. Transition old ticket to RESCHEDULED
+        transaction.update(ticketRef, {
+          status: "RESCHEDULED",
+          rescheduledToTicketId: newTicketRef.id,
+          resolvedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          oldTicketId: ticketId,
+          newTicketId: newTicketRef.id,
+          status: "BOOKED" as const,
+          date: newDateId,
+          slotId: newSlotId,
+          displayTime: newSlot.displayTime,
+        };
+      });
+    }),
 });
 
 /**
  * Shared transactional helper to resolve a CALLED ticket as COMPLETED, SKIPPED, or NO_SHOW.
  * Enforces:
- * - Ticket must be currently in 'CALLED' state.
+ * - Event must be in LIVE_QUEUE mode.
+ * - Ticket must be LIVE_QUEUE and currently in 'CALLED' state.
  * - Sets 'status' and 'resolvedAt'.
  * - Sets 'Session.queueState.currentlyServingSequence = 0' (station vacant, ready for next call).
  * - Leaves 'activeWaitingCount' unchanged (it was already decremented by callNext).
@@ -631,6 +1642,10 @@ async function resolveCalledTicket(
     if (!eventSnap.exists) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
     }
+    const eventData = eventSnap.data()!;
+    if (!Array.isArray(eventData.supportedModes) || !eventData.supportedModes.includes("LIVE_QUEUE")) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Event does not support live queues" });
+    }
 
     const ticketRef = eventRef.collection("tickets").doc(ticketId);
     const ticketSnap = await transaction.get(ticketRef);
@@ -638,6 +1653,13 @@ async function resolveCalledTicket(
       throw new TRPCError({ code: "NOT_FOUND", message: "Ticket not found" });
     }
     const ticketData = ticketSnap.data()!;
+
+    if (ticketData.type && ticketData.type !== "LIVE_QUEUE") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Live queue operations only apply to live queue tickets",
+      });
+    }
 
     // Idempotent return if already in target state
     if (ticketData.status === targetStatus) {

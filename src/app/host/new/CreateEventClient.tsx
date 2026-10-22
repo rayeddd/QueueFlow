@@ -14,6 +14,7 @@ import {
   MapPin,
   Globe,
   Users,
+  Calendar,
 } from "lucide-react";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { getFirebaseClient } from "@/lib/firebase/client";
@@ -23,6 +24,31 @@ import { EVENT_CATEGORIES } from "@/lib/events/categories";
 
 const inputClass =
   "w-full bg-[#0B0A1A] border border-white/10 rounded-xl py-3 pr-4 text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-all";
+
+export const DAYS_OF_WEEK = [
+  { label: "Mon", value: 1, full: "Monday" },
+  { label: "Tue", value: 2, full: "Tuesday" },
+  { label: "Wed", value: 3, full: "Wednesday" },
+  { label: "Thu", value: 4, full: "Thursday" },
+  { label: "Fri", value: 5, full: "Friday" },
+  { label: "Sat", value: 6, full: "Saturday" },
+  { label: "Sun", value: 0, full: "Sunday" },
+];
+
+export const SLOT_DURATIONS: Array<{ label: string; value: 15 | 30 | 45 | 60 }> = [
+  { label: "15 minutes", value: 15 },
+  { label: "30 minutes", value: 30 },
+  { label: "45 minutes", value: 45 },
+  { label: "60 minutes", value: 60 },
+];
+
+export const ADVANCE_BOOKING_OPTIONS = [
+  { label: "7 days", value: 7 },
+  { label: "14 days", value: 14 },
+  { label: "30 days", value: 30 },
+  { label: "60 days", value: 60 },
+  { label: "90 days", value: 90 },
+];
 
 /**
  * tRPC surfaces Zod validation failures as a JSON array of issues in `message`.
@@ -75,6 +101,19 @@ export default function CreateEventClient() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Operating Mode: LIVE_QUEUE vs APPOINTMENT
+  const [mode, setMode] = useState<"LIVE_QUEUE" | "APPOINTMENT">("LIVE_QUEUE");
+
+  // Appointment Configuration
+  const [operatingDays, setOperatingDays] = useState<number[]>([1, 2, 3, 4, 5]); // Mon-Fri
+  const [startTime, setStartTime] = useState("09:00");
+  const [endTime, setEndTime] = useState("17:00");
+  const [slotDurationMins, setSlotDurationMins] = useState<15 | 30 | 45 | 60>(30);
+  const [capacityPerSlot, setCapacityPerSlot] = useState(1);
+  const [advanceBookingDays, setAdvanceBookingDays] = useState(14);
+  const [allowCancellation, setAllowCancellation] = useState(true);
+  const [allowRescheduling, setAllowRescheduling] = useState(true);
+
   // Identity: reuse the existing Firebase Auth session, or provision an anonymous one.
   useEffect(() => {
     const { auth } = getFirebaseClient();
@@ -93,17 +132,53 @@ export default function CreateEventClient() {
     return unsubscribe;
   }, []);
 
-  const canSubmit = useMemo(
-    () =>
+  const toggleOperatingDay = (dayValue: number) => {
+    setOperatingDays((prev) =>
+      prev.includes(dayValue) ? prev.filter((d) => d !== dayValue) : [...prev, dayValue]
+    );
+  };
+
+  const isOperatingHoursValid = useMemo(() => {
+    if (!startTime || !endTime) return false;
+    return endTime > startTime;
+  }, [startTime, endTime]);
+
+  const canSubmit = useMemo(() => {
+    const baseValid =
       authReady &&
       !isSubmitting &&
       hostDisplayName.trim() &&
       title.trim() &&
       description.trim() &&
       placeName.trim() &&
-      timezone,
-    [authReady, isSubmitting, hostDisplayName, title, description, placeName, timezone]
-  );
+      timezone;
+
+    if (!baseValid) return false;
+
+    if (mode === "APPOINTMENT") {
+      return (
+        operatingDays.length > 0 &&
+        isOperatingHoursValid &&
+        capacityPerSlot >= 1 &&
+        advanceBookingDays >= 1
+      );
+    }
+
+    return true;
+  }, [
+    authReady,
+    isSubmitting,
+    hostDisplayName,
+    title,
+    description,
+    placeName,
+    timezone,
+    mode,
+    operatingDays.length,
+    isOperatingHoursValid,
+    capacityPerSlot,
+    advanceBookingDays,
+  ]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,17 +188,44 @@ export default function CreateEventClient() {
     setError(null);
 
     try {
-      const result = await trpc.events.create.mutate({
-        hostDisplayName: hostDisplayName.trim(),
-        title: title.trim(),
-        description: description.trim(),
-        category: category as (typeof EVENT_CATEGORIES)[number]["value"],
-        location: {
-          placeName: placeName.trim(),
-          address: address.trim() || undefined,
-        },
-        timezone,
-      });
+      const payload =
+        mode === "APPOINTMENT"
+          ? {
+              hostDisplayName: hostDisplayName.trim(),
+              title: title.trim(),
+              description: description.trim(),
+              category: category as (typeof EVENT_CATEGORIES)[number]["value"],
+              location: {
+                placeName: placeName.trim(),
+                address: address.trim() || undefined,
+              },
+              timezone,
+              mode: "APPOINTMENT" as const,
+              appointmentConfig: {
+                operatingDays: [...operatingDays].sort((a, b) => a - b),
+                startTime,
+                endTime,
+                slotDurationMins,
+                capacityPerSlot,
+                advanceBookingDays,
+                allowCancellation,
+                allowRescheduling,
+              },
+            }
+          : {
+              hostDisplayName: hostDisplayName.trim(),
+              title: title.trim(),
+              description: description.trim(),
+              category: category as (typeof EVENT_CATEGORIES)[number]["value"],
+              location: {
+                placeName: placeName.trim(),
+                address: address.trim() || undefined,
+              },
+              timezone,
+              mode: "LIVE_QUEUE" as const,
+            };
+
+      const result = await trpc.events.create.mutate(payload);
 
       router.push(`/host/${result.eventId}`);
     } catch (err: unknown) {
@@ -320,12 +422,272 @@ export default function CreateEventClient() {
               <p className="text-xs text-slate-500 ml-1">Queue sessions follow this timezone&apos;s calendar day.</p>
             </div>
 
-            <div className="flex items-center gap-3 p-4 bg-cyan-500/5 border border-cyan-500/20 rounded-xl text-sm text-slate-300">
-              <Users className="w-5 h-5 text-cyan-400 shrink-0" />
-              <span>
-                Mode: <strong className="text-white">Live Queue</strong>. Appointment booking is not available yet.
-              </span>
+            {/* Operating Mode Selector */}
+            <div className="space-y-3 pt-2 border-t border-white/10">
+              <label className="text-sm font-medium text-slate-300 ml-1">
+                Event Operating Mode
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Event Operating Mode">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === "LIVE_QUEUE"}
+                  onClick={() => setMode("LIVE_QUEUE")}
+                  className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 ${
+                    mode === "LIVE_QUEUE"
+                      ? "bg-cyan-500/10 border-cyan-500/50 shadow-lg shadow-cyan-950/30"
+                      : "bg-white/[0.02] border-white/10 hover:border-white/20 text-slate-400"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+                          mode === "LIVE_QUEUE"
+                            ? "bg-cyan-500/20 text-cyan-400"
+                            : "bg-white/5 text-slate-400"
+                        }`}
+                      >
+                        <Users className="w-4 h-4" />
+                      </div>
+                      <span className="font-semibold text-sm text-white">Sequential Queue</span>
+                    </div>
+                    <div
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                        mode === "LIVE_QUEUE"
+                          ? "border-cyan-400 bg-cyan-400"
+                          : "border-slate-600 bg-transparent"
+                      }`}
+                    >
+                      {mode === "LIVE_QUEUE" && <div className="w-1.5 h-1.5 rounded-full bg-black" />}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Walk-in visitors join a live sequential queue and are served in order.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === "APPOINTMENT"}
+                  onClick={() => setMode("APPOINTMENT")}
+                  className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 ${
+                    mode === "APPOINTMENT"
+                      ? "bg-indigo-500/10 border-indigo-500/50 shadow-lg shadow-indigo-950/30"
+                      : "bg-white/[0.02] border-white/10 hover:border-white/20 text-slate-400"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+                          mode === "APPOINTMENT"
+                            ? "bg-indigo-500/20 text-indigo-400"
+                            : "bg-white/5 text-slate-400"
+                        }`}
+                      >
+                        <Calendar className="w-4 h-4" />
+                      </div>
+                      <span className="font-semibold text-sm text-white">Scheduled Appointments</span>
+                    </div>
+                    <div
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                        mode === "APPOINTMENT"
+                          ? "border-indigo-400 bg-indigo-400"
+                          : "border-slate-600 bg-transparent"
+                      }`}
+                    >
+                      {mode === "APPOINTMENT" && <div className="w-1.5 h-1.5 rounded-full bg-black" />}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Visitors choose an available date and time slot in advance.
+                  </p>
+                </button>
+              </div>
             </div>
+
+            {/* Conditional Appointment Configuration */}
+            {mode === "APPOINTMENT" && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.25 }}
+                className="space-y-5 p-5 sm:p-6 bg-[#0E0C22] border border-indigo-500/20 rounded-2xl mt-4"
+              >
+                <div className="flex items-center gap-2 pb-3 border-b border-white/5">
+                  <Calendar className="w-4 h-4 text-indigo-400" />
+                  <span className="text-sm font-bold text-white tracking-wide">
+                    Appointment Schedule & Rules
+                  </span>
+                </div>
+
+                {/* Operating Days */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      Operating Days
+                    </label>
+                    {operatingDays.length === 0 && (
+                      <span className="text-xs text-rose-400 font-medium">Select at least one day</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+                    {DAYS_OF_WEEK.map((day) => {
+                      const selected = operatingDays.includes(day.value);
+                      return (
+                        <button
+                          key={day.value}
+                          type="button"
+                          onClick={() => toggleOperatingDay(day.value)}
+                          className={`py-2 px-1 text-xs font-semibold rounded-xl border transition-all text-center ${
+                            selected
+                              ? "bg-indigo-600 text-white border-indigo-500 shadow-md shadow-indigo-950/40"
+                              : "bg-white/5 text-slate-400 border-white/10 hover:border-white/20 hover:text-white"
+                          }`}
+                          title={day.full}
+                        >
+                          {day.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Operating Hours */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      Daily Operating Hours
+                    </label>
+                    {!isOperatingHoursValid && (
+                      <span className="text-xs text-rose-400 font-medium">End time must be after start time</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-400 ml-1">Opens at</span>
+                      <div className="relative">
+                        <input
+                          id="startTime"
+                          type="time"
+                          required
+                          value={startTime}
+                          onChange={(e) => setStartTime(e.target.value)}
+                          className={`${inputClass} px-3 py-2 text-sm`}
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-400 ml-1">Closes at</span>
+                      <div className="relative">
+                        <input
+                          id="endTime"
+                          type="time"
+                          required
+                          value={endTime}
+                          onChange={(e) => setEndTime(e.target.value)}
+                          className={`${inputClass} px-3 py-2 text-sm ${
+                            !isOperatingHoursValid ? "border-rose-500/50 ring-1 ring-rose-500/50" : ""
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Slot Duration & Capacity */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label htmlFor="slotDuration" className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      Slot Duration
+                    </label>
+                    <select
+                      id="slotDuration"
+                      value={slotDurationMins}
+                      onChange={(e) => setSlotDurationMins(Number(e.target.value) as 15 | 30 | 45 | 60)}
+                      className={`${inputClass} px-3 py-2.5 text-sm appearance-none`}
+                    >
+                      {SLOT_DURATIONS.map((dur) => (
+                        <option key={dur.value} value={dur.value}>
+                          {dur.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label htmlFor="capacityPerSlot" className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      Capacity Per Slot
+                    </label>
+                    <input
+                      id="capacityPerSlot"
+                      type="number"
+                      min={1}
+                      max={50}
+                      required
+                      value={capacityPerSlot}
+                      onChange={(e) => setCapacityPerSlot(Math.max(1, parseInt(e.target.value) || 1))}
+                      className={`${inputClass} px-3 py-2 text-sm`}
+                    />
+                    <p className="text-[11px] text-slate-500 ml-1">Simultaneous attendees per slot.</p>
+                  </div>
+                </div>
+
+                {/* Advance Booking Horizon */}
+                <div className="space-y-2">
+                  <label htmlFor="advanceBookingDays" className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Advance Booking Horizon
+                  </label>
+                  <select
+                    id="advanceBookingDays"
+                    value={advanceBookingDays}
+                    onChange={(e) => setAdvanceBookingDays(Number(e.target.value))}
+                    className={`${inputClass} px-3 py-2.5 text-sm appearance-none`}
+                  >
+                    {ADVANCE_BOOKING_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500 ml-1">How far in advance visitors can book appointments.</p>
+                </div>
+
+                {/* Attendee Policies */}
+                <div className="space-y-3 pt-3 border-t border-white/5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                    Attendee Policies
+                  </label>
+
+                  <label className="flex items-center gap-3 p-3 bg-white/[0.02] border border-white/5 rounded-xl cursor-pointer hover:bg-white/[0.04] transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={allowCancellation}
+                      onChange={(e) => setAllowCancellation(e.target.checked)}
+                      className="w-4 h-4 rounded text-cyan-600 focus:ring-cyan-500 border-white/20 bg-[#0B0A1A]"
+                    />
+                    <span className="text-xs text-slate-300 select-none">
+                      Allow attendees to cancel their appointments
+                    </span>
+                  </label>
+
+                  <label className="flex items-center gap-3 p-3 bg-white/[0.02] border border-white/5 rounded-xl cursor-pointer hover:bg-white/[0.04] transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={allowRescheduling}
+                      onChange={(e) => setAllowRescheduling(e.target.checked)}
+                      className="w-4 h-4 rounded text-cyan-600 focus:ring-cyan-500 border-white/20 bg-[#0B0A1A]"
+                    />
+                    <span className="text-xs text-slate-300 select-none">
+                      Allow attendees to reschedule their appointments
+                    </span>
+                  </label>
+                </div>
+              </motion.div>
+            )}
 
             <button
               type="submit"

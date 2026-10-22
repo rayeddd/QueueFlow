@@ -46,6 +46,8 @@ export async function GET(
       supportedModes: Array.isArray(data.supportedModes) ? data.supportedModes : [],
       location: data.location || null,
       schedule: data.schedule || null,
+      defaultApptConfig: data.defaultApptConfig || null,
+      defaultQueueConfig: data.defaultQueueConfig || null,
       createdAt: data.createdAt?.toDate
         ? data.createdAt.toDate().toISOString()
         : typeof data.createdAt === 'string'
