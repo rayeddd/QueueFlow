@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef, useReducer } from "react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import {
@@ -12,6 +12,7 @@ import {
   Users,
   Calendar,
   X,
+  Loader2,
 } from "lucide-react";
 import { EventCard, type EventData } from "@/components/events/EventCard";
 import { EventCardSkeleton } from "@/components/events/EventCardSkeleton";
@@ -19,10 +20,124 @@ import { DiscoveryMap } from "@/components/events/DiscoveryMap";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { EVENT_CATEGORIES } from "@/lib/events/categories";
 
+export const DEFAULT_PAGE_SIZE = 12;
+
+/**
+ * Deduplicates newly fetched events by event.id against existing items.
+ */
+export function deduplicateEvents(
+  existing: EventData[],
+  incoming: EventData[]
+): EventData[] {
+  const existingIds = new Set(existing.map((e) => e.id));
+  const newUnique = incoming.filter((e) => !existingIds.has(e.id));
+  return [...existing, ...newUnique];
+}
+
+/**
+ * Builds the URL for fetching paginated discovery events from the REST API.
+ */
+export function buildEventsApiUrl(
+  baseOrigin: string,
+  options: {
+    category?: string;
+    limit?: number;
+    cursor?: string | null;
+  }
+): string {
+  const url = new URL("/api/v1/events", baseOrigin);
+  if (options.category) {
+    url.searchParams.set("category", options.category);
+  }
+  url.searchParams.set("limit", String(options.limit ?? DEFAULT_PAGE_SIZE));
+  if (options.cursor) {
+    url.searchParams.set("cursor", options.cursor);
+  }
+  return url.toString();
+}
+
+export interface DiscoveryEventsState {
+  events: EventData[];
+  nextCursor: string | null;
+  loading: boolean;
+  isLoadingMore: boolean;
+  error: string | null;
+  loadMoreError: string | null;
+}
+
+export const initialDiscoveryEventsState: DiscoveryEventsState = {
+  events: [],
+  nextCursor: null,
+  loading: true,
+  isLoadingMore: false,
+  error: null,
+  loadMoreError: null,
+};
+
+export type DiscoveryEventsAction =
+  | { type: "RESET_FOR_CATEGORY" }
+  | { type: "INITIAL_SUCCESS"; payload: { events: EventData[]; nextCursor: string | null } }
+  | { type: "INITIAL_ERROR"; payload: { error: string } }
+  | { type: "LOAD_MORE_START" }
+  | { type: "LOAD_MORE_SUCCESS"; payload: { events: EventData[]; nextCursor: string | null } }
+  | { type: "LOAD_MORE_ERROR"; payload: { error: string } };
+
+export function discoveryEventsReducer(
+  state: DiscoveryEventsState,
+  action: DiscoveryEventsAction
+): DiscoveryEventsState {
+  switch (action.type) {
+    case "RESET_FOR_CATEGORY":
+      return {
+        ...state,
+        loading: true,
+        isLoadingMore: false,
+        error: null,
+        loadMoreError: null,
+        events: [],
+        nextCursor: null,
+      };
+    case "INITIAL_SUCCESS":
+      return {
+        ...state,
+        loading: false,
+        error: null,
+        events: action.payload.events,
+        nextCursor: action.payload.nextCursor,
+      };
+    case "INITIAL_ERROR":
+      return {
+        ...state,
+        loading: false,
+        error: action.payload.error,
+      };
+    case "LOAD_MORE_START":
+      return {
+        ...state,
+        isLoadingMore: true,
+        loadMoreError: null,
+      };
+    case "LOAD_MORE_SUCCESS":
+      return {
+        ...state,
+        isLoadingMore: false,
+        loadMoreError: null,
+        events: deduplicateEvents(state.events, action.payload.events),
+        nextCursor: action.payload.nextCursor,
+      };
+    case "LOAD_MORE_ERROR":
+      return {
+        ...state,
+        isLoadingMore: false,
+        loadMoreError: action.payload.error,
+      };
+    default:
+      return state;
+  }
+}
+
 export default function EventsDiscovery() {
-  const [events, setEvents] = useState<EventData[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [state, dispatch] = useReducer(discoveryEventsReducer, initialDiscoveryEventsState);
 
   // View Mode: "list" (default) vs "map"
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
@@ -34,49 +149,129 @@ export default function EventsDiscovery() {
 
   const [refreshIndex, setRefreshIndex] = useState(0);
 
-  useEffect(() => {
-    let isCancelled = false;
+  // Request-generation tracker to ensure older in-flight responses do not overwrite newer filters
+  const requestIdRef = useRef(0);
+  const loadMoreAbortControllerRef = useRef<AbortController | null>(null);
 
-    async function load() {
+  // Load initial page whenever category or manual refresh changes
+  useEffect(() => {
+    // Abort any active load-more request when switching categories
+    loadMoreAbortControllerRef.current?.abort();
+
+    const controller = new AbortController();
+    const currentRequestId = ++requestIdRef.current;
+
+    async function loadInitial() {
+      dispatch({ type: "RESET_FOR_CATEGORY" });
+
       try {
-        const url = new URL("/api/v1/events", window.location.origin);
-        if (categoryFilter) {
-          url.searchParams.set("category", categoryFilter);
-        }
-        url.searchParams.set("limit", "30");
-        const res = await fetch(url.toString());
+        const origin =
+          typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+        const url = buildEventsApiUrl(origin, {
+          category: categoryFilter || undefined,
+          limit: DEFAULT_PAGE_SIZE,
+        });
+
+        const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) {
           throw new Error("Failed to fetch events");
         }
         const json = await res.json();
-        if (!isCancelled) {
-          setEvents(json.data || []);
-          setLoading(false);
+
+        // Guard: Discard response if superseded by a newer filter change
+        if (currentRequestId === requestIdRef.current) {
+          dispatch({
+            type: "INITIAL_SUCCESS",
+            payload: {
+              events: json.data || [],
+              nextCursor: json.metadata?.nextCursor ?? null,
+            },
+          });
         }
-      } catch (err) {
-        if (!isCancelled) {
-          setError(err instanceof Error ? err.message : "An error occurred");
-          setLoading(false);
+      } catch (err: unknown) {
+        if (controller.signal.aborted || currentRequestId !== requestIdRef.current) {
+          return;
         }
+        dispatch({
+          type: "INITIAL_ERROR",
+          payload: {
+            error: err instanceof Error ? err.message : "An error occurred",
+          },
+        });
       }
     }
 
-    load();
+    loadInitial();
 
     return () => {
-      isCancelled = true;
+      controller.abort();
+      loadMoreAbortControllerRef.current?.abort();
     };
   }, [categoryFilter, refreshIndex]);
 
   const handleRetry = () => {
-    setLoading(true);
-    setError(null);
     setRefreshIndex((prev) => prev + 1);
+  };
+
+  // Loads the next cursor page and appends to the current event collection
+  const handleLoadMore = async () => {
+    if (!state.nextCursor || state.isLoadingMore || state.loading) {
+      return;
+    }
+
+    // Abort previous load-more if one was pending
+    loadMoreAbortControllerRef.current?.abort();
+    const loadMoreController = new AbortController();
+    loadMoreAbortControllerRef.current = loadMoreController;
+
+    dispatch({ type: "LOAD_MORE_START" });
+    const cursorToFetch = state.nextCursor;
+    const currentRequestId = requestIdRef.current;
+
+    try {
+      const origin =
+        typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+      const url = buildEventsApiUrl(origin, {
+        category: categoryFilter || undefined,
+        limit: DEFAULT_PAGE_SIZE,
+        cursor: cursorToFetch,
+      });
+
+      const res = await fetch(url, { signal: loadMoreController.signal });
+      if (!res.ok) {
+        throw new Error("Failed to load more events");
+      }
+      const json = await res.json();
+
+      // Guard: If filter changed while request was in-flight, discard response
+      if (currentRequestId !== requestIdRef.current) {
+        return;
+      }
+
+      const incoming: EventData[] = json.data || [];
+      dispatch({
+        type: "LOAD_MORE_SUCCESS",
+        payload: {
+          events: incoming,
+          nextCursor: json.metadata?.nextCursor ?? null,
+        },
+      });
+    } catch (err: unknown) {
+      if (loadMoreController.signal.aborted || currentRequestId !== requestIdRef.current) {
+        return;
+      }
+      dispatch({
+        type: "LOAD_MORE_ERROR",
+        payload: {
+          error: err instanceof Error ? err.message : "Failed to load more events",
+        },
+      });
+    }
   };
 
   // Authoritative filtered event collection for both List and Map views
   const filteredEvents = useMemo(() => {
-    return events.filter((event) => {
+    return state.events.filter((event) => {
       // 1. Text Search (title, description, location.placeName, hostDisplayName)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -104,7 +299,44 @@ export default function EventsDiscovery() {
 
       return true;
     });
-  }, [events, searchQuery, modeFilter]);
+  }, [state.events, searchQuery, modeFilter]);
+
+  // Load More Button UI section (rendered when a nextCursor is available)
+  const renderLoadMoreSection = () => {
+    if (!state.nextCursor) return null;
+
+    return (
+      <div className="flex flex-col items-center justify-center pt-2 pb-6">
+        {state.loadMoreError && (
+          <div
+            role="alert"
+            data-testid="load-more-error"
+            className="flex items-center gap-2 text-xs text-red-300 bg-red-500/10 border border-red-500/20 px-4 py-2.5 rounded-xl mb-3 max-w-md text-center"
+          >
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{state.loadMoreError}</span>
+          </div>
+        )}
+        <button
+          type="button"
+          data-testid="load-more-button"
+          onClick={handleLoadMore}
+          disabled={state.isLoadingMore}
+          aria-label="Load more events"
+          className="min-h-[44px] px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 active:bg-white/20 text-white border border-white/15 transition-all shadow-sm flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        >
+          {state.isLoadingMore ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+              <span>Loading more events...</span>
+            </>
+          ) : (
+            <span>Load More Events</span>
+          )}
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="flex flex-col min-h-screen bg-[#0B0A1A] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
@@ -191,6 +423,7 @@ export default function EventsDiscovery() {
                 placeholder="Search events..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
+                data-testid="search-input"
                 className="w-full min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl pl-10 pr-9 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all placeholder:text-slate-500 text-white"
               />
               {searchQuery && (
@@ -210,6 +443,7 @@ export default function EventsDiscovery() {
               className="min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all text-white appearance-none cursor-pointer"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
+              data-testid="category-select"
               aria-label="Filter by category"
             >
               <option value="">All Categories</option>
@@ -275,46 +509,69 @@ export default function EventsDiscovery() {
         </div>
 
         {/* Content Body: Loading, Error, Map View, or List Grid */}
-        {loading ? (
+        {state.loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
             <EventCardSkeleton />
             <EventCardSkeleton />
             <EventCardSkeleton />
           </div>
-        ) : error ? (
+        ) : state.error ? (
           <div className="flex flex-col items-center justify-center py-16 px-4 text-center bg-red-500/5 border border-red-500/20 rounded-3xl">
             <AlertCircle className="w-10 h-10 text-red-400 mb-3" />
             <h3 className="text-base font-bold text-red-200 mb-1">Failed to load events</h3>
-            <p className="text-xs text-red-300/70 max-w-sm mb-4 leading-relaxed">{error}</p>
+            <p className="text-xs text-red-300/70 max-w-sm mb-4 leading-relaxed">{state.error}</p>
             <button
               type="button"
+              data-testid="retry-button"
               onClick={handleRetry}
-              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-200 border border-red-500/30 transition-all flex items-center gap-2"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-200 border border-red-500/30 transition-all flex items-center gap-2 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Try Again</span>
             </button>
           </div>
         ) : viewMode === "map" ? (
-          <DiscoveryMap
-            events={filteredEvents}
-            onSwitchToList={() => setViewMode("list")}
-          />
+          <div className="flex flex-col gap-6">
+            <DiscoveryMap
+              events={filteredEvents}
+              onSwitchToList={() => setViewMode("list")}
+            />
+            {filteredEvents.length === 0 && (
+              <div className="flex flex-col items-center justify-center py-6 px-4 text-center border border-dashed border-white/10 rounded-2xl bg-[#131127]/40">
+                <p className="text-slate-400 text-xs sm:text-sm">
+                  {state.nextCursor
+                    ? "No matching events in the events loaded so far. Load more events or adjust your filters."
+                    : "No events found matching your criteria."}
+                </p>
+              </div>
+            )}
+            {renderLoadMoreSection()}
+          </div>
         ) : filteredEvents.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 px-4 text-center border border-dashed border-white/10 rounded-3xl bg-[#131127]/40">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-3">
-              <Search className="w-7 h-7 text-indigo-400" />
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-col items-center justify-center py-20 px-4 text-center border border-dashed border-white/10 rounded-3xl bg-[#131127]/40">
+              <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-3">
+                <Search className="w-7 h-7 text-indigo-400" />
+              </div>
+              <h3 className="text-lg font-bold text-white mb-1">
+                {state.nextCursor ? "No matches in loaded events" : "No events found"}
+              </h3>
+              <p className="text-slate-400 max-w-sm text-xs sm:text-sm">
+                {state.nextCursor
+                  ? "No matching events in the events loaded so far. Load more events or adjust your filters."
+                  : "We couldn't find any active events matching your criteria. Try adjusting your search or filters."}
+              </p>
             </div>
-            <h3 className="text-lg font-bold text-white mb-1">No events found</h3>
-            <p className="text-slate-400 max-w-sm text-xs sm:text-sm">
-              We couldn&apos;t find any active events matching your criteria. Try adjusting your search or filters.
-            </p>
+            {renderLoadMoreSection()}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-            {filteredEvents.map((event) => (
-              <EventCard key={event.id} event={event} />
-            ))}
+          <div className="flex flex-col gap-8">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+              {filteredEvents.map((event) => (
+                <EventCard key={event.id} event={event} />
+              ))}
+            </div>
+            {renderLoadMoreSection()}
           </div>
         )}
       </main>

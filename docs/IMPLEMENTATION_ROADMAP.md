@@ -202,11 +202,12 @@ This document is the single source of truth for implementation progress and what
   * *Deliverable*: Event summary UI.
   * *Acceptance*: Cards render public details (live ticket counts pending phase 7).
   * *Evidence*: Implemented reusable mobile-first `EventCard` enforcing the strict single-mode product rule (an event is either WALK-IN or APPOINTMENT, never both). Walk-ins display "Join Queue" linking to `/join/${id}`; Appointments display "Book Appointment" linking to `/events/${id}`. Render category pill, active status indicator, host display name, place name, timezone metadata, and cover image with gradient scrim and brand fallback.
-* [ ] **6.4** Pagination.
-  * *Status*: `[ ]`
+* [x] **6.4** Pagination.
+  * *Status*: `[x]` Complete
   * *Reqs*: REQ-08
   * *Deliverable*: Cursor-based pagination.
   * *Acceptance*: Moving between pages produces no unintended duplicates or skipped records under the defined test conditions.
+  * *Evidence*: Frontend cursor pagination implemented on `/events` using existing `GET /api/v1/events` endpoint with page size of 12 (`DEFAULT_PAGE_SIZE = 12`). Preserves `metadata.nextCursor` from API responses; renders mobile-first accessible **Load More Events** button (`data-testid="load-more-button"`) with loading spinner and disabled state (`isLoadingMore`) preventing duplicate concurrent requests; appends and deduplicates incoming items by `event.id` via `deduplicateEvents`; hides button when `nextCursor` is null; server-supported `categoryFilter` resets pagination to page 1 via pure `discoveryEventsReducer`, while client-side `searchQuery` and `modeFilter` operate purely in-memory across all accumulated pages without destroying loaded events or triggering redundant network fetches; abort controllers cancel active initial and load-more requests on category change and component unmount; request generation tracking (`requestIdRef`) prevents stale responses from overwriting newer states; load-more errors preserve existing events and cursor, allowing retry; truthful empty-state messaging distinguishes between empty matches in loaded results with more pages available versus exhausted searches; appended coordinate-bearing events flow directly into `DiscoveryMap` markers. Verified by 14 focused automated tests in `tests/client/discovery-pagination.test.tsx` (442/442 full test suite passing).
 * [x] **6.5** Responsive, loading, empty, and error states.
   * *Status*: `[x]`
   * *Deliverable*: List view boundary handling.
@@ -476,7 +477,7 @@ These pending policy choices must be addressed by the user before related tasks 
 | REQ-05 | REQ-05 — Email and Phone Verification | `[ ]` Not started | 4.3, 4.4 | - |
 | REQ-06 | REQ-06 — Multiple Text Boxes and Dropdown Lists | `[ ]` Not started | 5.3 | - |
 | REQ-07 | REQ-07 — Interactive Rating | `[ ]` Not started | 9.3 | - |
-| REQ-08 | REQ-08 — Pagination | `[ ]` Not started | 6.4 | - |
+| REQ-08 | REQ-08 — Pagination | `[x]` Completed | 6.4 | Cursor pagination verified across REST API (/api/v1/events) and Discovery client (/events) with page size 12, nextCursor tracking, deduplication by event ID, filter reset safety, concurrent click prevention, error retry, and Map View marker sync (14 client tests, 16 REST tests) |
 | REQ-09 | REQ-09 — External Audio/Video Playback | `[ ]` Not started | 14.1 | - |
 | REQ-10 | REQ-10 — Google Maps | `[x]` Completed | 6.2 | End-to-end Google Maps integration verified across Stages 1–4: server coordinate schema and atomic validation (Stage 1), host venue location picker at /host/new (Stage 2), discovery List/Map view toggle with dark theme and pins at /events (Stage 3), and event-detail venue map with external directions at /events/[eventId] (Stage 4) |
 | REQ-11 | REQ-11 — Authentication Session | `[ ]` Not started | 4.1 | - |
