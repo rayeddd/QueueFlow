@@ -27,7 +27,7 @@ interface HostedEvent {
   description: string;
   category: string;
   status: string;
-  location: { placeName?: string; address?: string };
+  location: { placeName?: string; address?: string; lat?: number; lng?: number };
   supportedModes: string[];
   defaultQueueConfig: { tokenPrefix?: string; defaultServiceTimeMins?: number };
   createdAt: string | null;

@@ -69,10 +69,34 @@ const createEventInput = z
     title: z.string().trim().min(1, "Title is required").max(120),
     description: z.string().trim().min(1, "Description is required").max(2000),
     category: z.enum(EVENT_CATEGORY_VALUES),
-    location: z.object({
-      placeName: z.string().trim().min(1, "Place name is required").max(120),
-      address: z.string().trim().max(250).optional(),
-    }),
+    location: z
+      .object({
+        placeName: z.string().trim().min(1, "Place name is required").max(120),
+        address: z.string().trim().max(250).optional(),
+        lat: z
+          .number()
+          .finite("Latitude must be a finite number")
+          .min(-90, "Latitude must be between -90 and 90")
+          .max(90, "Latitude must be between -90 and 90")
+          .optional(),
+        lng: z
+          .number()
+          .finite("Longitude must be a finite number")
+          .min(-180, "Longitude must be between -180 and 180")
+          .max(180, "Longitude must be between -180 and 180")
+          .optional(),
+      })
+      .superRefine((val, ctx) => {
+        const hasLat = typeof val.lat === "number";
+        const hasLng = typeof val.lng === "number";
+        if (hasLat !== hasLng) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Both latitude and longitude must be provided together, or neither",
+            path: hasLat ? ["lng"] : ["lat"],
+          });
+        }
+      }),
     timezone: z
       .string()
       .trim()
@@ -117,6 +141,9 @@ export const eventsRouter = router({
         location: {
           placeName: input.location.placeName,
           ...(input.location.address ? { address: input.location.address } : {}),
+          ...(typeof input.location.lat === "number" && typeof input.location.lng === "number"
+            ? { lat: input.location.lat, lng: input.location.lng }
+            : {}),
         },
         schedule: {
           type: "RECURRING",
@@ -151,6 +178,9 @@ export const eventsRouter = router({
         location: {
           placeName: input.location.placeName,
           ...(input.location.address ? { address: input.location.address } : {}),
+          ...(typeof input.location.lat === "number" && typeof input.location.lng === "number"
+            ? { lat: input.location.lat, lng: input.location.lng }
+            : {}),
         },
         schedule: {
           type: "RECURRING",
@@ -193,7 +223,7 @@ export const eventsRouter = router({
         description: (data.description as string) ?? "",
         category: (data.category as string) ?? "OTHER",
         status: (data.status as string) ?? "ACTIVE",
-        location: (data.location as { placeName?: string; address?: string }) ?? { placeName: "Unspecified" },
+        location: (data.location as { placeName?: string; address?: string; lat?: number; lng?: number }) ?? { placeName: "Unspecified" },
         supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
         defaultQueueConfig: (data.defaultQueueConfig as { tokenPrefix?: string; defaultServiceTimeMins?: number }) ?? {
           tokenPrefix: "A",

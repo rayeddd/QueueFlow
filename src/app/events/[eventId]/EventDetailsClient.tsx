@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChevronLeft, MapPin, Users, Calendar, AlertCircle, Loader2, Ticket } from "lucide-react";
+import { ChevronLeft, Users, Calendar, AlertCircle, Loader2, Ticket } from "lucide-react";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { getFirebaseClient } from "@/lib/firebase/client";
@@ -11,6 +11,7 @@ import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { trpc } from "@/lib/trpc/client";
 import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
 import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlotPicker";
+import { EventVenueMap } from "@/components/events/EventVenueMap";
 import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
 import type { IntakeQuestion } from "@/lib/events/intake";
 
@@ -26,6 +27,8 @@ interface Event {
   location?: {
     placeName?: string;
     address?: string;
+    lat?: number;
+    lng?: number;
   };
   schedule?: EventSchedule;
   defaultApptConfig?: DefaultApptConfig;
@@ -200,21 +203,8 @@ export default function EventDetailsClient() {
                     </div>
                   </div>
 
-                  {event.location?.placeName && (
-                    <div className="bg-[#131127]/60 border border-white/5 p-4 rounded-2xl flex items-start gap-3">
-                      <MapPin className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-xs text-slate-500 font-medium mb-1">Location</p>
-                        <p className="text-sm font-medium text-slate-200">{event.location.placeName}</p>
-                        {event.location.address && (
-                          <p className="text-xs text-slate-400 mt-1 line-clamp-2">{event.location.address}</p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
                   {event.schedule && (
-                    <div className="bg-[#131127]/60 border border-white/5 p-4 rounded-2xl flex items-start gap-3 sm:col-span-2">
+                    <div className="bg-[#131127]/60 border border-white/5 p-4 rounded-2xl flex items-start gap-3">
                       <Calendar className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                       <div>
                         <p className="text-xs text-slate-500 font-medium mb-1">Schedule</p>
@@ -225,6 +215,11 @@ export default function EventDetailsClient() {
                     </div>
                   )}
                 </div>
+
+                {/* Venue Map & Location Section (Phase 6.2 Stage 4) */}
+                {event.location && (
+                  <EventVenueMap location={event.location} />
+                )}
               </div>
 
               <div className="flex flex-col gap-4">

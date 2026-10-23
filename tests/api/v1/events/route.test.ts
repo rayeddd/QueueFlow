@@ -228,6 +228,68 @@ describe('GET /api/v1/events', () => {
     expect(json.metadata.nextCursor).toBeNull(); // No more results
   });
 
+  it('should expose location coordinates in event list when present', async () => {
+    mockGet.mockResolvedValueOnce({
+      docs: [
+        {
+          id: 'ev_with_coords',
+          data: () => ({
+            title: 'Geocoded Festival',
+            status: 'ACTIVE',
+            location: {
+              placeName: 'Civic Center Plaza',
+              address: '335 McAllister St',
+              lat: 37.7793,
+              lng: -122.4193,
+            },
+            createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+          }),
+        },
+      ],
+    });
+
+    const req = createRequest('/api/v1/events');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data[0].location).toEqual({
+      placeName: 'Civic Center Plaza',
+      address: '335 McAllister St',
+      lat: 37.7793,
+      lng: -122.4193,
+    });
+  });
+
+  it('should safely expose legacy events without coordinates in event list', async () => {
+    mockGet.mockResolvedValueOnce({
+      docs: [
+        {
+          id: 'ev_legacy',
+          data: () => ({
+            title: 'Legacy Community Hall',
+            status: 'ACTIVE',
+            location: {
+              placeName: 'Town Hall',
+            },
+            createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+          }),
+        },
+      ],
+    });
+
+    const req = createRequest('/api/v1/events');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data[0].location).toEqual({
+      placeName: 'Town Hall',
+    });
+    expect(json.data[0].location.lat).toBeUndefined();
+    expect(json.data[0].location.lng).toBeUndefined();
+  });
+
   it('should handle server errors gracefully', async () => {
     mockGet.mockRejectedValueOnce(new Error('Firestore error'));
 

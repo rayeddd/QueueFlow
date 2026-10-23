@@ -86,6 +86,8 @@ export interface EventSummaryData {
   location?: {
     placeName?: string;
     address?: string;
+    lat?: number;
+    lng?: number;
   } | null;
   status?: string;
   defaultQueueConfig?: {

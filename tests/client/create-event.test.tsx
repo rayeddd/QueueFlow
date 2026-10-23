@@ -551,4 +551,130 @@ describe("CreateEventClient Component & Mode Selection (Phase 8 Host Integration
       expect(mockSet).not.toHaveBeenCalled();
     });
   });
+
+  describe("Phase 6.2 Stage 2: Location Picker Integration in CreateEventClient", () => {
+    it("12. renders the location picker section inside CreateEventClient form", () => {
+      const html = renderToStaticMarkup(<CreateEventClient />);
+
+      // Verify location picker section presence
+      expect(html).toContain("location-picker-map");
+      expect(html).toContain("Event Map Pin");
+      expect(html).toContain("Not pinned");
+      expect(html).toContain("Map Preview Unavailable");
+      expect(html).toContain("Google Maps API key is not configured in this environment");
+    });
+
+    it("13. creates LIVE_QUEUE event with coordinates in payload when selected", async () => {
+      const caller = createCaller("host-uid-1");
+
+      const res = await caller.events.create({
+        hostDisplayName: "Bay Area Clinic",
+        title: "Flu Vaccination",
+        description: "Seasonal vaccinations.",
+        category: "CLINIC" as const,
+        location: {
+          placeName: "Civic Health Hub",
+          address: "500 Grove St, San Francisco, CA",
+          lat: 37.778519,
+          lng: -122.421633,
+        },
+        timezone: "America/Los_Angeles",
+        mode: "LIVE_QUEUE" as const,
+      });
+
+      expect(res.eventId).toBe("created-event-999");
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "Civic Health Hub",
+        address: "500 Grove St, San Francisco, CA",
+        lat: 37.778519,
+        lng: -122.421633,
+      });
+    });
+
+    it("14. creates APPOINTMENT event with coordinates in payload when selected", async () => {
+      const caller = createCaller("host-uid-1");
+
+      const res = await caller.events.create({
+        hostDisplayName: "Dental Care Center",
+        title: "Dental Cleaning",
+        description: "Routine cleaning appointments.",
+        category: "CLINIC" as const,
+        location: {
+          placeName: "Suite 400",
+          lat: 40.712776,
+          lng: -74.005974,
+        },
+        timezone: "America/New_York",
+        mode: "APPOINTMENT" as const,
+        appointmentConfig: {
+          operatingDays: [1, 2, 3, 4],
+          startTime: "09:00",
+          endTime: "16:00",
+          slotDurationMins: 30 as const,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+          allowCancellation: true,
+          allowRescheduling: true,
+        },
+      });
+
+      expect(res.eventId).toBe("created-event-999");
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "Suite 400",
+        lat: 40.712776,
+        lng: -74.005974,
+      });
+    });
+
+    it("15. omits lat and lng keys cleanly from written payload when no coordinates are selected", async () => {
+      const caller = createCaller("host-uid-1");
+
+      await caller.events.create({
+        hostDisplayName: "Tech Lab",
+        title: "Hardware Demo",
+        description: "Walk-in equipment test.",
+        category: "OFFICE" as const,
+        location: {
+          placeName: "Building 3 Lab",
+          address: "100 Innovation Way",
+        },
+        timezone: "America/Los_Angeles",
+        mode: "LIVE_QUEUE" as const,
+      });
+
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "Building 3 Lab",
+        address: "100 Innovation Way",
+      });
+      expect(written.location).not.toHaveProperty("lat");
+      expect(written.location).not.toHaveProperty("lng");
+    });
+
+    it("16. text-only location remains usable when map service is unconfigured", async () => {
+      const caller = createCaller("host-uid-1");
+
+      const res = await caller.events.create({
+        hostDisplayName: "Remote / Offline Host",
+        title: "Advising Session",
+        description: "Drop-in advising.",
+        category: "EDUCATION" as const,
+        location: {
+          placeName: "Campus Center Room 12",
+        },
+        timezone: "America/Chicago",
+        mode: "LIVE_QUEUE" as const,
+      });
+
+      expect(res.eventId).toBe("created-event-999");
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "Campus Center Room 12",
+      });
+      expect(written.location.lat).toBeUndefined();
+      expect(written.location.lng).toBeUndefined();
+    });
+  });
 });

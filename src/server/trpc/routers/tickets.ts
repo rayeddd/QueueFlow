@@ -150,7 +150,7 @@ export const ticketsRouter = router({
         title: string;
         category: string;
         hostDisplayName?: string;
-        location?: { placeName?: string; address?: string };
+        location?: { placeName?: string; address?: string; lat?: number; lng?: number };
       }
     >();
 
@@ -163,7 +163,7 @@ export const ticketsRouter = router({
             title: (d.title as string) || "Untitled Event",
             category: (d.category as string) || "OTHER",
             hostDisplayName: d.hostDisplayName as string | undefined,
-            location: d.location as { placeName?: string; address?: string } | undefined,
+            location: d.location as { placeName?: string; address?: string; lat?: number; lng?: number } | undefined,
           });
         }
       }
@@ -175,7 +175,7 @@ export const ticketsRouter = router({
       eventTitle: string;
       eventCategory: string;
       hostDisplayName?: string;
-      location?: { placeName?: string; address?: string };
+      location?: { placeName?: string; address?: string; lat?: number; lng?: number };
       status: "WAITING" | "NEXT" | "CALLED";
       displayToken: string | null;
       tokenSequence: number | null;
@@ -205,7 +205,7 @@ export const ticketsRouter = router({
       eventTitle: string;
       eventCategory: string;
       hostDisplayName?: string;
-      location?: { placeName?: string; address?: string };
+      location?: { placeName?: string; address?: string; lat?: number; lng?: number };
       status: string;
       type: string;
       sessionId: string;

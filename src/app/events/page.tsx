@@ -1,11 +1,21 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
-import { Search, AlertCircle, RotateCcw } from "lucide-react";
+import {
+  Search,
+  AlertCircle,
+  RotateCcw,
+  List,
+  Map,
+  Users,
+  Calendar,
+  X,
+} from "lucide-react";
 import { EventCard, type EventData } from "@/components/events/EventCard";
 import { EventCardSkeleton } from "@/components/events/EventCardSkeleton";
+import { DiscoveryMap } from "@/components/events/DiscoveryMap";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { EVENT_CATEGORIES } from "@/lib/events/categories";
 
@@ -13,8 +23,14 @@ export default function EventsDiscovery() {
   const [events, setEvents] = useState<EventData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // View Mode: "list" (default) vs "map"
+  const [viewMode, setViewMode] = useState<"list" | "map">("list");
+
+  // Filters
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
+  const [modeFilter, setModeFilter] = useState<"ALL" | "LIVE_QUEUE" | "APPOINTMENT">("ALL");
 
   const [refreshIndex, setRefreshIndex] = useState(0);
 
@@ -58,12 +74,37 @@ export default function EventsDiscovery() {
     setRefreshIndex((prev) => prev + 1);
   };
 
-  const filteredEvents = events.filter(
-    (event) =>
-      event.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      event.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      event.location?.placeName?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  // Authoritative filtered event collection for both List and Map views
+  const filteredEvents = useMemo(() => {
+    return events.filter((event) => {
+      // 1. Text Search (title, description, location.placeName, hostDisplayName)
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchesTitle = event.title.toLowerCase().includes(q);
+        const matchesDesc = event.description?.toLowerCase().includes(q);
+        const matchesPlace = event.location?.placeName?.toLowerCase().includes(q);
+        const matchesHost = event.hostDisplayName?.toLowerCase().includes(q);
+        if (!matchesTitle && !matchesDesc && !matchesPlace && !matchesHost) {
+          return false;
+        }
+      }
+
+      // 2. Strict Mode Filtering
+      const isAppointment =
+        Array.isArray(event.supportedModes) &&
+        event.supportedModes.includes("APPOINTMENT") &&
+        !event.supportedModes.includes("LIVE_QUEUE");
+
+      if (modeFilter === "LIVE_QUEUE" && isAppointment) {
+        return false;
+      }
+      if (modeFilter === "APPOINTMENT" && !isAppointment) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [events, searchQuery, modeFilter]);
 
   return (
     <div className="flex flex-col min-h-screen bg-[#0B0A1A] text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
@@ -89,7 +130,8 @@ export default function EventsDiscovery() {
       </header>
 
       <main className="relative z-10 flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-10 flex flex-col gap-6 sm:gap-8 pb-28 md:pb-12">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 sm:gap-6">
+        {/* Title Bar + List/Map Toggle */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white mb-1">
               Discover Events &amp; Services
@@ -98,17 +140,72 @@ export default function EventsDiscovery() {
               Find active queues and book appointments nearby.
             </p>
           </div>
-          <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-            <div className="relative flex-1 sm:flex-initial">
+
+          {/* List / Map Segmented Toggle */}
+          <div
+            role="tablist"
+            aria-label="Discovery view mode"
+            className="flex items-center p-1 bg-[#131127]/80 border border-white/10 rounded-2xl shadow-sm self-stretch sm:self-auto"
+          >
+            <button
+              role="tab"
+              aria-selected={viewMode === "list"}
+              type="button"
+              data-testid="view-toggle-list"
+              onClick={() => setViewMode("list")}
+              className={`flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                viewMode === "list"
+                  ? "bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/40"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <List className="w-4 h-4" />
+              <span>List</span>
+            </button>
+            <button
+              role="tab"
+              aria-selected={viewMode === "map"}
+              type="button"
+              data-testid="view-toggle-map"
+              onClick={() => setViewMode("map")}
+              className={`flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                viewMode === "map"
+                  ? "bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/40"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Map className="w-4 h-4" />
+              <span>Map</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Controls Row: Search, Category, Mode tabs */}
+        <div className="flex flex-col md:flex-row gap-3.5 items-stretch md:items-center justify-between">
+          <div className="flex flex-col sm:flex-row gap-3 flex-1">
+            {/* Search Input */}
+            <div className="relative flex-1 sm:flex-initial sm:w-64">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search events..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full sm:w-64 min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl pl-10 pr-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all placeholder:text-slate-500 text-white"
+                className="w-full min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl pl-10 pr-9 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all placeholder:text-slate-500 text-white"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white rounded-md transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+
+            {/* Category Selector */}
             <select
               className="min-h-[44px] bg-[#131127]/80 border border-white/10 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition-all text-white appearance-none cursor-pointer"
               value={categoryFilter}
@@ -123,8 +220,61 @@ export default function EventsDiscovery() {
               ))}
             </select>
           </div>
+
+          {/* Mode Filter Tabs */}
+          <div
+            role="tablist"
+            aria-label="Event mode filter"
+            className="flex items-center p-1 bg-[#131127]/80 border border-white/10 rounded-2xl overflow-x-auto"
+          >
+            <button
+              role="tab"
+              aria-selected={modeFilter === "ALL"}
+              type="button"
+              data-testid="mode-filter-all"
+              onClick={() => setModeFilter("ALL")}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                modeFilter === "ALL"
+                  ? "bg-white/15 text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              All Modes
+            </button>
+            <button
+              role="tab"
+              aria-selected={modeFilter === "LIVE_QUEUE"}
+              type="button"
+              data-testid="mode-filter-live-queue"
+              onClick={() => setModeFilter("LIVE_QUEUE")}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                modeFilter === "LIVE_QUEUE"
+                  ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Live Queues</span>
+            </button>
+            <button
+              role="tab"
+              aria-selected={modeFilter === "APPOINTMENT"}
+              type="button"
+              data-testid="mode-filter-appointment"
+              onClick={() => setModeFilter("APPOINTMENT")}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+                modeFilter === "APPOINTMENT"
+                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Appointments</span>
+            </button>
+          </div>
         </div>
 
+        {/* Content Body: Loading, Error, Map View, or List Grid */}
         {loading ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
             <EventCardSkeleton />
@@ -145,6 +295,11 @@ export default function EventsDiscovery() {
               <span>Try Again</span>
             </button>
           </div>
+        ) : viewMode === "map" ? (
+          <DiscoveryMap
+            events={filteredEvents}
+            onSwitchToList={() => setViewMode("list")}
+          />
         ) : filteredEvents.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 px-4 text-center border border-dashed border-white/10 rounded-3xl bg-[#131127]/40">
             <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-3">

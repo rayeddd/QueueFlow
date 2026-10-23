@@ -188,11 +188,15 @@ This document is the single source of truth for implementation progress and what
   * *Deliverable*: Discovery page query logic.
   * *Acceptance*: The list of events updates to match selected filters.
   * *Evidence*: Implemented on Home (`/`) and Discovery (`/events`) with text search (matching title, description, host, place), horizontal scrolling category pills (`CLINIC`, `RETAIL`, `OFFICE`, `EDUCATION`, `EVENT`, `OTHER`), and strict mode tab filtering (All Modes, Walk-in Queues, Appointments).
-* [ ] **6.2** List and map views (Google Maps integration).
-  * *Status*: `[ ]`
+* [x] **6.2** List and map views (Google Maps integration).
+  * *Status*: `[x]` Complete (Stages 1–4 complete).
   * *Reqs*: REQ-10
   * *Deliverable*: Embedded map component.
   * *Acceptance*: Active events appear as map markers accurately placed at their coordinates.
+  * *Evidence (Stage 1)*: Extended `events.create` location schema with optional finite `lat` (-90 to 90) and `lng` (-180 to 180) coordinates; enforced atomic coordinate pair constraint (rejecting partial pairs); backward-compatible with legacy events without coordinates; persisted to Firestore document `location: { placeName, address?, lat?, lng? }`; public REST endpoints (`/api/v1/events` and `/api/v1/events/[eventId]`) expose coordinates; covered by 12 new automated tests across tRPC and REST test suites.
+  * *Evidence (Stage 2)*: Built dependency-free `googleMapsLoader` and `LocationPickerMap` component adhering to QueueFlow Dark theme tokens (`#131127`, `#0B0A1A`, cyan/emerald). Hosts at `/host/new` can pin their exact venue via interactive map click/drag or manual coordinates drawer with strict validation (-90 to 90 lat, -180 to 180 lng). Visual confirmation badge ("Pinned (lat, lng)") with clear button. Strict geographic rules followed: no auto-geolocation, no invented/default coordinates, and clean omission of `lat`/`lng` when unpinned. Non-blocking fallback ensures event creation is never blocked if API key is absent or loading fails. Verified with 19 new tests across `create-event.test.tsx` and `location-picker.test.tsx` (402/402 test suite passing).
+  * *Evidence (Stage 3)*: Implemented interactive List/Map discovery toggle on `/events` with single authoritative filtered collection (shared search, category, and mode tabs for ALL, LIVE_QUEUE, APPOINTMENT). Built `DiscoveryMap` using `googleMapsLoader` with QueueFlow dark palette and distinct SVG pins (cyan for Live Queue, indigo for Appointment). Only valid numeric coordinate pairs (`isCoordinateEvent`) generate markers; coordinate-less events remain accessible in List View with gentle map indicator. Marker selection triggers mobile bottom-sheet/floating drawer preview with accessible heading, dismiss button, venue details, and mode-aware CTA ("Join Queue" for LIVE_QUEUE, "Book Appointment" for APPOINTMENT). Resilient unconfigured/error fallback offers quick switch to List View. Verified with 13 new tests in `tests/client/discovery-map.test.tsx` (415/415 test suite passing).
+  * *Evidence (Stage 4)*: Created reusable `EventVenueMap` component in `src/components/events/EventVenueMap.tsx` and integrated into `/events/[eventId]` (`EventDetailsClient.tsx`) across both `LIVE_QUEUE` and `APPOINTMENT` modes. Uses existing `loadGoogleMaps()` and `QUEUEFLOW_DARK_MAP_STYLES` to render an interactive venue map centered on authoritative coordinates with a custom pin. Implemented `buildGoogleMapsDirectionsUrl(lat, lng)` helper that strictly validates finite ranges (-90 to 90 lat, -180 to 180 lng) and builds an accessible directions URL (`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`) without embedding API keys or querying browser geolocation. Coordinate-less events render a clean text-only venue card without maps or broken links; missing/failed Google Maps loads gracefully display venue information with external directions fallback. Verified with 13 new tests in `tests/client/event-venue-map.test.tsx` (428/428 test suite passing).
 * [x] **6.3** Event cards, cover images, distance when supported, queue status, and appointment availability.
   * *Status*: `[x]`
   * *Deliverable*: Event summary UI.
@@ -474,7 +478,7 @@ These pending policy choices must be addressed by the user before related tasks 
 | REQ-07 | REQ-07 — Interactive Rating | `[ ]` Not started | 9.3 | - |
 | REQ-08 | REQ-08 — Pagination | `[ ]` Not started | 6.4 | - |
 | REQ-09 | REQ-09 — External Audio/Video Playback | `[ ]` Not started | 14.1 | - |
-| REQ-10 | REQ-10 — Google Maps | `[ ]` Not started | 6.2 | - |
+| REQ-10 | REQ-10 — Google Maps | `[x]` Completed | 6.2 | End-to-end Google Maps integration verified across Stages 1–4: server coordinate schema and atomic validation (Stage 1), host venue location picker at /host/new (Stage 2), discovery List/Map view toggle with dark theme and pins at /events (Stage 3), and event-detail venue map with external directions at /events/[eventId] (Stage 4) |
 | REQ-11 | REQ-11 — Authentication Session | `[ ]` Not started | 4.1 | - |
 | REQ-12 | REQ-12 — On-Device Machine Learning | `[ ]` Not started | 12.1, 12.2 | - |
 | REQ-13 | REQ-13 — Image/File Upload and Cloud Storage | `[ ]` Not started | 5.5 | - |
@@ -482,8 +486,8 @@ These pending policy choices must be addressed by the user before related tasks 
 | REQ-15 | REQ-15 — Animations | `[ ]` Not started | 3.4 | - |
 | REQ-16 | REQ-16 — CSS Framework | `[ ]` Not started | 3.1 | - |
 | REQ-17 | REQ-17 — Modern Development Workflow | `[~]` In progress | 0.1, 17.2 | GitHub initialized; CI/CD pipeline pending |
-| REQ-18 | REQ-18 — GraphQL or Modern API Layer | `[ ]` Not started | 13.1 | - |
-| REQ-19 | REQ-19 — RESTful API | `[ ]` Not started | 13.2 | - |
+| REQ-18 | REQ-18 — GraphQL or Modern API Layer | `[~]` In progress | 13.1 | Core tRPC router, context, and protected procedures implemented and active for events and tickets; formal Task 13.1 sign-off and subsequent domain procedures (e.g., Phase 9 ratings) pending |
+| REQ-19 | REQ-19 — RESTful API | `[x]` Completed | 13.2, 13.3 | Public REST Route Handlers (/api/v1/events and /api/v1/events/[eventId]) with query validation, cursor pagination, category filtering, error boundaries, and coordinates verified across Tasks 13.2 & 13.3 (26 tests) |
 | REQ-20 | REQ-20 — Crystal Reports | `[!]` Blocked | 15.1 - 15.3 | Clarification pending |
 | REQ-21 | REQ-21 — Modern Frontend Framework | `[~]` In progress | 0.1, 3.1 | Next.js initialized; full framework pending |
 | REQ-22 | REQ-22 — Containerization and Deployment Pipeline | `[ ]` Not started | 17.1, 17.2 | - |

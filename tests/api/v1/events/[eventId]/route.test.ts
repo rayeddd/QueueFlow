@@ -158,6 +158,68 @@ describe('GET /api/v1/events/[eventId]', () => {
     expect(json.data.tickets).toBeUndefined();
   });
 
+  it('should expose coordinates when event location contains valid lat and lng', async () => {
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'active_with_coords',
+      data: () => ({
+        title: 'Geocoded Event',
+        status: 'ACTIVE',
+        category: 'RETAIL',
+        hostDisplayName: 'Shop Owner',
+        location: {
+          placeName: 'Downtown Store',
+          address: '500 Broadway',
+          lat: 40.7128,
+          lng: -74.006,
+        },
+        createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+      }),
+    });
+
+    const req = createRequest('/api/v1/events/active_with_coords');
+    const res = await GET(req, { params: Promise.resolve({ eventId: 'active_with_coords' }) });
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data.location).toEqual({
+      placeName: 'Downtown Store',
+      address: '500 Broadway',
+      lat: 40.7128,
+      lng: -74.006,
+    });
+  });
+
+  it('should safely expose location without coordinates for legacy events', async () => {
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'active_legacy_location',
+      data: () => ({
+        title: 'Legacy Event',
+        status: 'ACTIVE',
+        category: 'EDUCATION',
+        hostDisplayName: 'Professor',
+        location: {
+          placeName: 'Campus Hall Room 101',
+          address: 'University Way',
+        },
+        createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+      }),
+    });
+
+    const req = createRequest('/api/v1/events/active_legacy_location');
+    const res = await GET(req, { params: Promise.resolve({ eventId: 'active_legacy_location' }) });
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data.location).toEqual({
+      placeName: 'Campus Hall Room 101',
+      address: 'University Way',
+    });
+    expect(json.data.location.lat).toBeUndefined();
+    expect(json.data.location.lng).toBeUndefined();
+  });
+
   it('should return 500 on server errors', async () => {
     mockDocGet.mockRejectedValueOnce(new Error('Firestore error'));
 

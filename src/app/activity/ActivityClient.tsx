@@ -32,7 +32,7 @@ interface ActiveTicketItem {
   eventTitle: string;
   eventCategory: string;
   hostDisplayName?: string;
-  location?: { placeName?: string; address?: string };
+  location?: { placeName?: string; address?: string; lat?: number; lng?: number };
   status: "WAITING" | "NEXT" | "CALLED";
   displayToken: string | null;
   tokenSequence: number | null;
@@ -62,7 +62,7 @@ interface AppointmentTicketItem {
   eventTitle: string;
   eventCategory: string;
   hostDisplayName?: string;
-  location?: { placeName?: string; address?: string };
+  location?: { placeName?: string; address?: string; lat?: number; lng?: number };
   status: string;
   type: string;
   sessionId: string;

@@ -47,6 +47,7 @@ import {
   generateQuestionId,
   sanitizeIntakeSchema,
 } from "@/lib/events/intake";
+import { LocationPickerMap, type Coordinates } from "@/components/maps/LocationPickerMap";
 
 /**
  * Creates a blank new draft intake question with a stable unique ID.
@@ -266,6 +267,7 @@ export default function CreateEventClient() {
   const [category, setCategory] = useState<string>(EVENT_CATEGORIES[0].value);
   const [placeName, setPlaceName] = useState("");
   const [address, setAddress] = useState("");
+  const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
   const [timezoneOverride, setTimezoneOverride] = useState<string | null>(null);
   const browserTimezone = useSyncExternalStore(subscribeNoop, getBrowserTimezone, getServerTimezone);
   const timezone = timezoneOverride ?? browserTimezone;
@@ -445,6 +447,7 @@ export default function CreateEventClient() {
               location: {
                 placeName: placeName.trim(),
                 address: address.trim() || undefined,
+                ...(coordinates ? { lat: coordinates.lat, lng: coordinates.lng } : {}),
               },
               timezone,
               mode: "APPOINTMENT" as const,
@@ -468,6 +471,7 @@ export default function CreateEventClient() {
               location: {
                 placeName: placeName.trim(),
                 address: address.trim() || undefined,
+                ...(coordinates ? { lat: coordinates.lat, lng: coordinates.lng } : {}),
               },
               timezone,
               mode: "LIVE_QUEUE" as const,
@@ -644,6 +648,14 @@ export default function CreateEventClient() {
                 />
               </div>
             </div>
+
+            <LocationPickerMap
+              value={coordinates}
+              onChange={setCoordinates}
+              placeName={placeName}
+              address={address}
+              disabled={isSubmitting}
+            />
 
             <div className="space-y-2">
               <label htmlFor="timezone" className="text-sm font-medium text-slate-300 ml-1">

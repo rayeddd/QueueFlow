@@ -522,4 +522,267 @@ describe("eventsRouter.create", () => {
     });
     expect(mockSet).not.toHaveBeenCalled();
   });
+
+  describe("Phase 6.2 Stage 1: Location Coordinates Validation & Persistence", () => {
+    it("persists valid coordinates for LIVE_QUEUE events", async () => {
+      const caller = createCaller("host-uid-coords-1");
+
+      await caller.events.create({
+        ...validInput,
+        location: {
+          placeName: "San Francisco Clinic",
+          address: "100 Market St",
+          lat: 37.7749,
+          lng: -122.4194,
+        },
+      });
+
+      expect(mockSet).toHaveBeenCalledTimes(1);
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "San Francisco Clinic",
+        address: "100 Market St",
+        lat: 37.7749,
+        lng: -122.4194,
+      });
+    });
+
+    it("persists valid coordinates for APPOINTMENT events", async () => {
+      const caller = createCaller("host-uid-coords-2");
+
+      await caller.events.create({
+        ...validInput,
+        mode: "APPOINTMENT",
+        appointmentConfig: {
+          operatingDays: [1, 2, 3, 4, 5],
+          startTime: "09:00",
+          endTime: "17:00",
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 14,
+          allowCancellation: true,
+          allowRescheduling: true,
+        },
+        location: {
+          placeName: "NYC Advising Center",
+          address: "350 5th Ave",
+          lat: 40.7484,
+          lng: -73.9857,
+        },
+      });
+
+      expect(mockSet).toHaveBeenCalledTimes(1);
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "NYC Advising Center",
+        address: "350 5th Ave",
+        lat: 40.7484,
+        lng: -73.9857,
+      });
+    });
+
+    it("accepts boundary coordinates (-90, -180 and 90, 180)", async () => {
+      const caller = createCaller("host-uid-boundary");
+
+      // Lower boundary
+      await caller.events.create({
+        ...validInput,
+        location: {
+          placeName: "South Pole",
+          lat: -90,
+          lng: -180,
+        },
+      });
+      expect(mockSet.mock.calls[0][0].location).toEqual({
+        placeName: "South Pole",
+        lat: -90,
+        lng: -180,
+      });
+
+      // Upper boundary
+      await caller.events.create({
+        ...validInput,
+        location: {
+          placeName: "North Pole",
+          lat: 90,
+          lng: 180,
+        },
+      });
+      expect(mockSet.mock.calls[1][0].location).toEqual({
+        placeName: "North Pole",
+        lat: 90,
+        lng: 180,
+      });
+    });
+
+    it("accepts zero coordinates (0, 0 / Null Island)", async () => {
+      const caller = createCaller("host-uid-zero");
+
+      await caller.events.create({
+        ...validInput,
+        location: {
+          placeName: "Gulf of Guinea",
+          lat: 0,
+          lng: 0,
+        },
+      });
+
+      expect(mockSet).toHaveBeenCalledTimes(1);
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "Gulf of Guinea",
+        lat: 0,
+        lng: 0,
+      });
+    });
+
+    it("omits lat and lng when creating legacy events without coordinates", async () => {
+      const caller = createCaller("host-uid-legacy");
+
+      await caller.events.create({
+        ...validInput,
+        location: {
+          placeName: "Legacy Community Hall",
+          address: "456 Oak Lane",
+        },
+      });
+
+      expect(mockSet).toHaveBeenCalledTimes(1);
+      const written = mockSet.mock.calls[0][0];
+      expect(written.location).toEqual({
+        placeName: "Legacy Community Hall",
+        address: "456 Oak Lane",
+      });
+      expect(written.location.lat).toBeUndefined();
+      expect(written.location.lng).toBeUndefined();
+    });
+
+    it("rejects latitude greater than 90", async () => {
+      const caller = createCaller("host-uid-inv-lat-1");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Bad Lat",
+            lat: 90.001,
+            lng: 0,
+          },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("rejects latitude less than -90", async () => {
+      const caller = createCaller("host-uid-inv-lat-2");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Bad Lat",
+            lat: -90.1,
+            lng: 0,
+          },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("rejects longitude greater than 180", async () => {
+      const caller = createCaller("host-uid-inv-lng-1");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Bad Lng",
+            lat: 0,
+            lng: 180.001,
+          },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("rejects longitude less than -180", async () => {
+      const caller = createCaller("host-uid-inv-lng-2");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Bad Lng",
+            lat: 0,
+            lng: -180.1,
+          },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("rejects non-finite coordinate values (NaN, Infinity)", async () => {
+      const caller = createCaller("host-uid-inv-finite");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Bad Coordinates",
+            lat: NaN,
+            lng: 0,
+          },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Bad Coordinates",
+            lat: 0,
+            lng: Infinity,
+          },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("rejects when only latitude is supplied (missing longitude)", async () => {
+      const caller = createCaller("host-uid-only-lat");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Missing Lng",
+            lat: 37.7749,
+          } as unknown as { placeName: string; lat: number; lng: number },
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("Both latitude and longitude must be provided together, or neither"),
+      });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+
+    it("rejects when only longitude is supplied (missing latitude)", async () => {
+      const caller = createCaller("host-uid-only-lng");
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          location: {
+            placeName: "Missing Lat",
+            lng: -122.4194,
+          } as unknown as { placeName: string; lat: number; lng: number },
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: expect.stringContaining("Both latitude and longitude must be provided together, or neither"),
+      });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+  });
 });
