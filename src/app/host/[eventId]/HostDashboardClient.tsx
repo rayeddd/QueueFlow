@@ -5,7 +5,8 @@ import { useParams } from "next/navigation";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { doc, onSnapshot, collection, query, where, orderBy, getDoc } from "firebase/firestore";
 import { trpc } from "@/lib/trpc/client";
-import { onAuthStateChanged } from "firebase/auth";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { RouteGuard } from "@/components/auth/RouteGuard";
 import {
   ChevronLeft,
   ChevronDown,
@@ -67,15 +68,26 @@ interface AppointmentTicket {
   rescheduledToTicketId?: string | null;
 }
 
-export default function HostDashboardClient() {
-  const params = useParams<{ eventId: string }>();
-  const eventId = params?.eventId;
+export interface HostDashboardContentProps {
+  eventId?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  initialEventData?: any;
+  initialIsHost?: boolean;
+}
 
-  const [authChecked, setAuthChecked] = useState(false);
-  const [isHost, setIsHost] = useState(false);
+export function HostDashboardContent({
+  eventId: propEventId,
+  initialEventData,
+  initialIsHost,
+}: HostDashboardContentProps) {
+  const params = useParams<{ eventId: string }>();
+  const eventId = propEventId ?? params?.eventId;
+  const { user } = useAuth();
+
+  const [isHost, setIsHost] = useState(initialIsHost ?? false);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [eventData, setEventData] = useState<any>(null);
+  const [eventData, setEventData] = useState<any>(initialEventData ?? null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [sessionData, setSessionData] = useState<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -89,7 +101,7 @@ export default function HostDashboardClient() {
   const [apptDateFilter, setApptDateFilter] = useState<string>("ALL");
   const [apptActionTicketId, setApptActionTicketId] = useState<string | null>(null);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialEventData);
   const [error, setError] = useState<string | null>(null);
   const [callingNext, setCallingNext] = useState(false);
   const [resolvingAction, setResolvingAction] = useState<string | null>(null);
@@ -109,17 +121,32 @@ export default function HostDashboardClient() {
   }, [eventData]);
 
   useEffect(() => {
-    if (!eventId) return;
-    const { auth, firestore } = getFirebaseClient();
+    if (initialEventData !== undefined) return;
 
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        setAuthChecked(true);
-        setIsHost(false);
-        setLoading(false);
+    let active = true;
+    let unsubAppt: (() => void) | undefined;
+    let unsubSession: (() => void) | undefined;
+    let unsubWaiting: (() => void) | undefined;
+    let unsubCalled: (() => void) | undefined;
+
+    const initDashboard = async () => {
+      if (!eventId) {
+        if (active) {
+          setLoading(false);
+          setError("Event ID is missing");
+        }
         return;
       }
 
+      if (!user?.uid) {
+        if (active) {
+          setIsHost(false);
+          setLoading(false);
+        }
+        return;
+      }
+
+      const { firestore } = getFirebaseClient();
       try {
         const eventRef = doc(firestore, "events", eventId);
         let eventSnap;
@@ -133,6 +160,8 @@ export default function HostDashboardClient() {
           }
         }
 
+        if (!active) return;
+
         if (!eventSnap || !eventSnap.exists()) {
           setError("Event not found");
           setLoading(false);
@@ -143,13 +172,11 @@ export default function HostDashboardClient() {
         if (data.hostUserId !== user.uid) {
           setIsHost(false);
           setLoading(false);
-          setAuthChecked(true);
           return;
         }
 
         setEventData(data);
         setIsHost(true);
-        setAuthChecked(true);
 
         const ticketsRef = collection(firestore, `events/${eventId}/tickets`);
         const eventTz = data.schedule?.timezone || "UTC";
@@ -161,7 +188,8 @@ export default function HostDashboardClient() {
           !data.supportedModes.includes("LIVE_QUEUE")
         ) {
           const apptQuery = query(ticketsRef, where("type", "==", "APPOINTMENT"));
-          const unsubAppt = onSnapshot(apptQuery, (snap) => {
+          unsubAppt = onSnapshot(apptQuery, (snap) => {
+            if (!active) return;
             const list: AppointmentTicket[] = snap.docs.map((d) => ({
               id: d.id,
               ...(d.data() as Omit<AppointmentTicket, "id">),
@@ -169,10 +197,7 @@ export default function HostDashboardClient() {
             setAppointmentTickets(list);
             setLoading(false);
           });
-
-          return () => {
-            unsubAppt();
-          };
+          return;
         }
 
         // MODE 2: LIVE_QUEUE MODE
@@ -190,7 +215,8 @@ export default function HostDashboardClient() {
 
         // Subscriptions
         const sessionRef = doc(firestore, `events/${eventId}/sessions/${sessionId}`);
-        const unsubSession = onSnapshot(sessionRef, (snap) => {
+        unsubSession = onSnapshot(sessionRef, (snap) => {
+          if (!active) return;
           if (snap.exists()) {
             setSessionData(snap.data());
           } else {
@@ -206,7 +232,8 @@ export default function HostDashboardClient() {
           where("status", "==", "WAITING"),
           orderBy("queueData.tokenSequence", "asc")
         );
-        const unsubWaiting = onSnapshot(waitingQuery, (snap) => {
+        unsubWaiting = onSnapshot(waitingQuery, (snap) => {
+          if (!active) return;
           setWaitingTickets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
         });
 
@@ -217,24 +244,29 @@ export default function HostDashboardClient() {
           where("status", "==", "CALLED"),
           orderBy("calledAt", "desc")
         );
-        const unsubCalled = onSnapshot(calledQuery, (snap) => {
+        unsubCalled = onSnapshot(calledQuery, (snap) => {
+          if (!active) return;
           setCalledTickets(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
         });
-
-        return () => {
-          unsubSession();
-          unsubWaiting();
-          unsubCalled();
-        };
       } catch (err: unknown) {
         console.error(err);
-        setError("Failed to initialize dashboard.");
-        setLoading(false);
+        if (active) {
+          setError("Failed to initialize dashboard.");
+          setLoading(false);
+        }
       }
-    });
+    };
 
-    return () => unsubscribeAuth();
-  }, [eventId]);
+    initDashboard();
+
+    return () => {
+      active = false;
+      if (unsubAppt) unsubAppt();
+      if (unsubSession) unsubSession();
+      if (unsubWaiting) unsubWaiting();
+      if (unsubCalled) unsubCalled();
+    };
+  }, [eventId, user?.uid, initialEventData]);
 
   /* -------------------------------------------------------------------------- */
   /* Appointment Actions                                                        */
@@ -467,7 +499,7 @@ export default function HostDashboardClient() {
     return groups;
   }, [appointmentTickets, apptStatusFilter, apptDateFilter]);
 
-  if (loading || !authChecked) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-[#0B0A1A] flex flex-col items-center justify-center text-slate-400">
         <Loader2 className="w-8 h-8 text-cyan-500 animate-spin mb-4" />
@@ -1277,5 +1309,17 @@ export default function HostDashboardClient() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function HostDashboardClient(props: HostDashboardContentProps) {
+  const params = useParams<{ eventId: string }>();
+  const eventId = props.eventId ?? params?.eventId;
+  const redirectTarget = eventId ? `/host/${eventId}` : "/host";
+
+  return (
+    <RouteGuard redirectTo={redirectTarget}>
+      <HostDashboardContent {...props} eventId={eventId} />
+    </RouteGuard>
   );
 }
