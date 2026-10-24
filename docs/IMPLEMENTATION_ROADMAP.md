@@ -148,10 +148,15 @@ This document is the single source of truth for implementation progress and what
   * *Reqs*: REQ-04
   * *Deliverable*: Username registration logic.
   * *Acceptance*: Two users attempting to claim the same username concurrently results in one failure and one success.
-* [ ] **4.7** Profile data, validation, protected routes, and authentication tests.
-  * *Status*: `[ ]`
-  * *Deliverable*: Route guards.
+* [x] **4.7** Profile data, validation, protected routes, and authentication tests.
+  * *Status*: `[x]` Complete (Stages 1–5 complete: Stage 1 authoritative profile schema & backend procedures; Stage 2 reusable authentication RouteGuard; Stage 3 Host Hub & Create Event auth migration; Stage 4 Host Dashboard auth & ownership verification; Stage 5 Attendee Profile experience, validation & backend integration).
+  * *Deliverable*: Route guards, authoritative profile storage, and profile management UI.
   * *Acceptance*: Unauthenticated users attempting to access host dashboards are redirected to login.
+  * *Evidence (Stage 1)*: Authoritative profile schema (`profile-schema.ts`) and Admin SDK backend router (`src/server/trpc/routers/users.ts`) exposing `users.getProfile` and `users.updateProfile`. Direct client Firestore writes blocked per `firestore.rules`. Enforces safe fallback defaults for existing users and trims inputs. Verified by 14 tests in `tests/server/trpc/routers/users.test.ts`. See DEC-11.
+  * *Evidence (Stage 2)*: Reusable client authentication guard in `src/components/auth/RouteGuard.tsx` with pure decision evaluator `evaluateRouteGuard`, path sanitizer `sanitizeInternalRedirect` (blocking protocol-relative and scheme-injection attacks), and canonical redirect generator `getAuthRedirectUrl`. Prevents flash of protected content with dark-theme loading fallback. Verified by 19 tests in `tests/client/route-guard.test.tsx`.
+  * *Evidence (Stage 3)*: Protected Host Hub (`/host`) and Create Event (`/host/new`) routes with `<RouteGuard>`. Removed redundant local `onAuthStateChanged` listeners. Pre-filled authoritative host display name in `CreateEventClient.tsx` via `users.getProfile` resolving DEC-11. Verified by 21 tests in `tests/client/host-guard-profile.test.tsx` and 22 tests in `tests/client/create-event.test.tsx`.
+  * *Evidence (Stage 4)*: Migrated Host Dashboard (`/host/[eventId]`) to `<RouteGuard redirectTo={`/host/${eventId}`}>`. Enforces event-level ownership check (`isHost = user.uid === event.hostUserId`) with dedicated 403 Forbidden screen. All server host mutations verified via `ctx.user.uid === event.hostUserId`. Verified by 16 tests in `tests/client/host-dashboard-guard-ownership.test.tsx`.
+  * *Evidence (Stage 5)*: Built comprehensive attendee profile management in `src/app/profile/ProfileClient.tsx`. Connects to authoritative `users.getProfile` and `users.updateProfile` tRPC procedures with client-side Zod validation (`validateProfileInput`). Supports view and edit modes for display name and phone number, inline validation, server error alerts, dismissible success notifications, and guest upgrade callouts. Preserves single unified account model. Verified by 17 unit and component tests in `tests/client/profile.test.tsx` (546/546 full test suite passing, clean TypeScript check, clean lint, clean HTTP runtime check; interactive browser verification remains outstanding).
 
 ## Phase 5 — Event creation and host management
 * [~] **5.1** Event creation and editing.
