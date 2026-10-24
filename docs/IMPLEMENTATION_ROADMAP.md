@@ -119,11 +119,12 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Frontend implementation strictly implements existing UI decisions without unapproved deviations.
 
 ## Phase 4 — Authentication and user profiles
-* [ ] **4.1** Sign-in and sign-out functionality.
-  * *Status*: `[ ]`
+* [x] **4.1** Sign-in and sign-out functionality.
+  * *Status*: `[x]` Complete
   * *Reqs*: REQ-11
   * *Deliverable*: Authentication UI and hooks.
   * *Acceptance*: A user can successfully log in and log out, updating their visible authentication state.
+  * *Evidence*: Created `AuthProvider` and `useAuth` hook in `src/lib/auth/AuthContext.tsx` integrated in `src/app/layout.tsx`. Supports standard Firebase Email/Password authentication (`signInWithEmailAndPassword`, `createUserWithEmailAndPassword`, `signOut`, `updateProfile`, `sendEmailVerification`). Implemented anonymous account conversion via `linkWithCredential` and `EmailAuthProvider.credential`, preserving existing Firebase UIDs so tickets and hosted events retain ownership seamlessly; credential collisions (`auth/email-already-in-use`) are handled safely without discarding or mutating the guest session. Built dedicated `/auth` route (`src/app/auth/AuthClient.tsx`) with dark-theme tabbed interface (Sign In vs Create Account), inline validation, collision warnings, and "Continue as Guest" fallback. Updated `/profile` (`src/app/profile/ProfileClient.tsx`) to display real-time authentication badges ("Verified" vs "Anonymous", email verification status with "Send Verification Link" button), user details, and prominent "Sign Out" button. Preserves guest-first browsing, joining, and appointment booking. Verified by 17 unit and component tests in `tests/client/auth.test.tsx` (459/459 full suite passing, clean TypeScript check, clean lint, clean production build).
 * [ ] **4.2** Firebase session handling.
   * *Status*: `[ ]`
   * *Deliverable*: Cookie/Token persistence.
@@ -480,7 +481,7 @@ These pending policy choices must be addressed by the user before related tasks 
 | REQ-08 | REQ-08 — Pagination | `[x]` Completed | 6.4 | Cursor pagination verified across REST API (/api/v1/events) and Discovery client (/events) with page size 12, nextCursor tracking, deduplication by event ID, filter reset safety, concurrent click prevention, error retry, and Map View marker sync (14 client tests, 16 REST tests) |
 | REQ-09 | REQ-09 — External Audio/Video Playback | `[ ]` Not started | 14.1 | - |
 | REQ-10 | REQ-10 — Google Maps | `[x]` Completed | 6.2 | End-to-end Google Maps integration verified across Stages 1–4: server coordinate schema and atomic validation (Stage 1), host venue location picker at /host/new (Stage 2), discovery List/Map view toggle with dark theme and pins at /events (Stage 3), and event-detail venue map with external directions at /events/[eventId] (Stage 4) |
-| REQ-11 | REQ-11 — Authentication Session | `[ ]` Not started | 4.1 | - |
+| REQ-11 | REQ-11 — Authentication Session | `[x]` Completed | 4.1 | Firebase Email/Password authentication and session identity verified in Phase 4.1 with AuthProvider, useAuth hook, /auth page, /profile integration, anonymous account linking with UID preservation, and sign-out (17 client tests, 459/459 suite pass) |
 | REQ-12 | REQ-12 — On-Device Machine Learning | `[ ]` Not started | 12.1, 12.2 | - |
 | REQ-13 | REQ-13 — Image/File Upload and Cloud Storage | `[ ]` Not started | 5.5 | - |
 | REQ-14 | REQ-14 — Datepicker | `[ ]` Not started | 8.1 | - |
