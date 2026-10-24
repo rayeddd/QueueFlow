@@ -5,6 +5,7 @@ export interface AuthenticatedUser {
   uid: string;
   email?: string;
   phoneNumber?: string;
+  isAnonymous?: boolean;
   // Note: We deliberately do not trust client-supplied event-scoped permissions or roles.
   // Those will be checked directly against Firestore using the uid.
 }
@@ -30,6 +31,7 @@ export async function verifyIdToken(idToken: string): Promise<AuthenticatedUser>
       uid: decodedToken.uid,
       email: decodedToken.email,
       phoneNumber: decodedToken.phone_number,
+      isAnonymous: decodedToken.firebase?.sign_in_provider === "anonymous",
     };
   } catch (error) {
     // Safely swallow the raw Firebase error to avoid leaking details, but log it internally

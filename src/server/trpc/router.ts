@@ -3,8 +3,10 @@ import { router, publicProcedure, protectedProcedure, hostProcedure } from "./tr
 import { z } from "zod";
 import { ticketsRouter } from "./routers/tickets";
 import { eventsRouter } from "./routers/events";
+import { usersRouter } from "./routers/users";
 
 export const appRouter = router({
+  users: usersRouter,
   tickets: ticketsRouter,
   events: eventsRouter,
   healthCheck: publicProcedure.query(() => {

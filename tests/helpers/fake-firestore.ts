@@ -45,9 +45,16 @@ export class FakeDocRef {
     };
   }
 
-  async set(data: DocData): Promise<void> {
+  async set(data: DocData, options?: { merge?: boolean }): Promise<void> {
     const existing = this.db.docs.get(this.path);
-    this.db.docs.set(this.path, { data: { ...data }, version: (existing?.version ?? 0) + 1 });
+    const finalData = options?.merge && existing ? { ...existing.data, ...data } : { ...data };
+    this.db.docs.set(this.path, { data: finalData, version: (existing?.version ?? 0) + 1 });
+  }
+
+  async update(data: DocData): Promise<void> {
+    const existing = this.db.docs.get(this.path);
+    if (!existing) throw new Error(`NOT_FOUND: ${this.path}`);
+    this.db.docs.set(this.path, { data: { ...existing.data, ...data }, version: existing.version + 1 });
   }
 }
 
