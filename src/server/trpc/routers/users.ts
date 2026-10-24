@@ -187,4 +187,35 @@ export const usersRouter = router({
         updatedAt: nowIso,
       };
     }),
+
+  /**
+   * Authoritatively checks the user's email verification status against Firebase Auth.
+   */
+  getVerificationStatus: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.user.isAnonymous) {
+      return {
+        isAnonymous: true,
+        emailVerified: false,
+        email: "",
+      };
+    }
+
+    const { adminAuth } = getFirebaseAdmin();
+    let emailVerified = Boolean(ctx.user.emailVerified);
+    let email = ctx.user.email ?? "";
+
+    try {
+      const userRecord = await adminAuth.getUser(ctx.user.uid);
+      emailVerified = Boolean(userRecord.emailVerified);
+      if (userRecord.email) email = userRecord.email;
+    } catch (err) {
+      console.warn("Could not fetch user record from Firebase Admin:", err);
+    }
+
+    return {
+      isAnonymous: false,
+      email,
+      emailVerified,
+    };
+  }),
 });

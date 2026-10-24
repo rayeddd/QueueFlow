@@ -30,6 +30,7 @@ export interface AuthContextValue {
   ) => Promise<{ user: FirebaseUser; linked: boolean }>;
   signOutUser: () => Promise<void>;
   sendVerificationEmail: () => Promise<void>;
+  reloadUser?: () => Promise<FirebaseUser | null>;
   clearError: () => void;
   ensureAnonymousUser: () => Promise<FirebaseUser>;
 }
@@ -326,6 +327,36 @@ export function AuthProvider({
     }
   }, []);
 
+  const reloadUser = useCallback(async (): Promise<FirebaseUser | null> => {
+    setError(null);
+    try {
+      const { auth } = getFirebaseClient();
+      const currentUser = auth.currentUser;
+      if (!currentUser) return null;
+
+      await currentUser.reload();
+      const refreshedUser = auth.currentUser;
+
+      if (refreshedUser) {
+        // Clone with prototype preserved so that React triggers state updates
+        // while preserving all Firebase User prototype methods (e.g. getIdToken, reload)
+        const userClone = Object.assign(
+          Object.create(Object.getPrototypeOf(refreshedUser)),
+          refreshedUser
+        );
+        setUser(userClone);
+        return userClone;
+      } else {
+        setUser(null);
+        return null;
+      }
+    } catch (err: unknown) {
+      const friendlyMsg = formatAuthError(err);
+      setError(friendlyMsg);
+      throw new Error(friendlyMsg);
+    }
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -338,6 +369,7 @@ export function AuthProvider({
       registerWithEmail,
       signOutUser,
       sendVerificationEmail,
+      reloadUser,
       clearError,
       ensureAnonymousUser,
     }),
@@ -349,6 +381,7 @@ export function AuthProvider({
       registerWithEmail,
       signOutUser,
       sendVerificationEmail,
+      reloadUser,
       clearError,
       ensureAnonymousUser,
     ]

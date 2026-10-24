@@ -1,19 +1,22 @@
 "use client";
 
 import React, { useEffect, useMemo } from "react";
+import Link from "next/link";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { Loader2, Mail } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
 
 export interface RouteGuardProps {
   children: React.ReactNode;
   redirectTo?: string;
   fallback?: React.ReactNode;
+  requireVerifiedEmail?: boolean;
 }
 
 export type RouteGuardDecision =
   | { status: "loading" }
   | { status: "redirect"; redirectUrl: string }
+  | { status: "unverified"; message: string }
   | { status: "authorized" };
 
 /**
@@ -70,12 +73,16 @@ export function evaluateRouteGuard({
   loading,
   isAuthenticated,
   isAnonymous,
+  emailVerified = false,
+  requireVerifiedEmail = false,
   targetPath,
   fallback = "/host",
 }: {
   loading: boolean;
   isAuthenticated: boolean;
   isAnonymous: boolean;
+  emailVerified?: boolean;
+  requireVerifiedEmail?: boolean;
   targetPath?: string | null;
   fallback?: string;
 }): RouteGuardDecision {
@@ -88,6 +95,14 @@ export function evaluateRouteGuard({
     return {
       status: "redirect",
       redirectUrl: getAuthRedirectUrl(targetPath, fallback),
+    };
+  }
+
+  // If email verification is explicitly required and user is not verified
+  if (requireVerifiedEmail && !emailVerified) {
+    return {
+      status: "unverified",
+      message: "Email verification required. Please verify your email to access this page.",
     };
   }
 
@@ -114,14 +129,51 @@ export function RouteGuardLoadingFallback() {
 }
 
 /**
+ * Accessible screen shown when email verification is required to proceed.
+ */
+export function RouteGuardUnverifiedFallback({ message }: { message?: string }) {
+  return (
+    <div
+      role="alert"
+      data-testid="route-guard-unverified-screen"
+      className="min-h-screen bg-[#0B0A1A] text-slate-100 flex flex-col items-center justify-center p-6 selection:bg-cyan-500/30"
+    >
+      <div className="max-w-md w-full p-6 sm:p-8 rounded-3xl bg-[#131127]/90 border border-amber-500/30 shadow-2xl flex flex-col items-center text-center gap-4">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+          <Mail className="w-7 h-7" />
+        </div>
+        <div>
+          <h2 className="text-lg font-bold text-white">Email Verification Required</h2>
+          <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+            {message || "Please verify your email address to access this protected area."}
+          </p>
+        </div>
+        <Link
+          href="/profile"
+          className="mt-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 transition-all shadow-md shadow-amber-950/40"
+        >
+          Go to Profile &amp; Verify Email
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Reusable client-side authentication guard.
  *
  * Enforces that visitors possess an authenticated, non-anonymous user session
  * before rendering protected children. Unauthenticated or anonymous visitors
  * are redirected via router.replace() to /auth?redirect=<safeEncodedTarget>.
+ * Optionally enforces verified email via requireVerifiedEmail.
  */
-export function RouteGuard({ children, redirectTo, fallback }: RouteGuardProps) {
-  const { user, loading, isAnonymous, isAuthenticated } = useAuth();
+export function RouteGuard({
+  children,
+  redirectTo,
+  fallback,
+  requireVerifiedEmail = false,
+}: RouteGuardProps) {
+  const { user, loading, isAnonymous, isAuthenticated, emailVerified } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -139,9 +191,11 @@ export function RouteGuard({ children, redirectTo, fallback }: RouteGuardProps) 
         loading,
         isAuthenticated: Boolean(user && isAuthenticated && !isAnonymous),
         isAnonymous: Boolean(isAnonymous || user?.isAnonymous),
+        emailVerified: Boolean(emailVerified ?? user?.emailVerified),
+        requireVerifiedEmail,
         targetPath,
       }),
-    [loading, user, isAuthenticated, isAnonymous, targetPath]
+    [loading, user, isAuthenticated, isAnonymous, emailVerified, requireVerifiedEmail, targetPath]
   );
 
   useEffect(() => {
@@ -149,6 +203,10 @@ export function RouteGuard({ children, redirectTo, fallback }: RouteGuardProps) 
       router.replace(decision.redirectUrl);
     }
   }, [decision, router]);
+
+  if (decision.status === "unverified") {
+    return fallback ?? <RouteGuardUnverifiedFallback message={decision.message} />;
+  }
 
   // Prevent flash of protected content while loading or redirecting
   if (decision.status !== "authorized") {

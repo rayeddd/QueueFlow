@@ -2,6 +2,7 @@ import "server-only";
 import { initTRPC, TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { TRPCContext } from "./context";
+import type { AuthenticatedUser } from "@/server/auth/verify-id-token";
 import { authorizeEventHost, AuthorizationError } from "@/server/auth/authorize-host";
 
 const t = initTRPC.context<TRPCContext>().create();
@@ -24,6 +25,38 @@ const isAuthed = t.middleware(({ ctx, next }) => {
 });
 
 export const protectedProcedure = t.procedure.use(isAuthed);
+
+/**
+ * Helper to check email verification inside procedures or mutations.
+ */
+export function requireVerifiedEmail(user: AuthenticatedUser | null): void {
+  if (!user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+  }
+  if (user.isAnonymous) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Guest sessions cannot perform this action." });
+  }
+  if (!user.emailVerified) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Email verification required. Please verify your email before proceeding.",
+    });
+  }
+}
+
+/**
+ * Middleware ensuring the authenticated user is non-anonymous and has a verified email.
+ */
+const isEmailVerified = t.middleware(({ ctx, next }) => {
+  requireVerifiedEmail(ctx.user);
+  return next({
+    ctx: {
+      user: ctx.user!,
+    },
+  });
+});
+
+export const verifiedProcedure = protectedProcedure.use(isEmailVerified);
 
 /**
  * Middleware ensuring the authenticated user is the host of the event.

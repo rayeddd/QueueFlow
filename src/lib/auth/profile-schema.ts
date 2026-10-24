@@ -27,4 +27,5 @@ export interface UserProfile {
   phoneNumber: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+  emailVerified?: boolean;
 }

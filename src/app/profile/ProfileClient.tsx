@@ -20,6 +20,8 @@ import {
   LogIn,
   X,
   Calendar,
+  RefreshCw,
+  Clock,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { trpc } from "@/lib/trpc/client";
@@ -66,6 +68,9 @@ export interface ProfileClientProps {
   initialFormError?: string | null;
   initialProfileError?: string | null;
   initialSaveSuccessMessage?: string | null;
+  initialCooldownSeconds?: number;
+  initialVerificationSent?: boolean;
+  initialVerificationNotice?: { type: "success" | "info" | "error"; message: string } | null;
 }
 
 export default function ProfileClient({
@@ -74,6 +79,9 @@ export default function ProfileClient({
   initialFormError,
   initialProfileError,
   initialSaveSuccessMessage,
+  initialCooldownSeconds,
+  initialVerificationSent,
+  initialVerificationNotice,
 }: ProfileClientProps = {}) {
   const {
     user,
@@ -83,12 +91,19 @@ export default function ProfileClient({
     emailVerified,
     signOutUser,
     sendVerificationEmail,
+    reloadUser,
     error: authError,
   } = useAuth();
 
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isSendingVerification, setIsSendingVerification] = useState(false);
-  const [verificationSent, setVerificationSent] = useState(false);
+  const [isRefreshingVerification, setIsRefreshingVerification] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(initialVerificationSent ?? false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(initialCooldownSeconds ?? 0);
+  const [verificationNotice, setVerificationNotice] = useState<{
+    type: "success" | "info" | "error";
+    message: string;
+  } | null>(initialVerificationNotice ?? null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // Authoritative Profile State
@@ -163,6 +178,33 @@ export default function ProfileClient({
     };
   }, [user?.uid, isAuthenticated, isAnonymous, initialProfile]);
 
+  // Resend cooldown countdown
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownSeconds]);
+
+  // Auto-refresh verification status on window focus or visibility change
+  useEffect(() => {
+    if (!isAuthenticated || isAnonymous || emailVerified || !reloadUser) return;
+
+    const handleFocus = () => {
+      if (reloadUser && typeof document !== "undefined" && document.visibilityState === "visible") {
+        reloadUser().catch(() => {});
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleFocus);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleFocus);
+    };
+  }, [isAuthenticated, isAnonymous, emailVerified, reloadUser]);
+
   const handleSignOut = async () => {
     setActionError(null);
     setIsSigningOut(true);
@@ -178,17 +220,51 @@ export default function ProfileClient({
   };
 
   const handleSendVerification = async () => {
+    if (cooldownSeconds > 0 || isSendingVerification) return;
     setActionError(null);
+    setVerificationNotice(null);
     setIsSendingVerification(true);
     try {
       await sendVerificationEmail();
       setVerificationSent(true);
+      setCooldownSeconds(60);
+      setVerificationNotice({
+        type: "success",
+        message: "Verification email sent! Check your inbox (and spam folder) for the confirmation link.",
+      });
     } catch (err: unknown) {
       if (err instanceof Error) {
-        setActionError(err.message);
+        setVerificationNotice({ type: "error", message: err.message });
       }
     } finally {
       setIsSendingVerification(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (isRefreshingVerification) return;
+    setActionError(null);
+    setVerificationNotice(null);
+    setIsRefreshingVerification(true);
+    try {
+      const refreshedUser = reloadUser ? await reloadUser() : null;
+      if (refreshedUser?.emailVerified) {
+        setVerificationNotice({
+          type: "success",
+          message: "Email successfully verified! Your account is now fully verified.",
+        });
+      } else {
+        setVerificationNotice({
+          type: "info",
+          message: "Email is not verified yet. If you just clicked the link, please wait a moment and try again.",
+        });
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error) {
+        setVerificationNotice({ type: "error", message: err.message });
+      }
+    } finally {
+      setIsRefreshingVerification(false);
     }
   };
 
@@ -396,39 +472,125 @@ export default function ProfileClient({
           {isAuthenticated && !emailVerified && (
             <div
               data-testid="email-verification-prompt"
-              className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex flex-col gap-3 text-xs"
             >
-              <div className="flex items-start gap-2 text-amber-200">
-                <Mail className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <p>
-                  Your email is not verified yet. Verification ensures you can recover access and
-                  receive notifications.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-amber-200">
+                  <Mail className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    Your email is not verified yet. Verification ensures you can recover access, receive queue alerts,
+                    and perform protected host actions.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  {/* Resend / Send Button */}
+                  <button
+                    type="button"
+                    onClick={handleSendVerification}
+                    disabled={isSendingVerification || cooldownSeconds > 0}
+                    data-testid="send-verification-button"
+                    className="px-3.5 py-2 rounded-xl text-xs font-semibold text-amber-200 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 transition-all shrink-0 flex items-center gap-1.5 min-h-[36px] disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isSendingVerification ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Sending...</span>
+                      </>
+                    ) : cooldownSeconds > 0 ? (
+                      <>
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Resend in {cooldownSeconds}s</span>
+                      </>
+                    ) : verificationSent ? (
+                      <>
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Resend Verification Link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Send Verification Link</span>
+                      </>
+                    )}
+                  </button>
+
+                  {/* Manual Refresh / Check Status Button */}
+                  <button
+                    type="button"
+                    onClick={handleRefreshVerification}
+                    disabled={isRefreshingVerification}
+                    data-testid="refresh-verification-button"
+                    aria-label="Check email verification status"
+                    className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 transition-colors shrink-0 flex items-center gap-1.5 min-h-[36px] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isRefreshingVerification ? "animate-spin" : ""}`} />
+                    <span>{isRefreshingVerification ? "Checking..." : "Check Status"}</span>
+                  </button>
+                </div>
               </div>
 
-              {verificationSent ? (
-                <span className="text-emerald-300 font-semibold flex items-center gap-1 shrink-0">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  Verification email sent!
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSendVerification}
-                  disabled={isSendingVerification}
-                  data-testid="send-verification-button"
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-200 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 transition-colors shrink-0 flex items-center gap-1.5 min-h-[32px] disabled:opacity-50"
+              {/* Verification Notice Feedback */}
+              {verificationNotice && (
+                <div
+                  role="status"
+                  data-testid={
+                    verificationNotice.type === "success"
+                      ? "verification-notice-success"
+                      : verificationNotice.type === "error"
+                      ? "verification-notice-error"
+                      : "verification-notice-info"
+                  }
+                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                    verificationNotice.type === "success"
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                      : verificationNotice.type === "error"
+                      ? "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                      : "bg-amber-500/15 border-amber-500/30 text-amber-200"
+                  }`}
                 >
-                  {isSendingVerification ? (
-                    <>
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      <span>Sending...</span>
-                    </>
-                  ) : (
-                    <span>Send Verification Link</span>
-                  )}
-                </button>
+                  <div className="flex items-center gap-2">
+                    {verificationNotice.type === "success" ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : verificationNotice.type === "error" ? (
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    ) : (
+                      <Info className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <span>{verificationNotice.message}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setVerificationNotice(null)}
+                    aria-label="Dismiss verification notice"
+                    className="hover:opacity-80 p-0.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               )}
+            </div>
+          )}
+
+          {/* Celebratory Banner when verified and success notice present */}
+          {isAuthenticated && emailVerified && verificationNotice?.type === "success" && (
+            <div
+              role="status"
+              data-testid="verification-confirmed-banner"
+              className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs text-emerald-300"
+            >
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{verificationNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVerificationNotice(null)}
+                aria-label="Dismiss banner"
+                className="text-emerald-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 

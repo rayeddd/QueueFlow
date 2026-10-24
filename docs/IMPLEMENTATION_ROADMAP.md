@@ -129,11 +129,12 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[ ]`
   * *Deliverable*: Cookie/Token persistence.
   * *Acceptance*: Authenticated state survives a hard browser refresh.
-* [ ] **4.3** Email verification.
-  * *Status*: `[ ]`
+* [x] **4.3** Email verification.
+  * *Status*: `[x]` Complete
   * *Reqs*: REQ-05
   * *Deliverable*: Email verification trigger and gate.
   * *Acceptance*: Users receive a verification email and their status updates once confirmed.
+  * *Evidence*: Extended `AuthContext` with `reloadUser` invoking Firebase `currentUser.reload()` and propagating updated `emailVerified` claims reactively without requiring logout/login. Implemented safe resend flow on `/profile` with a 60-second cooldown timer, active countdown, disabled button states, and friendly alert feedback. Added manual "Check Status" button with loading spinner and automated window-focus/document-visibility status refresh. Enhanced `RouteGuard` with opt-in `requireVerifiedEmail` prop and accessible dark-theme unverified fallback screen (`RouteGuardUnverifiedFallback`). Exposed `emailVerified` claim on `verifyIdToken`, added `verifiedProcedure` middleware and `requireVerifiedEmail` authorization helper in `src/server/trpc/trpc.ts`, and implemented `users.getVerificationStatus` query for authoritative Admin SDK verification checks. Preserves guest queue and appointment operations without email blocks. Verified by 21 automated unit and integration tests in `tests/client/email-verification.test.tsx` (567/567 full test suite passing, clean TypeScript check, clean lint, clean git diff check).
 * [ ] **4.4** Phone OTP verification for registered hosts.
   * *Status*: `[ ]`
   * *Reqs*: REQ-05
@@ -480,7 +481,7 @@ These pending policy choices must be addressed by the user before related tasks 
 | REQ-02 | REQ-02 — Real-Time Comments | `[ ]` Not started | 9.1 | - |
 | REQ-03 | REQ-03 — Like/Dislike | `[ ]` Not started | 9.2 | - |
 | REQ-04 | REQ-04 — Real-Time Username Verification | `[ ]` Not started | 4.6 | - |
-| REQ-05 | REQ-05 — Email and Phone Verification | `[ ]` Not started | 4.3, 4.4 | - |
+| REQ-05 | REQ-05 — Email and Phone Verification | `[~]` In progress | 4.3, 4.4 | Email verification verified in Task 4.3 with send/resend cooldown, reloadUser reactive refresh, profile UI status banners, RouteGuard requireVerifiedEmail gate, and tRPC verifiedProcedure middleware (21 tests, 567/567 suite pass); Phone OTP (Task 4.4) pending |
 | REQ-06 | REQ-06 — Multiple Text Boxes and Dropdown Lists | `[ ]` Not started | 5.3 | - |
 | REQ-07 | REQ-07 — Interactive Rating | `[ ]` Not started | 9.3 | - |
 | REQ-08 | REQ-08 — Pagination | `[x]` Completed | 6.4 | Cursor pagination verified across REST API (/api/v1/events) and Discovery client (/events) with page size 12, nextCursor tracking, deduplication by event ID, filter reset safety, concurrent click prevention, error retry, and Map View marker sync (14 client tests, 16 REST tests) |
