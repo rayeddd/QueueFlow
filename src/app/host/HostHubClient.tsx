@@ -15,13 +15,12 @@ import {
   Sparkles,
   ArrowRight,
 } from "lucide-react";
-import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
-import { getFirebaseClient } from "@/lib/firebase/client";
 import { trpc } from "@/lib/trpc/client";
+import { RouteGuard } from "@/components/auth/RouteGuard";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 
-interface HostedEvent {
+export interface HostedEvent {
   id: string;
   title: string;
   description: string;
@@ -34,11 +33,13 @@ interface HostedEvent {
   updatedAt: string | null;
 }
 
-export default function HostHubClient() {
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [hostedEvents, setHostedEvents] = useState<HostedEvent[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+export interface HostHubClientProps {
+  initialEvents?: HostedEvent[];
+}
+
+export function HostHubContent({ initialEvents }: HostHubClientProps) {
+  const [hostedEvents, setHostedEvents] = useState<HostedEvent[]>(initialEvents ?? []);
+  const [isLoading, setIsLoading] = useState(!initialEvents);
   const [isError, setIsError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isFetching, setIsFetching] = useState(false);
@@ -59,29 +60,14 @@ export default function HostHubClient() {
     }
   };
 
-  // Authenticate user anonymously if not already signed in and load hosted events
   useEffect(() => {
     let active = true;
-    const { auth } = getFirebaseClient();
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      let authedUser = user;
-      if (!authedUser) {
-        try {
-          const cred = await signInAnonymously(auth);
-          authedUser = cred.user;
-        } catch (err) {
-          console.error("Failed to authenticate host", err);
-          if (active) {
-            setAuthError("Unable to initialize session. Please check your connection and retry.");
-            setIsLoading(false);
-          }
-          return;
-        }
-      }
 
-      if (!active) return;
-      setAuthReady(true);
-
+    const loadEvents = async () => {
+      if (initialEvents !== undefined) return;
+      setIsLoading(true);
+      setIsError(false);
+      setErrorMessage(null);
       try {
         const events = await trpc.events.listHosted.query();
         if (active) {
@@ -99,13 +85,14 @@ export default function HostHubClient() {
           setIsFetching(false);
         }
       }
-    });
+    };
+
+    loadEvents();
 
     return () => {
       active = false;
-      unsubscribe();
     };
-  }, []);
+  }, [initialEvents]);
 
   return (
     <div className="min-h-screen bg-[#0B0A1A] text-slate-100 flex flex-col font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
@@ -160,7 +147,7 @@ export default function HostHubClient() {
           <div className="flex items-center gap-2 self-start sm:self-auto">
             <button
               onClick={() => handleRefresh()}
-              disabled={isFetching || !authReady}
+              disabled={isFetching || isLoading}
               aria-label="Refresh events"
               className="min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-slate-300 text-xs font-medium flex items-center justify-center gap-1.5 transition-all disabled:opacity-50"
             >
@@ -192,14 +179,14 @@ export default function HostHubClient() {
           </Link>
         </div>
 
-        {/* Auth Error / Server Error */}
-        {(authError || isError) && (
+        {/* Server Error */}
+        {isError && (
           <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-500/30 text-rose-200 flex items-start gap-3 text-sm">
             <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
             <div className="flex-1">
               <p className="font-semibold">Unable to load hosted events</p>
               <p className="text-xs text-rose-300/90 mt-1">
-                {authError || errorMessage || "An unexpected error occurred while fetching your events."}
+                {errorMessage || "An unexpected error occurred while fetching your events."}
               </p>
               <button
                 onClick={() => handleRefresh()}
@@ -212,7 +199,7 @@ export default function HostHubClient() {
         )}
 
         {/* Loading State */}
-        {(isLoading || !authReady) && !authError && !isError && (
+        {isLoading && !isError && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[1, 2].map((i) => (
               <div
@@ -235,7 +222,7 @@ export default function HostHubClient() {
         )}
 
         {/* Empty State */}
-        {!isLoading && authReady && hostedEvents.length === 0 && (
+        {!isLoading && !isError && hostedEvents.length === 0 && (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -267,7 +254,7 @@ export default function HostHubClient() {
         )}
 
         {/* Hosted Events List */}
-        {!isLoading && authReady && hostedEvents.length > 0 && (
+        {!isLoading && !isError && hostedEvents.length > 0 && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between text-xs text-slate-400 px-1">
               <span>{hostedEvents.length} {hostedEvents.length === 1 ? "event" : "events"} managed by you</span>
@@ -334,5 +321,13 @@ export default function HostHubClient() {
       {/* Global Bottom Navigation */}
       <BottomNav />
     </div>
+  );
+}
+
+export default function HostHubClient(props: HostHubClientProps) {
+  return (
+    <RouteGuard redirectTo="/host">
+      <HostHubContent {...props} />
+    </RouteGuard>
   );
 }

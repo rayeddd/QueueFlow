@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -25,9 +25,9 @@ import {
   ChevronUp,
   ChevronDown,
 } from "lucide-react";
-import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
-import { getFirebaseClient } from "@/lib/firebase/client";
 import { trpc } from "@/lib/trpc/client";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { RouteGuard } from "@/components/auth/RouteGuard";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { EVENT_CATEGORIES } from "@/lib/events/categories";
 export {
@@ -257,11 +257,45 @@ const subscribeNoop = () => () => {};
 const getBrowserTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const getServerTimezone = () => "";
 
-export default function CreateEventClient() {
-  const router = useRouter();
+export interface CreateEventClientProps {
+  initialHostDisplayName?: string;
+}
 
-  const [authReady, setAuthReady] = useState(false);
-  const [hostDisplayName, setHostDisplayName] = useState("");
+/**
+ * Resolves the default host display name from authoritative profile or auth user.
+ * Preserves user edits if the host has already typed an event-specific override.
+ */
+export function resolveDefaultHostDisplayName({
+  profileDisplayName,
+  authDisplayName,
+  currentValue,
+  hasUserEdited,
+}: {
+  profileDisplayName?: string | null;
+  authDisplayName?: string | null;
+  currentValue: string;
+  hasUserEdited: boolean;
+}): string {
+  if (hasUserEdited && currentValue.trim()) {
+    return currentValue;
+  }
+  const cleanProfile = profileDisplayName?.trim();
+  if (cleanProfile) {
+    return cleanProfile;
+  }
+  const cleanAuth = authDisplayName?.trim();
+  if (cleanAuth) {
+    return cleanAuth;
+  }
+  return currentValue;
+}
+
+export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventClientProps) {
+  const router = useRouter();
+  const { user } = useAuth();
+
+  const [hostDisplayName, setHostDisplayName] = useState(initialHostDisplayName);
+  const userEditedRef = useRef(Boolean(initialHostDisplayName.trim()));
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<string>(EVENT_CATEGORIES[0].value);
@@ -351,23 +385,44 @@ export default function CreateEventClient() {
     setQuestions((prev) => reorderQuestions(prev, fromIndex, toIndex));
   };
 
-  // Identity: reuse the existing Firebase Auth session, or provision an anonymous one.
+  // Fetch the authoritative user profile to prefill the default host display name (DEC-11)
   useEffect(() => {
-    const { auth } = getFirebaseClient();
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        setAuthReady(true);
-        return;
-      }
+    let active = true;
+
+    const loadProfile = async () => {
       try {
-        await signInAnonymously(auth);
+        const profile = await trpc.users.getProfile.query();
+        if (active) {
+          setHostDisplayName((prev) =>
+            resolveDefaultHostDisplayName({
+              profileDisplayName: profile?.displayName,
+              authDisplayName: user?.displayName,
+              currentValue: prev,
+              hasUserEdited: userEditedRef.current,
+            })
+          );
+        }
       } catch (err) {
-        console.error("Failed to authenticate", err);
-        setError("Unable to authenticate. Please refresh and try again.");
+        console.warn("Could not load user profile for host display name prefill:", err);
+        if (active) {
+          setHostDisplayName((prev) =>
+            resolveDefaultHostDisplayName({
+              profileDisplayName: null,
+              authDisplayName: user?.displayName,
+              currentValue: prev,
+              hasUserEdited: userEditedRef.current,
+            })
+          );
+        }
       }
-    });
-    return unsubscribe;
-  }, []);
+    };
+
+    loadProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const toggleOperatingDay = (dayValue: number) => {
     setOperatingDays((prev) =>
@@ -382,7 +437,6 @@ export default function CreateEventClient() {
 
   const canSubmit = useMemo(() => {
     const baseValid =
-      authReady &&
       !isSubmitting &&
       hostDisplayName.trim() &&
       title.trim() &&
@@ -404,7 +458,6 @@ export default function CreateEventClient() {
 
     return true;
   }, [
-    authReady,
     isSubmitting,
     hostDisplayName,
     title,
@@ -544,7 +597,10 @@ export default function CreateEventClient() {
                   required
                   maxLength={100}
                   value={hostDisplayName}
-                  onChange={(e) => setHostDisplayName(e.target.value)}
+                  onChange={(e) => {
+                    userEditedRef.current = true;
+                    setHostDisplayName(e.target.value);
+                  }}
                   placeholder="e.g. Downtown Health Clinic"
                   className={`${inputClass} pl-11`}
                 />
@@ -1282,5 +1338,13 @@ export default function CreateEventClient() {
         </motion.div>
       </div>
     </div>
+  );
+}
+
+export default function CreateEventClient(props: CreateEventClientProps) {
+  return (
+    <RouteGuard redirectTo="/host/new">
+      <CreateEventContent {...props} />
+    </RouteGuard>
   );
 }

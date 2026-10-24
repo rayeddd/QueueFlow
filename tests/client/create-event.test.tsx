@@ -22,8 +22,47 @@ import { appRouter } from "@/server/trpc/router";
 
 // Mock next/navigation
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   usePathname: () => "/host/new",
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+// Mock AuthContext
+vi.mock("@/lib/auth/AuthContext", () => ({
+  useAuth: () => ({
+    user: { uid: "test-host-uid", displayName: "Test Host", isAnonymous: false },
+    loading: false,
+    error: null,
+    isAnonymous: false,
+    isAuthenticated: true,
+    emailVerified: false,
+    signInWithEmail: vi.fn(),
+    registerWithEmail: vi.fn(),
+    signOutUser: vi.fn(),
+    sendVerificationEmail: vi.fn(),
+    clearError: vi.fn(),
+    ensureAnonymousUser: vi.fn(),
+  }),
+}));
+
+// Mock trpc client
+vi.mock("@/lib/trpc/client", () => ({
+  trpc: {
+    users: {
+      getProfile: {
+        query: vi.fn().mockResolvedValue({
+          uid: "test-host-uid",
+          displayName: "Test Host",
+          email: "host@example.com",
+        }),
+      },
+    },
+    events: {
+      create: {
+        mutate: vi.fn(),
+      },
+    },
+  },
 }));
 
 // Mock firebase/auth and client
