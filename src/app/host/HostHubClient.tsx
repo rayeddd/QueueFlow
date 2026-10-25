@@ -14,6 +14,7 @@ import {
   Clock,
   Sparkles,
   ArrowRight,
+  Pencil,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
 import { RouteGuard } from "@/components/auth/RouteGuard";
@@ -303,13 +304,24 @@ export function HostHubContent({ initialEvents }: HostHubClientProps) {
                       <span>~{event.defaultQueueConfig?.defaultServiceTimeMins || 8}m / visit</span>
                     </div>
 
-                    <Link
-                      href={`/host/${event.id}`}
-                      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 shadow-md shadow-cyan-950/40 flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
-                    >
-                      <span>Manage Queue</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href={`/host/${event.id}/edit`}
+                        data-testid={`edit-event-button-${event.id}`}
+                        className="min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-white/5 hover:bg-white/10 border border-white/10 shadow-sm flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Edit</span>
+                      </Link>
+
+                      <Link
+                        href={`/host/${event.id}`}
+                        className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 shadow-md shadow-cyan-950/40 flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+                      >
+                        <span>Manage Queue</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
                   </div>
                 </motion.div>
               ))}

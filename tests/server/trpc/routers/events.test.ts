@@ -11,6 +11,10 @@ describe("eventsRouter.create", () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let mockSet: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let mockGet: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let mockUpdate: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let mockDoc: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let mockCollection: any;
@@ -30,7 +34,14 @@ describe("eventsRouter.create", () => {
     vi.clearAllMocks();
 
     mockSet = vi.fn().mockResolvedValue(undefined);
-    mockDoc = vi.fn(() => ({ id: "new-event-123", set: mockSet }));
+    mockGet = vi.fn();
+    mockUpdate = vi.fn().mockResolvedValue(undefined);
+    mockDoc = vi.fn((id?: string) => ({
+      id: id || "new-event-123",
+      set: mockSet,
+      get: mockGet,
+      update: mockUpdate,
+    }));
     mockCollection = vi.fn(() => ({ doc: mockDoc }));
     mockGetUser = vi.fn(async (uid: string) => ({
       uid,
@@ -916,6 +927,299 @@ describe("eventsRouter.create", () => {
         message: expect.stringContaining("Both latitude and longitude must be provided together, or neither"),
       });
       expect(mockSet).not.toHaveBeenCalled();
+    });
+  });
+
+  /* -------------------------------------------------------------------------- */
+  /* Task 5.1: eventsRouter.getForEdit                                          */
+  /* -------------------------------------------------------------------------- */
+  describe("eventsRouter.getForEdit", () => {
+    it("rejects unauthenticated callers with UNAUTHORIZED", async () => {
+      const caller = createCaller(null);
+      await expect(caller.events.getForEdit({ eventId: "evt-123" })).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+    });
+
+    it("throws NOT_FOUND when event does not exist", async () => {
+      mockGet.mockResolvedValueOnce({ exists: false });
+      const caller = createCaller("host-user-1");
+      await expect(caller.events.getForEdit({ eventId: "nonexistent-evt" })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        message: "Event not found",
+      });
+    });
+
+    it("throws FORBIDDEN when authenticated caller is not the event host", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "different-host-uid",
+          title: "Secret Event",
+        }),
+      });
+      const caller = createCaller("impostor-user");
+      await expect(caller.events.getForEdit({ eventId: "evt-123" })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "You are not authorized to edit this event.",
+      });
+    });
+
+    it("returns full event data when caller is authoritative host", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "host-user-1",
+          hostDisplayName: "Dr. Host",
+          title: "Dentistry Care",
+          description: "General checkups",
+          category: "CLINIC",
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          location: { placeName: "Dental Wing", address: "Room 101", lat: 23.8103, lng: 90.4125 },
+          schedule: { timezone: "Asia/Dhaka", rules: [], exceptions: [] },
+          defaultQueueConfig: { tokenPrefix: "D", defaultServiceTimeMins: 15 },
+          intakeSchema: [{ id: "q1", type: "TEXT", label: "Patient Reason", required: true }],
+          createdAt: { toDate: () => new Date("2026-10-01T10:00:00Z") },
+          updatedAt: { toDate: () => new Date("2026-10-02T12:00:00Z") },
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+      const result = await caller.events.getForEdit({ eventId: "evt-123" });
+
+      expect(result).toMatchObject({
+        id: "evt-123",
+        hostUserId: "host-user-1",
+        hostDisplayName: "Dr. Host",
+        title: "Dentistry Care",
+        description: "General checkups",
+        category: "CLINIC",
+        status: "ACTIVE",
+        supportedModes: ["LIVE_QUEUE"],
+        location: { placeName: "Dental Wing", address: "Room 101", lat: 23.8103, lng: 90.4125 },
+        timezone: "Asia/Dhaka",
+        defaultQueueConfig: { tokenPrefix: "D", defaultServiceTimeMins: 15 },
+      });
+      expect(result.intakeSchema).toHaveLength(1);
+    });
+  });
+
+  /* -------------------------------------------------------------------------- */
+  /* Task 5.1: eventsRouter.update                                              */
+  /* -------------------------------------------------------------------------- */
+  describe("eventsRouter.update", () => {
+    const validUpdateInput = {
+      eventId: "evt-123",
+      title: "Updated Event Title",
+      description: "Updated description for the event.",
+      category: "CLINIC" as const,
+      location: {
+        placeName: "Updated Place",
+        address: "123 New Address",
+        lat: 23.8103,
+        lng: 90.4125,
+      },
+      timezone: "Asia/Dhaka",
+      defaultServiceTimeMins: 12,
+    };
+
+    it("rejects unauthenticated callers with UNAUTHORIZED", async () => {
+      const caller = createCaller(null);
+      await expect(caller.events.update(validUpdateInput)).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+    });
+
+    it("throws NOT_FOUND when event does not exist", async () => {
+      mockGet.mockResolvedValueOnce({ exists: false });
+      const caller = createCaller("host-user-1");
+      await expect(caller.events.update(validUpdateInput)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        message: "Event not found",
+      });
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("throws FORBIDDEN when authenticated caller is not the event host", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "owner-uid-456",
+          supportedModes: ["LIVE_QUEUE"],
+        }),
+      });
+      const caller = createCaller("unauthorized-user");
+      await expect(caller.events.update(validUpdateInput)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "You are not authorized to edit this event.",
+      });
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid input validation (empty title, invalid timezone, unpaired coords)", async () => {
+      const caller = createCaller("host-user-1");
+
+      // Empty title
+      await expect(
+        caller.events.update({ ...validUpdateInput, title: "   " })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      // Invalid timezone
+      await expect(
+        caller.events.update({ ...validUpdateInput, timezone: "Invalid/TZ" })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      // Unpaired coords (lat without lng)
+      await expect(
+        caller.events.update({
+          ...validUpdateInput,
+          location: { placeName: "Venue", lat: 23.8 },
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("successfully updates a Live Queue event and preserves immutable fields", async () => {
+      const existingDocData = {
+        hostUserId: "host-user-1",
+        hostDisplayName: "Immutable Host Name",
+        title: "Old Title",
+        description: "Old Description",
+        category: "OTHER",
+        supportedModes: ["LIVE_QUEUE"],
+        status: "ACTIVE",
+        location: { placeName: "Old Place" },
+        schedule: { type: "RECURRING", timezone: "UTC", rules: [], exceptions: [] },
+        defaultQueueConfig: { tokenPrefix: "A", startingSequence: 1, defaultServiceTimeMins: 8 },
+        intakeSchema: [{ id: "q1", type: "TEXT", label: "Initial Question" }],
+        createdAt: { toDate: () => new Date("2026-01-01T00:00:00Z") },
+      };
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => existingDocData,
+      });
+
+      const caller = createCaller("host-user-1");
+      const res = await caller.events.update({
+        eventId: "evt-123",
+        title: "New Fresh Title",
+        description: "New detailed description",
+        category: "EDUCATION",
+        location: {
+          placeName: "New Campus Hall",
+          address: "456 University Rd",
+          lat: 23.7275,
+          lng: 90.3892,
+        },
+        timezone: "Asia/Dhaka",
+        defaultServiceTimeMins: 15,
+      });
+
+      expect(res).toEqual({ success: true, eventId: "evt-123" });
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "New Fresh Title",
+          description: "New detailed description",
+          category: "EDUCATION",
+          location: {
+            placeName: "New Campus Hall",
+            address: "456 University Rd",
+            lat: 23.7275,
+            lng: 90.3892,
+          },
+          schedule: expect.objectContaining({
+            type: "RECURRING",
+            timezone: "Asia/Dhaka",
+          }),
+          defaultQueueConfig: {
+            tokenPrefix: "A",
+            startingSequence: 1,
+            defaultServiceTimeMins: 15,
+          },
+          updatedAt: expect.anything(),
+        })
+      );
+    });
+
+    it("successfully updates an Appointment event with new operating schedule and appointment config", async () => {
+      const existingDocData = {
+        hostUserId: "host-user-1",
+        hostDisplayName: "Dr. Specialist",
+        title: "Specialist Clinic",
+        description: "Old Appt Description",
+        category: "CLINIC",
+        supportedModes: ["APPOINTMENT"],
+        status: "ACTIVE",
+        location: { placeName: "Health Suite" },
+        schedule: {
+          type: "RECURRING",
+          timezone: "America/New_York",
+          rules: [{ dayOfWeek: 1, startTime: "09:00", endTime: "12:00" }],
+          exceptions: [],
+        },
+        defaultApptConfig: {
+          slotDurationMins: 30,
+          capacityPerSlot: 1,
+          advanceBookingDays: 7,
+          allowCancellation: true,
+          allowRescheduling: true,
+        },
+        intakeSchema: [],
+      };
+
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-appt-123",
+        data: () => existingDocData,
+      });
+
+      const caller = createCaller("host-user-1");
+      const res = await caller.events.update({
+        eventId: "evt-appt-123",
+        title: "Expanded Specialist Clinic",
+        description: "Now open afternoons",
+        category: "CLINIC",
+        location: { placeName: "Health Suite Pavilion" },
+        timezone: "America/New_York",
+        appointmentConfig: {
+          operatingDays: [1, 2, 3],
+          startTime: "10:00",
+          endTime: "16:00",
+          slotDurationMins: 45,
+          capacityPerSlot: 2,
+          advanceBookingDays: 14,
+          allowCancellation: false,
+          allowRescheduling: true,
+        },
+      });
+
+      expect(res).toEqual({ success: true, eventId: "evt-appt-123" });
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Expanded Specialist Clinic",
+          schedule: expect.objectContaining({
+            timezone: "America/New_York",
+            rules: [
+              { dayOfWeek: 1, startTime: "10:00", endTime: "16:00" },
+              { dayOfWeek: 2, startTime: "10:00", endTime: "16:00" },
+              { dayOfWeek: 3, startTime: "10:00", endTime: "16:00" },
+            ],
+          }),
+          defaultApptConfig: {
+            slotDurationMins: 45,
+            capacityPerSlot: 2,
+            advanceBookingDays: 14,
+            allowCancellation: false,
+            allowRescheduling: true,
+          },
+          updatedAt: expect.anything(),
+        })
+      );
     });
   });
 });

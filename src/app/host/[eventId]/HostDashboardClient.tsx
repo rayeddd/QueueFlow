@@ -25,6 +25,7 @@ import {
   CalendarDays,
   RotateCcw,
   ClipboardList,
+  Pencil,
 } from "lucide-react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
@@ -540,7 +541,17 @@ export function HostDashboardContent({
               <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
               Back to Event
             </Link>
-            <QueueFlowLogo />
+            <div className="flex items-center gap-3">
+              <Link
+                href={`/host/${eventId}/edit`}
+                data-testid="host-dashboard-edit-button"
+                className="min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 flex items-center gap-1.5 transition-all active:scale-95"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit Event</span>
+              </Link>
+              <QueueFlowLogo />
+            </div>
           </div>
 
           <div className="mb-8">
@@ -968,7 +979,17 @@ export function HostDashboardContent({
             <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
             Back to Event
           </Link>
-          <QueueFlowLogo />
+          <div className="flex items-center gap-3">
+            <Link
+              href={`/host/${eventId}/edit`}
+              data-testid="host-dashboard-edit-button"
+              className="min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 flex items-center gap-1.5 transition-all active:scale-95"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit Event</span>
+            </Link>
+            <QueueFlowLogo />
+          </div>
         </div>
 
         <div className="mb-8">

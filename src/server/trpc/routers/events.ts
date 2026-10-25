@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { router, protectedProcedure, verifiedHostProcedure } from "../trpc";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
@@ -113,6 +114,60 @@ const createEventInput = z
       path: ["appointmentConfig"],
     }
   );
+
+/**
+ * Input for `events.update`.
+ *
+ * Scoped to updating event metadata, location, and mode-specific scheduling.
+ * `hostUserId`, `supportedModes`, `createdAt`, and `intakeSchema` remain immutable.
+ */
+const updateEventInput = z
+  .object({
+    eventId: z.string().trim().min(1, "Event ID is required"),
+    title: z.string().trim().min(1, "Title is required").max(120),
+    description: z.string().trim().min(1, "Description is required").max(2000),
+    category: z.enum(EVENT_CATEGORY_VALUES),
+    location: z
+      .object({
+        placeName: z.string().trim().min(1, "Place name is required").max(120),
+        address: z.string().trim().max(250).optional(),
+        lat: z
+          .number()
+          .finite("Latitude must be a finite number")
+          .min(-90, "Latitude must be between -90 and 90")
+          .max(90, "Latitude must be between -90 and 90")
+          .optional(),
+        lng: z
+          .number()
+          .finite("Longitude must be a finite number")
+          .min(-180, "Longitude must be between -180 and 180")
+          .max(180, "Longitude must be between -180 and 180")
+          .optional(),
+      })
+      .superRefine((val, ctx) => {
+        const hasLat = typeof val.lat === "number";
+        const hasLng = typeof val.lng === "number";
+        if (hasLat !== hasLng) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Both latitude and longitude must be provided together, or neither",
+            path: hasLat ? ["lng"] : ["lat"],
+          });
+        }
+      }),
+    timezone: z
+      .string()
+      .trim()
+      .min(1, "Timezone is required")
+      .refine(isValidIanaTimezone, "Timezone must be a valid IANA timezone"),
+    defaultServiceTimeMins: z
+      .number()
+      .int("Service time must be an integer")
+      .min(1, "Service time must be at least 1 minute")
+      .max(120, "Service time cannot exceed 120 minutes")
+      .optional(),
+    appointmentConfig: appointmentConfigInput.optional(),
+  });
 
 export const eventsRouter = router({
   /**
@@ -249,4 +304,145 @@ export const eventsRouter = router({
 
     return events;
   }),
+
+  /**
+   * Retrieves an event for host editing, authoritatively verifying host ownership.
+   */
+  getForEdit: protectedProcedure
+    .input(z.object({ eventId: z.string().trim().min(1, "Event ID is required") }))
+    .query(async ({ ctx, input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      const eventRef = adminFirestore.collection("events").doc(input.eventId);
+      const snap = await eventRef.get();
+
+      if (!snap.exists) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+      }
+
+      const data = snap.data()!;
+      if (data.hostUserId !== ctx.user.uid) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "You are not authorized to edit this event.",
+        });
+      }
+
+      return {
+        id: snap.id,
+        hostUserId: data.hostUserId as string,
+        hostDisplayName: (data.hostDisplayName as string) ?? "Host",
+        title: (data.title as string) ?? "",
+        description: (data.description as string) ?? "",
+        category: (data.category as string) ?? "OTHER",
+        status: (data.status as string) ?? "ACTIVE",
+        supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
+        location: (data.location as { placeName?: string; address?: string; lat?: number; lng?: number }) ?? {
+          placeName: "",
+        },
+        timezone: (data.schedule?.timezone as string) ?? "UTC",
+        schedule: (data.schedule as {
+          type?: string;
+          timezone?: string;
+          rules?: Array<{ dayOfWeek: number; startTime: string; endTime: string }>;
+          exceptions?: unknown[];
+        }) ?? null,
+        defaultQueueConfig: (data.defaultQueueConfig as { tokenPrefix?: string; defaultServiceTimeMins?: number }) ?? null,
+        defaultApptConfig: (data.defaultApptConfig as {
+          slotDurationMins?: number;
+          capacityPerSlot?: number;
+          advanceBookingDays?: number;
+          allowCancellation?: boolean;
+          allowRescheduling?: boolean;
+        }) ?? null,
+        intakeSchema: Array.isArray(data.intakeSchema) ? data.intakeSchema : [],
+        createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : null,
+        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
+      };
+    }),
+
+  /**
+   * Updates an existing event's details.
+   *
+   * Scoped strictly to the event host: `event.hostUserId == ctx.user.uid`.
+   * Preserves immutable fields: `hostUserId`, `supportedModes`, `createdAt`, `intakeSchema`.
+   */
+  update: protectedProcedure
+    .input(updateEventInput)
+    .mutation(async ({ ctx, input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      const eventRef = adminFirestore.collection("events").doc(input.eventId);
+      const snap = await eventRef.get();
+
+      if (!snap.exists) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+      }
+
+      const existing = snap.data()!;
+      if (existing.hostUserId !== ctx.user.uid) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "You are not authorized to edit this event.",
+        });
+      }
+
+      const supportedModes: string[] = Array.isArray(existing.supportedModes)
+        ? existing.supportedModes
+        : ["LIVE_QUEUE"];
+      const isAppointmentMode =
+        supportedModes.includes("APPOINTMENT") && !supportedModes.includes("LIVE_QUEUE");
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const updateData: Record<string, any> = {
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        location: {
+          placeName: input.location.placeName,
+          ...(input.location.address ? { address: input.location.address } : {}),
+          ...(typeof input.location.lat === "number" && typeof input.location.lng === "number"
+            ? { lat: input.location.lat, lng: input.location.lng }
+            : {}),
+        },
+        schedule: {
+          type: existing.schedule?.type ?? "RECURRING",
+          timezone: input.timezone,
+          rules:
+            isAppointmentMode && input.appointmentConfig
+              ? input.appointmentConfig.operatingDays.map((dayOfWeek) => ({
+                  dayOfWeek,
+                  startTime: input.appointmentConfig!.startTime,
+                  endTime: input.appointmentConfig!.endTime,
+                }))
+              : (existing.schedule?.rules ?? []),
+          exceptions: existing.schedule?.exceptions ?? [],
+        },
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      if (isAppointmentMode && input.appointmentConfig) {
+        updateData.defaultApptConfig = {
+          slotDurationMins: input.appointmentConfig.slotDurationMins,
+          capacityPerSlot: input.appointmentConfig.capacityPerSlot,
+          advanceBookingDays: input.appointmentConfig.advanceBookingDays,
+          allowCancellation: input.appointmentConfig.allowCancellation,
+          allowRescheduling: input.appointmentConfig.allowRescheduling,
+        };
+      } else if (!isAppointmentMode) {
+        updateData.defaultQueueConfig = {
+          tokenPrefix: existing.defaultQueueConfig?.tokenPrefix ?? "A",
+          startingSequence: existing.defaultQueueConfig?.startingSequence ?? 1,
+          defaultServiceTimeMins:
+            typeof input.defaultServiceTimeMins === "number"
+              ? input.defaultServiceTimeMins
+              : existing.defaultQueueConfig?.defaultServiceTimeMins ?? 8,
+        };
+      }
+
+      await eventRef.update(updateData);
+
+      return {
+        success: true,
+        eventId: input.eventId,
+      };
+    }),
 });
