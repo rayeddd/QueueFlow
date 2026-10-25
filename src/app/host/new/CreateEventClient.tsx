@@ -259,6 +259,7 @@ const getServerTimezone = () => "";
 
 export interface CreateEventClientProps {
   initialHostDisplayName?: string;
+  requireVerifiedHost?: boolean;
 }
 
 /**
@@ -1341,9 +1342,12 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
   );
 }
 
-export default function CreateEventClient(props: CreateEventClientProps) {
+export default function CreateEventClient({
+  requireVerifiedHost = true,
+  ...props
+}: CreateEventClientProps = {}) {
   return (
-    <RouteGuard redirectTo="/host/new">
+    <RouteGuard redirectTo="/host/new" requireVerifiedHost={requireVerifiedHost}>
       <CreateEventContent {...props} />
     </RouteGuard>
   );

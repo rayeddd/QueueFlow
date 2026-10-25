@@ -9,9 +9,12 @@ import {
   signOut,
   updateProfile,
   linkWithCredential,
+  linkWithPhoneNumber,
   EmailAuthProvider,
   sendEmailVerification,
   type User as FirebaseUser,
+  type ConfirmationResult,
+  type ApplicationVerifier,
 } from "firebase/auth";
 import { getFirebaseClient } from "@/lib/firebase/client";
 
@@ -22,6 +25,8 @@ export interface AuthContextValue {
   isAnonymous: boolean;
   isAuthenticated: boolean;
   emailVerified: boolean;
+  phoneVerified?: boolean;
+  phoneNumber?: string | null;
   signInWithEmail: (email: string, password: string) => Promise<FirebaseUser>;
   registerWithEmail: (
     email: string,
@@ -31,6 +36,14 @@ export interface AuthContextValue {
   signOutUser: () => Promise<void>;
   sendVerificationEmail: () => Promise<void>;
   reloadUser?: () => Promise<FirebaseUser | null>;
+  linkUserPhone?: (
+    phoneNumber: string,
+    appVerifier: ApplicationVerifier
+  ) => Promise<ConfirmationResult>;
+  confirmPhoneOtp?: (
+    confirmationResult: ConfirmationResult,
+    verificationCode: string
+  ) => Promise<FirebaseUser>;
   clearError: () => void;
   ensureAnonymousUser: () => Promise<FirebaseUser>;
 }
@@ -57,8 +70,21 @@ export function formatAuthError(err: unknown): string {
     case "auth/invalid-credential":
       return "Invalid email or password. Please verify your credentials.";
     case "auth/email-already-in-use":
-    case "auth/credential-already-in-use":
       return "This email is already in use by an existing account. Please sign in instead.";
+    case "auth/credential-already-in-use":
+      return "This phone number is already linked to another account. Please use a different number or sign in with that account.";
+    case "auth/invalid-phone-number":
+      return "Please enter a valid phone number in international format (e.g. +15551234567).";
+    case "auth/missing-phone-number":
+      return "Phone number is required.";
+    case "auth/invalid-verification-code":
+      return "Invalid verification code. Please check the 6-digit code and try again.";
+    case "auth/code-expired":
+      return "Verification code has expired. Please request a new code.";
+    case "auth/captcha-check-failed":
+      return "reCAPTCHA verification failed. Please try again.";
+    case "auth/quota-exceeded":
+      return "SMS quota exceeded for today. Please try again later or use test credentials.";
     case "auth/weak-password":
       return "Password must be at least 6 characters long.";
     case "auth/requires-recent-login":
@@ -338,6 +364,15 @@ export function AuthProvider({
       const refreshedUser = auth.currentUser;
 
       if (refreshedUser) {
+        // Force-refresh the ID token so updated claims (e.g. email_verified) are loaded into the token
+        if (typeof refreshedUser.getIdToken === "function") {
+          try {
+            await refreshedUser.getIdToken(true);
+          } catch (tokenErr) {
+            console.warn("Failed to force-refresh ID token after user reload:", tokenErr);
+          }
+        }
+
         // Clone with prototype preserved so that React triggers state updates
         // while preserving all Firebase User prototype methods (e.g. getIdToken, reload)
         const userClone = Object.assign(
@@ -357,6 +392,92 @@ export function AuthProvider({
     }
   }, []);
 
+  const linkUserPhone = useCallback(
+    async (
+      phoneNumber: string,
+      appVerifier: ApplicationVerifier
+    ): Promise<ConfirmationResult> => {
+      setError(null);
+      const trimmedPhone = phoneNumber.trim();
+      if (!trimmedPhone) {
+        const msg = "Please enter your phone number.";
+        setError(msg);
+        throw new Error(msg);
+      }
+
+      const { auth } = getFirebaseClient();
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        const msg = "Cannot link a phone number to an unauthenticated session.";
+        setError(msg);
+        throw new Error(msg);
+      }
+      if (currentUser.isAnonymous) {
+        const msg = "Cannot link a phone number to a guest session.";
+        setError(msg);
+        throw new Error(msg);
+      }
+
+      try {
+        const confirmationResult = await linkWithPhoneNumber(
+          currentUser,
+          trimmedPhone,
+          appVerifier
+        );
+        return confirmationResult;
+      } catch (err: unknown) {
+        const friendlyMsg = formatAuthError(err);
+        setError(friendlyMsg);
+        throw new Error(friendlyMsg);
+      }
+    },
+    []
+  );
+
+  const confirmPhoneOtp = useCallback(
+    async (
+      confirmationResult: ConfirmationResult,
+      verificationCode: string
+    ): Promise<FirebaseUser> => {
+      setError(null);
+      const trimmedCode = verificationCode.trim();
+      if (!trimmedCode) {
+        const msg = "Please enter the 6-digit verification code.";
+        setError(msg);
+        throw new Error(msg);
+      }
+
+      try {
+        const credential = await confirmationResult.confirm(trimmedCode);
+        const updatedUser = credential.user;
+
+        // Force-refresh the ID token to ensure newly linked phone_number claim is populated in token
+        if (typeof updatedUser.getIdToken === "function") {
+          try {
+            await updatedUser.getIdToken(true);
+          } catch (tokenErr) {
+            console.warn("Failed to force-refresh ID token after phone confirmation:", tokenErr);
+            const msg = "Phone verified, but session token refresh failed. Please refresh the page.";
+            setError(msg);
+            throw new Error(msg);
+          }
+        }
+
+        const userClone = Object.assign(
+          Object.create(Object.getPrototypeOf(updatedUser)),
+          updatedUser
+        );
+        setUser(userClone);
+        return userClone;
+      } catch (err: unknown) {
+        const friendlyMsg = formatAuthError(err);
+        setError(friendlyMsg);
+        throw new Error(friendlyMsg);
+      }
+    },
+    []
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -365,11 +486,15 @@ export function AuthProvider({
       isAnonymous: Boolean(user?.isAnonymous),
       isAuthenticated: Boolean(user && !user.isAnonymous),
       emailVerified: Boolean(user?.emailVerified),
+      phoneVerified: Boolean(user?.phoneNumber && user.phoneNumber.trim().length > 0),
+      phoneNumber: user?.phoneNumber ?? null,
       signInWithEmail,
       registerWithEmail,
       signOutUser,
       sendVerificationEmail,
       reloadUser,
+      linkUserPhone,
+      confirmPhoneOtp,
       clearError,
       ensureAnonymousUser,
     }),
@@ -382,6 +507,8 @@ export function AuthProvider({
       signOutUser,
       sendVerificationEmail,
       reloadUser,
+      linkUserPhone,
+      confirmPhoneOtp,
       clearError,
       ensureAnonymousUser,
     ]

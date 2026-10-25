@@ -8,6 +8,13 @@ export interface TRPCContext {
   user: AuthenticatedUser | null;
   req: Request;
   _authorizeEventHost?: typeof authorizeEventHost;
+  _getAuthUserRecord?: (uid: string) => Promise<{
+    emailVerified?: boolean;
+    phoneNumber?: string | null;
+    isAnonymous?: boolean;
+    providerData?: unknown[];
+    email?: string;
+  }>;
 }
 
 /**

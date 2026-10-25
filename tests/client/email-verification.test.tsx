@@ -356,6 +356,7 @@ describe("QueueFlow — Task 4.3: Email Verification (REQ-05)", () => {
 
       expect(decision).toEqual({
         status: "unverified",
+        reason: "email",
         message: "Email verification required. Please verify your email to access this page.",
       });
     });
@@ -464,6 +465,8 @@ describe("QueueFlow — Task 4.3: Email Verification (REQ-05)", () => {
         isAnonymous: false,
         email: "admin-checked@example.com",
         emailVerified: true,
+        phoneNumber: null,
+        phoneVerified: false,
       });
       expect(mockAdminAuth.getUser).toHaveBeenCalledWith("user-admin-check");
     });
@@ -489,6 +492,8 @@ describe("QueueFlow — Task 4.3: Email Verification (REQ-05)", () => {
         isAnonymous: true,
         email: "",
         emailVerified: false,
+        phoneNumber: null,
+        phoneVerified: false,
       });
     });
   });

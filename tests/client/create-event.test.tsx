@@ -30,12 +30,14 @@ vi.mock("next/navigation", () => ({
 // Mock AuthContext
 vi.mock("@/lib/auth/AuthContext", () => ({
   useAuth: () => ({
-    user: { uid: "test-host-uid", displayName: "Test Host", isAnonymous: false },
+    user: { uid: "test-host-uid", displayName: "Test Host", isAnonymous: false, phoneNumber: "+15551234567" },
     loading: false,
     error: null,
     isAnonymous: false,
     isAuthenticated: true,
-    emailVerified: false,
+    emailVerified: true,
+    phoneVerified: true,
+    phoneNumber: "+15551234567",
     signInWithEmail: vi.fn(),
     registerWithEmail: vi.fn(),
     signOutUser: vi.fn(),
@@ -104,12 +106,27 @@ describe("CreateEventClient Component & Mode Selection (Phase 8 Host Integration
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (getFirebaseAdmin as any).mockReturnValue({
       adminFirestore: { collection: mockCollection },
+      adminAuth: {
+        getUser: vi.fn().mockImplementation(async (uid: string) => ({
+          uid,
+          email: "host@example.com",
+          emailVerified: true,
+          phoneNumber: "+15551234567",
+          providerData: [{ providerId: "password" }],
+        })),
+      },
     });
   });
 
   const createCaller = (uid: string = "host-uid-1") =>
     appRouter.createCaller({
-      user: { uid },
+      user: {
+        uid,
+        email: "host@example.com",
+        emailVerified: true,
+        phoneNumber: "+15551234567",
+        isAnonymous: false,
+      },
       req: new Request("http://localhost"),
     });
 

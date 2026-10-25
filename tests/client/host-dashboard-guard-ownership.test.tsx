@@ -5,6 +5,7 @@ import HostDashboardClient, {
   HostDashboardContent,
 } from "@/app/host/[eventId]/HostDashboardClient";
 import { appRouter } from "@/server/trpc/router";
+import { getSessionDateId } from "@/server/queue/sessions";
 import { FakeFirestore, FakeQuery } from "../helpers/fake-firestore";
 import type { AuthContextValue } from "@/lib/auth/AuthContext";
 import type { User as FirebaseUser } from "firebase/auth";
@@ -292,10 +293,11 @@ describe("QueueFlow Phase 4.7 — Stage 4: Host Dashboard Authentication & Owner
   /* -------------------------------------------------------------------------- */
   describe("Server-side host ownership enforcement across all operations", () => {
     beforeEach(() => {
+      const todaySessionId = getSessionDateId(sampleLiveQueueEvent.schedule.timezone);
       db.seed("events/evt-101", sampleLiveQueueEvent);
-      db.seed("events/evt-101/sessions/2026-10-24", {
+      db.seed(`events/evt-101/sessions/${todaySessionId}`, {
         eventId: "evt-101",
-        date: "2026-10-24",
+        date: todaySessionId,
         status: "ACTIVE",
         queueState: {
           nextSequence: 3,
@@ -304,14 +306,14 @@ describe("QueueFlow Phase 4.7 — Stage 4: Host Dashboard Authentication & Owner
         },
       });
       db.seed("events/evt-101/tickets/tkt-called", {
-        sessionId: "2026-10-24",
+        sessionId: todaySessionId,
         status: "CALLED",
         type: "LIVE_QUEUE",
         attendee: { userId: "user-attendee-1", name: "Alice" },
         queueData: { tokenSequence: 1, displayToken: "A1" },
       });
       db.seed("events/evt-101/tickets/tkt-waiting", {
-        sessionId: "2026-10-24",
+        sessionId: todaySessionId,
         status: "WAITING",
         type: "LIVE_QUEUE",
         attendee: { userId: "user-attendee-2", name: "Bob" },

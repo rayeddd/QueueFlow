@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { router, protectedProcedure } from "../trpc";
+import { router, protectedProcedure, verifiedHostProcedure } from "../trpc";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { EVENT_CATEGORY_VALUES } from "@/lib/events/categories";
@@ -122,7 +122,7 @@ export const eventsRouter = router({
    * `protectedProcedure` and ownership (`hostUserId`) is derived from the
    * verified ID token, never from client input.
    */
-  create: protectedProcedure.input(createEventInput).mutation(async ({ ctx, input }) => {
+  create: verifiedHostProcedure.input(createEventInput).mutation(async ({ ctx, input }) => {
     const { adminFirestore } = getFirebaseAdmin();
 
     const eventRef = adminFirestore.collection("events").doc();

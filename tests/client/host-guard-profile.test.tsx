@@ -294,7 +294,7 @@ describe("QueueFlow Phase 4.7 — Stage 3: Host Hub & Create Event Migration", (
       expect(html).not.toContain("Host Display Name");
     });
 
-    it("permits registered users even if email is unverified", () => {
+    it("renders unverified fallback screen when registered host has unverified email or phone", () => {
       mockAuthValue = {
         ...mockAuthValue,
         loading: false,
@@ -306,16 +306,32 @@ describe("QueueFlow Phase 4.7 — Stage 3: Host Hub & Create Event Migration", (
         isAnonymous: false,
         isAuthenticated: true,
         emailVerified: false,
+        phoneVerified: false,
       };
 
       const html = renderToStaticMarkup(<CreateEventClient />);
 
-      expect(html).toContain("Create an Event");
-      expect(html).toContain("Host Display Name");
-      expect(html).toContain("Event Operating Mode");
+      expect(html).toContain("Host Verification Required");
+      expect(html).toContain("Go to Profile &amp; Verify");
+      expect(html).not.toContain("Create an Event");
     });
 
-    it("renders the full event creation form for authenticated registered hosts", () => {
+    it("renders the full event creation form for authenticated registered hosts with verified email and phone", () => {
+      mockAuthValue = {
+        ...mockAuthValue,
+        loading: false,
+        user: {
+          uid: "verified-creator",
+          isAnonymous: false,
+          email: "verified-creator@example.com",
+          phoneNumber: "+15551234567",
+        } as unknown as FirebaseUser,
+        isAnonymous: false,
+        isAuthenticated: true,
+        emailVerified: true,
+        phoneVerified: true,
+      };
+
       const html = renderToStaticMarkup(<CreateEventClient />);
 
       expect(html).toContain("Create an Event");
@@ -415,6 +431,21 @@ describe("QueueFlow Phase 4.7 — Stage 3: Host Hub & Create Event Migration", (
   /* -------------------------------------------------------------------------- */
   describe("CreateEventClient display name prefilling & degradation", () => {
     it("renders with initialHostDisplayName pre-populated into the input", () => {
+      mockAuthValue = {
+        ...mockAuthValue,
+        loading: false,
+        user: {
+          uid: "verified-host-prefill",
+          isAnonymous: false,
+          email: "prefill@example.com",
+          phoneNumber: "+15551234567",
+        } as unknown as FirebaseUser,
+        isAnonymous: false,
+        isAuthenticated: true,
+        emailVerified: true,
+        phoneVerified: true,
+      };
+
       const html = renderToStaticMarkup(
         <CreateEventClient initialHostDisplayName="Authoritative Clinic Host" />
       );

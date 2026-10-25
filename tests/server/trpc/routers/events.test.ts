@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { appRouter } from "@/server/trpc/router";
+import type { AuthenticatedUser } from "@/server/auth/verify-id-token";
 
 vi.mock("@/lib/firebase/admin", () => ({
   getFirebaseAdmin: vi.fn(),
@@ -13,6 +14,8 @@ describe("eventsRouter.create", () => {
   let mockDoc: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let mockCollection: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let mockGetUser: any;
 
   const validInput = {
     hostDisplayName: "Downtown Clinic",
@@ -29,16 +32,36 @@ describe("eventsRouter.create", () => {
     mockSet = vi.fn().mockResolvedValue(undefined);
     mockDoc = vi.fn(() => ({ id: "new-event-123", set: mockSet }));
     mockCollection = vi.fn(() => ({ doc: mockDoc }));
+    mockGetUser = vi.fn(async (uid: string) => ({
+      uid,
+      email: "host@example.com",
+      emailVerified: true,
+      phoneNumber: "+15551234567",
+      providerData: [{ providerId: "password" }],
+    }));
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (getFirebaseAdmin as any).mockReturnValue({
       adminFirestore: { collection: mockCollection },
+      adminAuth: { getUser: mockGetUser },
     });
   });
 
-  const createCaller = (uid: string | null) =>
+  const createCaller = (
+    uid: string | null,
+    overrides?: Partial<AuthenticatedUser>
+  ) =>
     appRouter.createCaller({
-      user: uid ? { uid } : null,
+      user: uid
+        ? {
+            uid,
+            email: "host@example.com",
+            emailVerified: true,
+            phoneNumber: "+15551234567",
+            isAnonymous: false,
+            ...overrides,
+          }
+        : null,
       req: new Request("http://localhost"),
     });
 
@@ -46,6 +69,116 @@ describe("eventsRouter.create", () => {
     const caller = createCaller(null);
 
     await expect(caller.events.create(validInput)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("rejects anonymous callers attempting to create events", async () => {
+    const caller = createCaller("anon-user", { isAnonymous: true });
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Guest sessions cannot perform this action.",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("rejects callers with unverified email according to authoritative Admin Auth", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      uid: "unverified-email-user",
+      email: "host@example.com",
+      emailVerified: false,
+      phoneNumber: "+15551234567",
+      providerData: [{ providerId: "password" }],
+    });
+    const caller = createCaller("unverified-email-user", { emailVerified: false });
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Email verification required. Please verify your email before proceeding.",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("rejects callers with unverified phone number according to authoritative Admin Auth", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      uid: "unverified-phone-user",
+      email: "host@example.com",
+      emailVerified: true,
+      phoneNumber: null,
+      providerData: [{ providerId: "password" }],
+    });
+    const caller = createCaller("unverified-phone-user", { phoneNumber: undefined });
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Phone verification required. Please verify your phone number via SMS OTP before proceeding.",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("rejects creation if token claims phone/email verified but authoritative Admin Auth record is unverified (stale token)", async () => {
+    // Client token presents verified claims:
+    const caller = createCaller("stale-token-user", {
+      emailVerified: true,
+      phoneNumber: "+15551234567",
+    });
+
+    // Authoritative Admin record shows phone was unlinked:
+    mockGetUser.mockResolvedValueOnce({
+      uid: "stale-token-user",
+      email: "host@example.com",
+      emailVerified: true,
+      phoneNumber: null,
+      providerData: [{ providerId: "password" }],
+    });
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Phone verification required. Please verify your phone number via SMS OTP before proceeding.",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+
+    // Authoritative Admin record shows email verification was revoked:
+    mockGetUser.mockResolvedValueOnce({
+      uid: "stale-token-user",
+      email: "host@example.com",
+      emailVerified: false,
+      phoneNumber: "+15551234567",
+      providerData: [{ providerId: "password" }],
+    });
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Email verification required. Please verify your email before proceeding.",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with INTERNAL_SERVER_ERROR when authoritative Admin Auth lookup fails", async () => {
+    mockGetUser.mockRejectedValueOnce(new Error("Firebase Auth service unavailable"));
+    const caller = createCaller("auth-failure-user");
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "An internal authorization error occurred while verifying host status.",
+    });
+    expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  it("rejects callers whose authoritative record is anonymous", async () => {
+    mockGetUser.mockResolvedValueOnce({
+      uid: "authoritative-anon",
+      email: "",
+      emailVerified: false,
+      phoneNumber: null,
+      providerData: [],
+    });
+    const caller = createCaller("authoritative-anon");
+
+    await expect(caller.events.create(validInput)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Guest sessions cannot perform this action.",
+    });
     expect(mockSet).not.toHaveBeenCalled();
   });
 

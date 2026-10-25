@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   User,
@@ -22,7 +22,12 @@ import {
   Calendar,
   RefreshCw,
   Clock,
+  Phone,
+  Smartphone,
+  ShieldCheck,
 } from "lucide-react";
+import { RecaptchaVerifier, type ConfirmationResult, type ApplicationVerifier } from "firebase/auth";
+import { getFirebaseClient } from "@/lib/firebase/client";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { trpc } from "@/lib/trpc/client";
 import { updateProfileSchema, type UserProfile, type UpdateProfileInput } from "@/lib/auth/profile-schema";
@@ -71,6 +76,8 @@ export interface ProfileClientProps {
   initialCooldownSeconds?: number;
   initialVerificationSent?: boolean;
   initialVerificationNotice?: { type: "success" | "info" | "error"; message: string } | null;
+  initialPhoneCooldownSeconds?: number;
+  initialPhoneNotice?: { type: "success" | "info" | "error"; message: string } | null;
 }
 
 export default function ProfileClient({
@@ -82,6 +89,8 @@ export default function ProfileClient({
   initialCooldownSeconds,
   initialVerificationSent,
   initialVerificationNotice,
+  initialPhoneCooldownSeconds,
+  initialPhoneNotice,
 }: ProfileClientProps = {}) {
   const {
     user,
@@ -89,9 +98,13 @@ export default function ProfileClient({
     isAnonymous,
     isAuthenticated,
     emailVerified,
+    phoneVerified,
+    phoneNumber: authPhoneNumber,
     signOutUser,
     sendVerificationEmail,
     reloadUser,
+    linkUserPhone,
+    confirmPhoneOtp,
     error: authError,
   } = useAuth();
 
@@ -105,6 +118,18 @@ export default function ProfileClient({
     message: string;
   } | null>(initialVerificationNotice ?? null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Phone Verification States
+  const [phoneInput, setPhoneInput] = useState(initialProfile?.phoneNumber ?? "");
+  const [otpCode, setOtpCode] = useState("");
+  const [isSendingPhoneOtp, setIsSendingPhoneOtp] = useState(false);
+  const [isConfirmingPhoneOtp, setIsConfirmingPhoneOtp] = useState(false);
+  const [phoneCooldownSeconds, setPhoneCooldownSeconds] = useState(initialPhoneCooldownSeconds ?? 0);
+  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
+  const [phoneNotice, setPhoneNotice] = useState<{
+    type: "success" | "info" | "error";
+    message: string;
+  } | null>(initialPhoneNotice ?? null);
 
   // Authoritative Profile State
   const [profile, setProfile] = useState<UserProfile | null>(initialProfile ?? null);
@@ -189,7 +214,7 @@ export default function ProfileClient({
 
   // Auto-refresh verification status on window focus or visibility change
   useEffect(() => {
-    if (!isAuthenticated || isAnonymous || emailVerified || !reloadUser) return;
+    if (!isAuthenticated || isAnonymous || (emailVerified && phoneVerified) || !reloadUser) return;
 
     const handleFocus = () => {
       if (reloadUser && typeof document !== "undefined" && document.visibilityState === "visible") {
@@ -203,7 +228,74 @@ export default function ProfileClient({
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleFocus);
     };
-  }, [isAuthenticated, isAnonymous, emailVerified, reloadUser]);
+  }, [isAuthenticated, isAnonymous, emailVerified, phoneVerified, reloadUser]);
+
+  // Phone resend cooldown countdown
+  useEffect(() => {
+    if (phoneCooldownSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setPhoneCooldownSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [phoneCooldownSeconds]);
+
+  const isMountedRef = useRef(true);
+
+  // Helper to safely get or create invisible reCAPTCHA verifier
+  const getOrCreateRecaptchaVerifier = (): ApplicationVerifier => {
+    if (typeof window === "undefined") {
+      return { type: "recaptcha", verify: async () => "dummy-token" };
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const w = window as any;
+    if (!w.recaptchaVerifier) {
+      try {
+        const { auth } = getFirebaseClient();
+        const container = document.getElementById("recaptcha-container");
+        if (container) {
+          w.recaptchaVerifier = new RecaptchaVerifier(auth, "recaptcha-container", {
+            size: "invisible",
+          });
+        } else {
+          w.recaptchaVerifier = {
+            type: "recaptcha",
+            verify: async () => "dummy-token",
+          };
+        }
+      } catch {
+        w.recaptchaVerifier = {
+          type: "recaptcha",
+          verify: async () => "dummy-token",
+        };
+      }
+    }
+    return w.recaptchaVerifier;
+  };
+
+  // Helper to cleanly reset/clear reCAPTCHA verifier widget
+  const resetRecaptchaVerifier = () => {
+    if (typeof window !== "undefined") {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const w = window as any;
+      if (w.recaptchaVerifier) {
+        try {
+          if (typeof w.recaptchaVerifier.clear === "function") {
+            w.recaptchaVerifier.clear();
+          }
+        } catch {}
+        w.recaptchaVerifier = null;
+      }
+    }
+  };
+
+  // Clean up reCAPTCHA verifier widget and track mounted state on unmount
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      resetRecaptchaVerifier();
+    };
+  }, []);
 
   const handleSignOut = async () => {
     setActionError(null);
@@ -211,11 +303,14 @@ export default function ProfileClient({
     try {
       await signOutUser();
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       if (err instanceof Error) {
         setActionError(err.message);
       }
     } finally {
-      setIsSigningOut(false);
+      if (isMountedRef.current) {
+        setIsSigningOut(false);
+      }
     }
   };
 
@@ -226,6 +321,7 @@ export default function ProfileClient({
     setIsSendingVerification(true);
     try {
       await sendVerificationEmail();
+      if (!isMountedRef.current) return;
       setVerificationSent(true);
       setCooldownSeconds(60);
       setVerificationNotice({
@@ -233,11 +329,14 @@ export default function ProfileClient({
         message: "Verification email sent! Check your inbox (and spam folder) for the confirmation link.",
       });
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       if (err instanceof Error) {
         setVerificationNotice({ type: "error", message: err.message });
       }
     } finally {
-      setIsSendingVerification(false);
+      if (isMountedRef.current) {
+        setIsSendingVerification(false);
+      }
     }
   };
 
@@ -248,6 +347,7 @@ export default function ProfileClient({
     setIsRefreshingVerification(true);
     try {
       const refreshedUser = reloadUser ? await reloadUser() : null;
+      if (!isMountedRef.current) return;
       if (refreshedUser?.emailVerified) {
         setVerificationNotice({
           type: "success",
@@ -260,11 +360,113 @@ export default function ProfileClient({
         });
       }
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       if (err instanceof Error) {
         setVerificationNotice({ type: "error", message: err.message });
       }
     } finally {
-      setIsRefreshingVerification(false);
+      if (isMountedRef.current) {
+        setIsRefreshingVerification(false);
+      }
+    }
+  };
+
+  const handleSendPhoneOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (phoneCooldownSeconds > 0 || isSendingPhoneOtp) return;
+    setActionError(null);
+    setPhoneNotice(null);
+
+    const trimmedPhone = phoneInput.trim();
+    // Validate E.164: + followed by 7 to 15 digits
+    const e164Regex = /^\+[1-9]\d{6,14}$/;
+    if (!trimmedPhone || !e164Regex.test(trimmedPhone)) {
+      setPhoneNotice({
+        type: "error",
+        message: "Please enter a valid phone number in international E.164 format (e.g. +15551234567).",
+      });
+      return;
+    }
+
+    if (!linkUserPhone) {
+      setPhoneNotice({
+        type: "error",
+        message: "Phone verification is not supported in this environment.",
+      });
+      return;
+    }
+
+    setIsSendingPhoneOtp(true);
+    try {
+      const appVerifier = getOrCreateRecaptchaVerifier();
+      const result = await linkUserPhone(trimmedPhone, appVerifier);
+      if (!isMountedRef.current) return;
+      setConfirmationResult(result);
+      setPhoneCooldownSeconds(60);
+      setPhoneNotice({
+        type: "success",
+        message: `Verification code sent to ${trimmedPhone}! Enter the 6-digit code below.`,
+      });
+    } catch (err: unknown) {
+      // Clear verifier on error so subsequent retry or different number initializes cleanly
+      resetRecaptchaVerifier();
+      if (!isMountedRef.current) return;
+      if (err instanceof Error) {
+        setPhoneNotice({ type: "error", message: err.message });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsSendingPhoneOtp(false);
+      }
+    }
+  };
+
+  const handleConfirmPhoneOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (isConfirmingPhoneOtp || !confirmationResult) return;
+    setActionError(null);
+    setPhoneNotice(null);
+
+    const trimmedCode = otpCode.trim();
+    if (!trimmedCode || !/^\d{6}$/.test(trimmedCode)) {
+      setPhoneNotice({
+        type: "error",
+        message: "Please enter a valid 6-digit verification code.",
+      });
+      return;
+    }
+
+    if (!confirmPhoneOtp) {
+      setPhoneNotice({
+        type: "error",
+        message: "OTP confirmation is not available in this environment.",
+      });
+      return;
+    }
+
+    setIsConfirmingPhoneOtp(true);
+    try {
+      await confirmPhoneOtp(confirmationResult, trimmedCode);
+      if (!isMountedRef.current) return;
+      resetRecaptchaVerifier();
+      setConfirmationResult(null);
+      setOtpCode("");
+      setPhoneNotice({
+        type: "success",
+        message: "Phone number successfully verified and linked to your account!",
+      });
+      if (reloadUser) {
+        await reloadUser();
+      }
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      if (err instanceof Error) {
+        setPhoneNotice({ type: "error", message: err.message });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsConfirmingPhoneOtp(false);
+      }
     }
   };
 
@@ -303,16 +505,20 @@ export default function ProfileClient({
     setIsSaving(true);
     try {
       const updated = await trpc.users.updateProfile.mutate(validationResult.data);
+      if (!isMountedRef.current) return;
       setProfile(updated);
       setEditDisplayName(updated.displayName);
       setEditPhoneNumber(updated.phoneNumber ?? "");
       setIsEditing(false);
       setSaveSuccessMessage("Profile updated successfully.");
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       console.error("Failed to update profile:", err);
       setFormError(err instanceof Error ? err.message : "Failed to save profile changes.");
     } finally {
-      setIsSaving(false);
+      if (isMountedRef.current) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -410,6 +616,19 @@ export default function ProfileClient({
                       }`}
                     >
                       {emailVerified ? "Email Verified" : "Email Unverified"}
+                    </span>
+                  )}
+
+                  {isAuthenticated && (
+                    <span
+                      data-testid="phone-verification-badge"
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        phoneVerified
+                          ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                          : "bg-amber-500/10 text-amber-300 border-amber-500/20"
+                      }`}
+                    >
+                      {phoneVerified ? "Phone Verified" : "Phone Unverified"}
                     </span>
                   )}
                 </div>
@@ -569,6 +788,200 @@ export default function ProfileClient({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Invisible reCAPTCHA container for Phone Auth */}
+          <div id="recaptcha-container" className="hidden" aria-hidden="true" />
+
+          {/* Phone Verification Section (Registered Users) */}
+          {isAuthenticated && !isAnonymous && (
+            <>
+              {/* Phone Notice Feedback */}
+              {phoneNotice && (
+                <div
+                  role="status"
+                  data-testid="phone-verification-notice"
+                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                    phoneNotice.type === "success"
+                      ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                      : phoneNotice.type === "error"
+                      ? "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                      : "bg-amber-500/15 border-amber-500/30 text-amber-200"
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {phoneNotice.type === "success" ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : phoneNotice.type === "error" ? (
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    ) : (
+                      <Info className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <span>{phoneNotice.message}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPhoneNotice(null)}
+                    aria-label="Dismiss phone notice"
+                    className="hover:opacity-80 p-0.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {phoneVerified ? (
+                <div
+                  data-testid="phone-verified-card"
+                  className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-2.5 text-emerald-200">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-emerald-300">
+                        Phone Verified ({authPhoneNumber || user?.phoneNumber || profile?.phoneNumber})
+                      </p>
+                      <p className="text-emerald-200/80 text-[11px] mt-0.5">
+                        Your mobile number is verified via SMS OTP. Account is eligible for host event creation (REQ-05).
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  data-testid="phone-verification-section"
+                  className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex flex-col gap-3 text-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5 text-amber-200">
+                      <Smartphone className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div>
+                        <h3 className="font-bold text-amber-300 text-xs">Phone Verification (Required for Hosts)</h3>
+                        <p className="text-slate-300 text-xs mt-1 leading-relaxed">
+                          Registered hosts must verify a mobile phone number via SMS OTP to create events (REQ-05 / DEC-10).
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Verification Form */}
+                  {!confirmationResult ? (
+                    <form onSubmit={handleSendPhoneOtp} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                      <input
+                        type="tel"
+                        data-testid="phone-verification-input"
+                        value={phoneInput}
+                        onChange={(e) => {
+                          setPhoneInput(e.target.value);
+                          if (phoneNotice) setPhoneNotice(null);
+                        }}
+                        placeholder="+15551234567"
+                        disabled={isSendingPhoneOtp || phoneCooldownSeconds > 0}
+                        className="bg-[#0B0A1A] border border-white/10 focus:border-amber-400 focus:ring-1 focus:ring-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition-all flex-1 min-w-[200px]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isSendingPhoneOtp || phoneCooldownSeconds > 0}
+                        data-testid="send-phone-otp-button"
+                        className="px-3.5 py-2 rounded-xl text-xs font-semibold text-amber-200 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 transition-all shrink-0 flex items-center justify-center gap-1.5 min-h-[36px] disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {isSendingPhoneOtp ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Sending Code...</span>
+                          </>
+                        ) : phoneCooldownSeconds > 0 ? (
+                          <>
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Resend in {phoneCooldownSeconds}s</span>
+                          </>
+                        ) : (
+                          <>
+                            <Phone className="w-3.5 h-3.5" />
+                            <span>Send SMS Code</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleConfirmPhoneOtp} className="flex flex-col gap-2 pt-1">
+                      <p className="text-[11px] text-slate-300">
+                        Enter the 6-digit code sent to <span className="font-semibold text-white">{phoneInput}</span>:
+                      </p>
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          type="text"
+                          data-testid="phone-otp-input"
+                          value={otpCode}
+                          onChange={(e) => {
+                            setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                            if (phoneNotice) setPhoneNotice(null);
+                          }}
+                          maxLength={6}
+                          placeholder="123456"
+                          disabled={isConfirmingPhoneOtp}
+                          className="bg-[#0B0A1A] border border-white/10 focus:border-amber-400 focus:ring-1 focus:ring-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition-all tracking-widest font-mono text-center sm:text-left w-full sm:w-36"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isConfirmingPhoneOtp || otpCode.trim().length !== 6}
+                          data-testid="confirm-phone-otp-button"
+                          className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 transition-all flex items-center justify-center gap-1.5 min-h-[36px] disabled:opacity-50 shadow-md shadow-amber-950/40"
+                        >
+                          {isConfirmingPhoneOtp ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Verifying...</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Verify Code</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            resetRecaptchaVerifier();
+                            setConfirmationResult(null);
+                            setOtpCode("");
+                            setPhoneNotice(null);
+                          }}
+                          disabled={isConfirmingPhoneOtp}
+                          data-testid="cancel-phone-otp-button"
+                          className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white bg-white/5 hover:bg-white/10 transition-colors"
+                        >
+                          Change Number
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Celebratory Banner when phone verified and success notice present */}
+          {isAuthenticated && phoneVerified && phoneNotice?.type === "success" && (
+            <div
+              role="status"
+              data-testid="phone-confirmed-banner"
+              className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs text-emerald-300"
+            >
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{phoneNotice.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhoneNotice(null)}
+                aria-label="Dismiss phone banner"
+                className="text-emerald-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 

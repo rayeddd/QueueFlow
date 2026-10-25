@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { TRPCContext } from "./context";
 import type { AuthenticatedUser } from "@/server/auth/verify-id-token";
 import { authorizeEventHost, AuthorizationError } from "@/server/auth/authorize-host";
+import { getFirebaseAdmin } from "@/lib/firebase/admin";
 
 const t = initTRPC.context<TRPCContext>().create();
 
@@ -57,6 +58,103 @@ const isEmailVerified = t.middleware(({ ctx, next }) => {
 });
 
 export const verifiedProcedure = protectedProcedure.use(isEmailVerified);
+
+/**
+ * Helper to check phone verification inside procedures or mutations.
+ */
+export function requireVerifiedPhone(user: AuthenticatedUser | null): void {
+  if (!user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+  }
+  if (user.isAnonymous) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Guest sessions cannot perform this action." });
+  }
+  if (!user.phoneNumber || user.phoneNumber.trim().length === 0) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Phone verification required. Please verify your phone number via SMS OTP before proceeding.",
+    });
+  }
+}
+
+/**
+ * Helper to check both email and phone verification for host onboarding/creation (REQ-05 / DEC-10).
+ */
+export function requireVerifiedHost(user: AuthenticatedUser | null): void {
+  requireVerifiedEmail(user);
+  requireVerifiedPhone(user);
+}
+
+/**
+ * Middleware ensuring the authenticated user has both a verified email and a verified phone number.
+ * For host event creation, this authoritatively checks the current Firebase Admin Auth user record
+ * using `adminAuth.getUser(ctx.user.uid)` to prevent stale token bypass (SEC-01).
+ */
+const isVerifiedHost = t.middleware(async ({ ctx, next }) => {
+  if (!ctx.user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+  }
+  if (ctx.user.isAnonymous) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Guest sessions cannot perform this action." });
+  }
+
+  // Authoritatively query Firebase Admin Auth to prevent stale token bypass
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let authRecord: any;
+  try {
+    if (ctx._getAuthUserRecord) {
+      authRecord = await ctx._getAuthUserRecord(ctx.user.uid);
+    } else {
+      const { adminAuth } = getFirebaseAdmin();
+      authRecord = await adminAuth.getUser(ctx.user.uid);
+    }
+  } catch (err: unknown) {
+    console.error("Authoritative host verification lookup failed:", err);
+    // Fail closed on unexpected Admin SDK lookup errors without leaking sensitive backend details
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "An internal authorization error occurred while verifying host status.",
+    });
+  }
+
+  // Reject anonymous accounts according to the authoritative record
+  if (
+    !authRecord ||
+    (Array.isArray(authRecord.providerData) &&
+      authRecord.providerData.length === 0 &&
+      !authRecord.email &&
+      !authRecord.phoneNumber)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Guest sessions cannot perform this action.",
+    });
+  }
+
+  // Require email verification from authoritative record
+  if (!authRecord.emailVerified) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Email verification required. Please verify your email before proceeding.",
+    });
+  }
+
+  // Require phone number from authoritative record
+  if (!authRecord.phoneNumber || authRecord.phoneNumber.trim().length === 0) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Phone verification required. Please verify your phone number via SMS OTP before proceeding.",
+    });
+  }
+
+  return next({
+    ctx: {
+      user: ctx.user,
+    },
+  });
+});
+
+export const verifiedHostProcedure = protectedProcedure.use(isVerifiedHost);
 
 /**
  * Middleware ensuring the authenticated user is the host of the event.

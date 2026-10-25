@@ -189,7 +189,7 @@ export const usersRouter = router({
     }),
 
   /**
-   * Authoritatively checks the user's email verification status against Firebase Auth.
+   * Authoritatively checks the user's email and phone verification status against Firebase Auth.
    */
   getVerificationStatus: protectedProcedure.query(async ({ ctx }) => {
     if (ctx.user.isAnonymous) {
@@ -197,25 +197,43 @@ export const usersRouter = router({
         isAnonymous: true,
         emailVerified: false,
         email: "",
+        phoneNumber: null,
+        phoneVerified: false,
       };
     }
 
-    const { adminAuth } = getFirebaseAdmin();
-    let emailVerified = Boolean(ctx.user.emailVerified);
     let email = ctx.user.email ?? "";
+    let emailVerified = false;
+    let phoneNumber: string | null = null;
+    let phoneVerified = false;
 
     try {
-      const userRecord = await adminAuth.getUser(ctx.user.uid);
-      emailVerified = Boolean(userRecord.emailVerified);
-      if (userRecord.email) email = userRecord.email;
+      const userRecord = ctx._getAuthUserRecord
+        ? await ctx._getAuthUserRecord(ctx.user.uid)
+        : await getFirebaseAdmin().adminAuth.getUser(ctx.user.uid);
+
+      if (userRecord) {
+        emailVerified = Boolean(userRecord.emailVerified);
+        if (userRecord.email) email = userRecord.email;
+        if (userRecord.phoneNumber) {
+          phoneNumber = userRecord.phoneNumber;
+          phoneVerified = Boolean(phoneNumber && phoneNumber.trim().length > 0);
+        }
+      }
     } catch (err) {
       console.warn("Could not fetch user record from Firebase Admin:", err);
+      // Fail closed: do not fall back to stale or unverified token claims
+      emailVerified = false;
+      phoneNumber = null;
+      phoneVerified = false;
     }
 
     return {
       isAnonymous: false,
       email,
       emailVerified,
+      phoneNumber,
+      phoneVerified,
     };
   }),
 });

@@ -335,4 +335,78 @@ describe("users router (Phase 4.7 — Stage 1: Profile Schema & Storage)", () =>
       expect(aliceDoc?.displayName).toBe("Alice New Name");
     });
   });
+
+  /* -------------------------------------------------------------------------- */
+  /* 6. Verification Status & Fallback Hardening                                */
+  /* -------------------------------------------------------------------------- */
+  describe("users.getVerificationStatus", () => {
+    it("returns authoritative status from Admin SDK when lookup succeeds", async () => {
+      mockAdminAuth.getUser.mockResolvedValueOnce({
+        uid: "verified-user",
+        email: "verified@example.com",
+        emailVerified: true,
+        phoneNumber: "+15559998888",
+      });
+
+      const caller = createCaller({
+        uid: "verified-user",
+        email: "verified@example.com",
+        isAnonymous: false,
+        emailVerified: false, // Token claims unverified, but Admin Auth is verified
+      });
+
+      const status = await caller.users.getVerificationStatus();
+      expect(status).toEqual({
+        isAnonymous: false,
+        email: "verified@example.com",
+        emailVerified: true,
+        phoneNumber: "+15559998888",
+        phoneVerified: true,
+      });
+    });
+
+    it("fails closed without claiming verification when Admin SDK lookup throws", async () => {
+      // Mock Admin Auth to fail (outage, network partition, or API rejection)
+      mockAdminAuth.getUser.mockRejectedValueOnce(
+        new Error("Firebase Admin SDK connection timeout")
+      );
+
+      // Caller presents a token that claims to be verified
+      const caller = createCaller({
+        uid: "stale-token-user",
+        email: "stale@example.com",
+        isAnonymous: false,
+        emailVerified: true, // Cached token claim
+        phoneNumber: "+15550001111", // Cached token claim
+      });
+
+      const status = await caller.users.getVerificationStatus();
+
+      // Must NOT fall back to the token claims!
+      expect(status).toEqual({
+        isAnonymous: false,
+        email: "stale@example.com",
+        emailVerified: false,
+        phoneNumber: null,
+        phoneVerified: false,
+      });
+    });
+
+    it("returns unverified guest status immediately for anonymous sessions", async () => {
+      const caller = createCaller({
+        uid: "anon-visitor",
+        isAnonymous: true,
+      });
+
+      const status = await caller.users.getVerificationStatus();
+      expect(status).toEqual({
+        isAnonymous: true,
+        emailVerified: false,
+        email: "",
+        phoneNumber: null,
+        phoneVerified: false,
+      });
+      expect(mockAdminAuth.getUser).not.toHaveBeenCalled();
+    });
+  });
 });
