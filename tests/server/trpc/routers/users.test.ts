@@ -409,4 +409,184 @@ describe("users router (Phase 4.7 — Stage 1: Profile Schema & Storage)", () =>
       expect(mockAdminAuth.getUser).not.toHaveBeenCalled();
     });
   });
+
+  /* -------------------------------------------------------------------------- */
+  /* 5. Task 4.6: Real-time unique-username validation & race-condition handling */
+  /* -------------------------------------------------------------------------- */
+  describe("Task 4.6: Username validation, availability, and atomic claims (REQ-04)", () => {
+    describe("checkUsernameAvailability", () => {
+      it("returns available: true for an unreserved, unclaimed valid username", async () => {
+        const caller = createCaller(null); // Public/unauthenticated caller
+        const result = await caller.users.checkUsernameAvailability({ username: "alex_morgan99" });
+        expect(result).toEqual({
+          available: true,
+          normalized: "alex_morgan99",
+          isCurrent: false,
+        });
+      });
+
+      it("rejects invalid formats (too short, too long, invalid characters, leading hyphen)", async () => {
+        const caller = createCaller(null);
+
+        const shortResult = await caller.users.checkUsernameAvailability({ username: "al" });
+        expect(shortResult.available).toBe(false);
+        expect(shortResult.reason).toContain("at least 3 characters");
+
+        const longResult = await caller.users.checkUsernameAvailability({
+          username: "a".repeat(31),
+        });
+        expect(longResult.available).toBe(false);
+        expect(longResult.reason).toContain("not exceed 30 characters");
+
+        const specialResult = await caller.users.checkUsernameAvailability({
+          username: "alex!morgan",
+        });
+        expect(specialResult.available).toBe(false);
+        expect(specialResult.reason).toContain("only contain letters, numbers, underscores, and hyphens");
+
+        const leadingHyphen = await caller.users.checkUsernameAvailability({
+          username: "-alexmorgan",
+        });
+        expect(leadingHyphen.available).toBe(false);
+        expect(leadingHyphen.reason).toContain("cannot start or end with an underscore or hyphen");
+      });
+
+      it("rejects reserved system usernames (e.g. admin, queueflow, root)", async () => {
+        const caller = createCaller(null);
+        const result = await caller.users.checkUsernameAvailability({ username: "QueueFlow" });
+        expect(result.available).toBe(false);
+        expect(result.reason).toContain("reserved and cannot be claimed");
+      });
+
+      it("returns available: false when a username is already taken by another user", async () => {
+        db.seed("usernames/taken_user", { uid: "existing-user-1", createdAt: new Date() });
+        const caller = createCaller({ uid: "caller-user-2", isAnonymous: false });
+        const result = await caller.users.checkUsernameAvailability({ username: "Taken_User" });
+        expect(result.available).toBe(false);
+        expect(result.reason).toBe("This username is already taken.");
+      });
+
+      it("returns available: true with isCurrent: true when the caller already owns the username", async () => {
+        db.seed("usernames/my_own_name", { uid: "user-owner-1", createdAt: new Date() });
+        const caller = createCaller({ uid: "user-owner-1", isAnonymous: false });
+        const result = await caller.users.checkUsernameAvailability({ username: "My_Own_Name" });
+        expect(result).toEqual({
+          available: true,
+          normalized: "my_own_name",
+          isCurrent: true,
+        });
+      });
+    });
+
+    describe("claimUsername", () => {
+      it("rejects anonymous callers with UNAUTHORIZED", async () => {
+        const caller = createCaller({ uid: "anon-guest", isAnonymous: true });
+        await expect(
+          caller.users.claimUsername({ username: "cool_user" })
+        ).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+      });
+
+      it("rejects invalid usernames with validation errors", async () => {
+        const caller = createCaller({ uid: "reg-user-1", isAnonymous: false });
+        await expect(
+          caller.users.claimUsername({ username: "ab" })
+        ).rejects.toThrow();
+      });
+
+      it("successfully claims an available username in a transaction", async () => {
+        const caller = createCaller({ uid: "reg-user-1", isAnonymous: false });
+        const result = await caller.users.claimUsername({ username: "AwesomeHost" });
+
+        expect(result).toEqual({
+          success: true,
+          username: "AwesomeHost",
+          normalized: "awesomehost",
+        });
+
+        const registryDoc = db.getData("usernames/awesomehost");
+        expect(registryDoc?.uid).toBe("reg-user-1");
+
+        const userDoc = db.getData("users/reg-user-1");
+        expect(userDoc?.username).toBe("AwesomeHost");
+        expect(userDoc?.normalizedUsername).toBe("awesomehost");
+      });
+
+      it("frees old username when changing to a new username", async () => {
+        const caller = createCaller({ uid: "reg-user-1", isAnonymous: false });
+        await caller.users.claimUsername({ username: "FirstHandle" });
+        expect(db.getData("usernames/firsthandle")?.uid).toBe("reg-user-1");
+
+        // Change to a new handle
+        await caller.users.claimUsername({ username: "SecondHandle" });
+        expect(db.getData("usernames/firsthandle")).toBeUndefined();
+        expect(db.getData("usernames/secondhandle")?.uid).toBe("reg-user-1");
+        expect(db.getData("users/reg-user-1")?.username).toBe("SecondHandle");
+      });
+
+      it("enforces race-condition safety: two concurrent claims of the same username result in 1 success and 1 failure", async () => {
+        const callerA = createCaller({ uid: "user-alice", isAnonymous: false });
+        const callerB = createCaller({ uid: "user-bob", isAnonymous: false });
+
+        const [resA, resB] = await Promise.allSettled([
+          callerA.users.claimUsername({ username: "UniquePioneer" }),
+          callerB.users.claimUsername({ username: "UniquePioneer" }),
+        ]);
+
+        const successes = [resA, resB].filter((r) => r.status === "fulfilled");
+        const failures = [resA, resB].filter((r) => r.status === "rejected");
+
+        expect(successes).toHaveLength(1);
+        expect(failures).toHaveLength(1);
+
+        const failure = failures[0] as PromiseRejectedResult;
+        expect(failure.reason).toMatchObject({
+          code: "CONFLICT",
+          message: "Username is already taken.",
+        });
+
+        // The winner is stored authoritatively
+        const ownerUid = (successes[0] as PromiseFulfilledResult<{ success: boolean }>).status === "fulfilled"
+          ? db.getData("usernames/uniquepioneer")?.uid
+          : null;
+        expect(["user-alice", "user-bob"]).toContain(ownerUid);
+      });
+    });
+
+    describe("updateProfile integration with username", () => {
+      it("returns username in getProfile and allows setting username via updateProfile", async () => {
+        const caller = createCaller({ uid: "user-profile-test", isAnonymous: false });
+
+        const initialProfile = await caller.users.getProfile();
+        expect(initialProfile.username).toBeFalsy();
+
+        const updated = await caller.users.updateProfile({
+          displayName: "Profile Tester",
+          username: "tester_handle",
+        });
+
+        expect(updated.username).toBe("tester_handle");
+        expect(db.getData("usernames/tester_handle")?.uid).toBe("user-profile-test");
+
+        const refetched = await caller.users.getProfile();
+        expect(refetched.username).toBe("tester_handle");
+      });
+
+      it("allows releasing username by passing username: null in updateProfile", async () => {
+        const caller = createCaller({ uid: "user-release-test", isAnonymous: false });
+
+        await caller.users.claimUsername({ username: "temporary_name" });
+        expect(db.getData("usernames/temporary_name")?.uid).toBe("user-release-test");
+
+        const updated = await caller.users.updateProfile({
+          displayName: "User Release",
+          username: null,
+        });
+
+        expect(updated.username).toBeNull();
+        expect(db.getData("usernames/temporary_name")).toBeUndefined();
+      });
+    });
+  });
 });

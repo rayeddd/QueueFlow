@@ -25,12 +25,14 @@ import {
   Phone,
   Smartphone,
   ShieldCheck,
+  AtSign,
 } from "lucide-react";
 import { RecaptchaVerifier, type ConfirmationResult, type ApplicationVerifier } from "firebase/auth";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { trpc } from "@/lib/trpc/client";
 import { updateProfileSchema, type UserProfile, type UpdateProfileInput } from "@/lib/auth/profile-schema";
+import { validateUsername } from "@/lib/auth/username";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 
@@ -48,11 +50,18 @@ function formatMemberDate(isoString?: string | null): string | null {
 export function validateProfileInput(input: {
   displayName: string;
   phoneNumber?: string | null;
+  username?: string | null;
 }): { success: true; data: UpdateProfileInput } | { success: false; error: string } {
-  const result = updateProfileSchema.safeParse({
+  const payload: UpdateProfileInput = {
     displayName: input.displayName,
     phoneNumber: input.phoneNumber && input.phoneNumber.trim() !== "" ? input.phoneNumber.trim() : null,
-  });
+  };
+
+  if (input.username !== undefined) {
+    payload.username = input.username && input.username.trim() !== "" ? input.username.trim() : null;
+  }
+
+  const result = updateProfileSchema.safeParse(payload);
 
   if (!result.success) {
     return {
@@ -145,6 +154,13 @@ export default function ProfileClient({
   const [isEditing, setIsEditing] = useState(initialIsEditing ?? false);
   const [editDisplayName, setEditDisplayName] = useState(initialProfile?.displayName ?? "");
   const [editPhoneNumber, setEditPhoneNumber] = useState(initialProfile?.phoneNumber ?? "");
+  const [editUsername, setEditUsername] = useState(initialProfile?.username ?? "");
+  const [usernameChecking, setUsernameChecking] = useState(false);
+  const [usernameStatus, setUsernameStatus] = useState<{
+    checked: boolean;
+    available?: boolean;
+    reason?: string;
+  }>({ checked: false });
   const [formError, setFormError] = useState<string | null>(initialFormError ?? null);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -167,6 +183,7 @@ export default function ProfileClient({
           setProfile(initialProfile);
           setEditDisplayName(initialProfile.displayName);
           setEditPhoneNumber(initialProfile.phoneNumber ?? "");
+          setEditUsername(initialProfile.username ?? "");
           setIsLoadingProfile(false);
         }
         return;
@@ -183,6 +200,7 @@ export default function ProfileClient({
           setProfile(data);
           setEditDisplayName(data.displayName);
           setEditPhoneNumber(data.phoneNumber ?? "");
+          setEditUsername(data.username ?? "");
         }
       } catch (err: unknown) {
         if (active) {
@@ -202,6 +220,72 @@ export default function ProfileClient({
       active = false;
     };
   }, [user?.uid, isAuthenticated, isAnonymous, initialProfile]);
+
+  // Debounced real-time username availability check (REQ-04)
+  useEffect(() => {
+    if (!isEditing) return;
+
+    const trimmed = editUsername.trim();
+    if (!trimmed) {
+      const timer = setTimeout(() => {
+        setUsernameChecking(false);
+        setUsernameStatus({ checked: false });
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+
+    // If matches currently claimed username, it is available to the caller
+    if (profile?.username && trimmed.toLowerCase() === profile.username.toLowerCase()) {
+      const timer = setTimeout(() => {
+        setUsernameChecking(false);
+        setUsernameStatus({ checked: true, available: true });
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+
+    let active = true;
+    const handler = setTimeout(async () => {
+      // Client-side format pre-validation
+      const clientValidation = validateUsername(trimmed);
+      if (!clientValidation.valid) {
+        if (!active) return;
+        setUsernameChecking(false);
+        setUsernameStatus({
+          checked: true,
+          available: false,
+          reason: clientValidation.error,
+        });
+        return;
+      }
+
+      if (active) setUsernameChecking(true);
+      try {
+        const res = await trpc.users.checkUsernameAvailability.query({ username: trimmed });
+        if (!active) return;
+        setUsernameStatus({
+          checked: true,
+          available: res.available || res.isCurrent,
+          reason: "reason" in res && typeof res.reason === "string" ? res.reason : undefined,
+        });
+      } catch (err: unknown) {
+        if (!active) return;
+        setUsernameStatus({
+          checked: true,
+          available: false,
+          reason: err instanceof Error ? err.message : "Error checking username.",
+        });
+      } finally {
+        if (active) {
+          setUsernameChecking(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(handler);
+    };
+  }, [editUsername, isEditing, profile?.username]);
 
   // Resend cooldown countdown
   useEffect(() => {
@@ -476,6 +560,7 @@ export default function ProfileClient({
     setSaveSuccessMessage(null);
     setEditDisplayName(profile?.displayName || user?.displayName || "");
     setEditPhoneNumber(profile?.phoneNumber || "");
+    setEditUsername(profile?.username || "");
     setIsEditing(true);
   };
 
@@ -483,6 +568,7 @@ export default function ProfileClient({
     setFormError(null);
     setEditDisplayName(profile?.displayName || user?.displayName || "");
     setEditPhoneNumber(profile?.phoneNumber || "");
+    setEditUsername(profile?.username || "");
     setIsEditing(false);
   };
 
@@ -492,9 +578,22 @@ export default function ProfileClient({
     setProfileError(null);
     setSaveSuccessMessage(null);
 
+    const trimmedUsername = editUsername.trim();
+    if (trimmedUsername && trimmedUsername.toLowerCase() !== (profile?.username || "").toLowerCase()) {
+      if (usernameChecking) {
+        setFormError("Checking username availability, please wait...");
+        return;
+      }
+      if (usernameStatus.checked && !usernameStatus.available) {
+        setFormError(usernameStatus.reason || "Username is unavailable.");
+        return;
+      }
+    }
+
     const validationResult = validateProfileInput({
       displayName: editDisplayName,
       phoneNumber: editPhoneNumber,
+      username: trimmedUsername !== "" ? trimmedUsername : null,
     });
 
     if (!validationResult.success) {
@@ -509,6 +608,7 @@ export default function ProfileClient({
       setProfile(updated);
       setEditDisplayName(updated.displayName);
       setEditPhoneNumber(updated.phoneNumber ?? "");
+      setEditUsername(updated.username ?? "");
       setIsEditing(false);
       setSaveSuccessMessage("Profile updated successfully.");
     } catch (err: unknown) {
@@ -640,6 +740,16 @@ export default function ProfileClient({
                   >
                     <Mail className="w-3.5 h-3.5 text-slate-400" />
                     <span>{profile?.email || user?.email}</span>
+                  </p>
+                )}
+
+                {isAuthenticated && profile?.username && (
+                  <p
+                    data-testid="profile-username-text"
+                    className="text-xs text-cyan-300 font-medium flex items-center gap-1.5"
+                  >
+                    <AtSign className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>@{profile.username}</span>
                   </p>
                 )}
 
@@ -1108,6 +1218,61 @@ export default function ProfileClient({
 
                   <label className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-200">
+                        Username <span className="text-slate-500 font-normal">(Optional, unique)</span>
+                      </span>
+                      {usernameChecking ? (
+                        <span className="flex items-center gap-1 text-[11px] text-cyan-400">
+                          <Loader2 className="w-3 h-3 animate-spin" /> Checking...
+                        </span>
+                      ) : usernameStatus.checked ? (
+                        usernameStatus.available ? (
+                          <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+                            <CheckCircle2 className="w-3 h-3" /> Available
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 text-[11px] text-rose-400 font-medium">
+                            <AlertCircle className="w-3 h-3" /> Unavailable
+                          </span>
+                        )
+                      ) : null}
+                    </div>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <AtSign className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        data-testid="profile-username-input"
+                        value={editUsername}
+                        onChange={(e) => {
+                          setEditUsername(e.target.value);
+                          setUsernameStatus({ checked: false });
+                          if (formError) setFormError(null);
+                        }}
+                        placeholder="alexmorgan"
+                        disabled={isSaving}
+                        className={`w-full bg-[#0B0A1A] border rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-all disabled:opacity-50 ${
+                          !usernameChecking && usernameStatus.checked && !usernameStatus.available
+                            ? "border-rose-500/60 focus:border-rose-400 focus:ring-1 focus:ring-rose-400/30"
+                            : !usernameChecking && usernameStatus.checked && usernameStatus.available
+                            ? "border-emerald-500/60 focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400/30"
+                            : "border-white/10 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400"
+                        }`}
+                      />
+                    </div>
+                    {!usernameChecking && usernameStatus.checked && !usernameStatus.available && usernameStatus.reason && (
+                      <span data-testid="profile-username-error" className="text-[11px] text-rose-400">
+                        {usernameStatus.reason}
+                      </span>
+                    )}
+                    <span className="text-[11px] text-slate-400">
+                      Unique handle for your public profile and event links.
+                    </span>
+                  </label>
+
+                  <label className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-200">Phone Number (Optional)</span>
                     </div>
                     <input
@@ -1185,6 +1350,15 @@ export default function ProfileClient({
                       </span>
                       <span data-testid="profile-display-name-val" className="text-sm font-semibold text-white">
                         {profile?.displayName || user?.displayName || "Not set"}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-1 p-3 rounded-xl bg-white/[0.02] border border-white/5">
+                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                        Username
+                      </span>
+                      <span data-testid="profile-username-val" className="text-sm font-semibold text-cyan-300">
+                        {profile?.username ? `@${profile.username}` : "Not claimed"}
                       </span>
                     </div>
 

@@ -1,8 +1,10 @@
 import "server-only";
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { FieldValue } from "firebase-admin/firestore";
-import { router, protectedProcedure } from "../trpc";
+import { router, publicProcedure, protectedProcedure } from "../trpc";
 import { updateProfileSchema, type UserProfile } from "@/lib/auth/profile-schema";
+import { validateUsername, usernameZodSchema } from "@/lib/auth/username";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 
 /**
@@ -33,6 +35,137 @@ function formatTimestamp(ts: unknown): string | null {
 
 export const usersRouter = router({
   /**
+   * Real-time availability check for a desired username (REQ-04).
+   * Accessible by public callers (e.g. registration screen) without authentication.
+   */
+  checkUsernameAvailability: publicProcedure
+    .input(z.object({ username: z.string() }))
+    .query(async ({ ctx, input }) => {
+      const validation = validateUsername(input.username);
+      if (!validation.valid) {
+        return {
+          available: false,
+          normalized: validation.normalized,
+          reason: validation.error || "Invalid username format.",
+          isCurrent: false,
+        };
+      }
+
+      const { adminFirestore } = getFirebaseAdmin();
+      const usernameRef = adminFirestore.collection("usernames").doc(validation.normalized);
+      const docSnap = await usernameRef.get();
+
+      if (!docSnap.exists) {
+        return {
+          available: true,
+          normalized: validation.normalized,
+          isCurrent: false,
+          reason: undefined,
+        };
+      }
+
+      const data = docSnap.data();
+      const isCurrent = Boolean(ctx.user && data?.uid === ctx.user.uid);
+
+      if (isCurrent) {
+        return {
+          available: true,
+          normalized: validation.normalized,
+          isCurrent: true,
+          reason: undefined,
+        };
+      }
+
+      return {
+        available: false,
+        normalized: validation.normalized,
+        reason: "This username is already taken.",
+        isCurrent: false,
+      };
+    }),
+
+  /**
+   * Concurrency-safe username claim / reservation (REQ-04).
+   * Runs in an atomic Firestore transaction against /usernames/{normalizedUsername}
+   * and synchronizes the claim to /users/{uid}.
+   */
+  claimUsername: protectedProcedure
+    .input(z.object({ username: usernameZodSchema }))
+    .mutation(async ({ ctx, input }) => {
+      if (ctx.user.isAnonymous) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Anonymous users cannot claim a username. Please register or sign in.",
+        });
+      }
+
+      const validation = validateUsername(input.username);
+      if (!validation.valid) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: validation.error || "Invalid username format.",
+        });
+      }
+
+      const { adminFirestore } = getFirebaseAdmin();
+      const targetNormalized = validation.normalized;
+      const trimmedUsername = input.username.trim();
+      const userRef = adminFirestore.collection("users").doc(ctx.user.uid);
+      const targetUsernameRef = adminFirestore.collection("usernames").doc(targetNormalized);
+
+      await adminFirestore.runTransaction(async (tx) => {
+        const usernameSnap = await tx.get(targetUsernameRef);
+        if (usernameSnap.exists) {
+          const ownerUid = usernameSnap.data()?.uid;
+          if (ownerUid !== ctx.user.uid) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Username is already taken.",
+            });
+          }
+        }
+
+        const userSnap = await tx.get(userRef);
+        const existingData = userSnap.data();
+        const currentNormalized = existingData?.normalizedUsername;
+
+        if (currentNormalized && currentNormalized !== targetNormalized) {
+          const oldUsernameRef = adminFirestore.collection("usernames").doc(currentNormalized);
+          tx.delete(oldUsernameRef);
+        }
+
+        tx.set(targetUsernameRef, {
+          uid: ctx.user.uid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+        if (userSnap.exists) {
+          tx.update(userRef, {
+            username: trimmedUsername,
+            normalizedUsername: targetNormalized,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        } else {
+          tx.set(userRef, {
+            displayName: (ctx.user.email ? ctx.user.email.split("@")[0] : null) || "User",
+            email: ctx.user.email || "",
+            phoneNumber: ctx.user.phoneNumber || null,
+            username: trimmedUsername,
+            normalizedUsername: targetNormalized,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+      });
+
+      return {
+        success: true,
+        username: trimmedUsername,
+        normalized: targetNormalized,
+      };
+    }),
+
+  /**
    * Retrieves the authenticated user's profile from Firestore (/users/{userId}).
    * If the document does not exist, auto-initializes it from Firebase Auth.
    * Anonymous sessions are rejected.
@@ -55,6 +188,7 @@ export const usersRouter = router({
       return {
         uid: ctx.user.uid,
         displayName: (data.displayName as string) ?? "",
+        ...(data.username !== undefined ? { username: data.username as string | null } : {}),
         email: (data.email as string) ?? ctx.user.email ?? "",
         phoneNumber: (data.phoneNumber as string | null) ?? null,
         createdAt: formatTimestamp(data.createdAt),
@@ -141,6 +275,66 @@ export const usersRouter = router({
       let email = ctx.user.email ?? "";
       let createdAtIso = nowIso;
       let finalPhoneNumber: string | null = (updatePayload.phoneNumber as string | null) ?? null;
+      let finalUsername: string | null = (docSnap.data()?.username as string | null) ?? null;
+
+      // Handle username update if specified
+      if (input.username !== undefined) {
+        if (input.username === null) {
+          const currentNorm = docSnap.data()?.normalizedUsername;
+          if (currentNorm) {
+            const oldRef = adminFirestore.collection("usernames").doc(currentNorm);
+            await oldRef.delete();
+          }
+          updatePayload.username = null;
+          updatePayload.normalizedUsername = null;
+          finalUsername = null;
+        } else {
+          const validation = validateUsername(input.username);
+          if (!validation.valid) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: validation.error || "Invalid username format.",
+            });
+          }
+          const targetNormalized = validation.normalized;
+          const trimmedUsername = input.username.trim();
+          const targetRef = adminFirestore.collection("usernames").doc(targetNormalized);
+
+          await adminFirestore.runTransaction(async (tx) => {
+            const unameSnap = await tx.get(targetRef);
+            if (unameSnap.exists && unameSnap.data()?.uid !== ctx.user.uid) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "Username is already taken.",
+              });
+            }
+
+            const currentSnap = await tx.get(userRef);
+            const currentNorm = currentSnap.data()?.normalizedUsername;
+            if (currentNorm && currentNorm !== targetNormalized) {
+              const oldRef = adminFirestore.collection("usernames").doc(currentNorm);
+              tx.delete(oldRef);
+            }
+
+            tx.set(targetRef, {
+              uid: ctx.user.uid,
+              createdAt: FieldValue.serverTimestamp(),
+            });
+
+            tx.set(
+              userRef,
+              {
+                ...updatePayload,
+                username: trimmedUsername,
+                normalizedUsername: targetNormalized,
+              },
+              { merge: true }
+            );
+          });
+
+          finalUsername = trimmedUsername;
+        }
+      }
 
       if (!docSnap.exists) {
         // Auto-initialize profile document with update payload
@@ -155,10 +349,12 @@ export const usersRouter = router({
           displayName: trimmedDisplayName,
           email,
           phoneNumber: finalPhoneNumber,
+          username: finalUsername,
+          normalizedUsername: finalUsername ? validateUsername(finalUsername).normalized : null,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
-      } else {
+      } else if (input.username === undefined || input.username === null) {
         const existing = docSnap.data()!;
         email = (existing.email as string) ?? email;
         createdAtIso = formatTimestamp(existing.createdAt) ?? nowIso;
@@ -181,6 +377,7 @@ export const usersRouter = router({
       return {
         uid: ctx.user.uid,
         displayName: trimmedDisplayName,
+        username: finalUsername,
         email,
         phoneNumber: finalPhoneNumber,
         createdAt: createdAtIso,

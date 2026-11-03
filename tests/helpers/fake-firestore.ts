@@ -56,6 +56,10 @@ export class FakeDocRef {
     if (!existing) throw new Error(`NOT_FOUND: ${this.path}`);
     this.db.docs.set(this.path, { data: { ...existing.data, ...data }, version: existing.version + 1 });
   }
+
+  async delete(): Promise<void> {
+    this.db.docs.delete(this.path);
+  }
 }
 
 interface Filter {
@@ -208,7 +212,8 @@ export interface FakeDocSnapshot {
 type PendingWrite =
   | { kind: "create"; ref: FakeDocRef; data: DocData }
   | { kind: "set"; ref: FakeDocRef; data: DocData }
-  | { kind: "update"; ref: FakeDocRef; data: DocData };
+  | { kind: "update"; ref: FakeDocRef; data: DocData }
+  | { kind: "delete"; ref: FakeDocRef };
 
 export class FakeTransaction {
   private reads = new Map<string, number>();
@@ -257,6 +262,11 @@ export class FakeTransaction {
     return this;
   }
 
+  delete(ref: FakeDocRef) {
+    this.writes.push({ kind: "delete", ref });
+    return this;
+  }
+
   /** Returns false when a document read by this transaction changed (caller retries). */
   tryCommit(): boolean {
     for (const [path, version] of this.reads) {
@@ -271,6 +281,10 @@ export class FakeTransaction {
     }
 
     for (const write of this.writes) {
+      if (write.kind === "delete") {
+        this.db.docs.delete(write.ref.path);
+        continue;
+      }
       const existing = this.db.docs.get(write.ref.path);
       const data = write.kind === "update" ? { ...existing!.data, ...write.data } : { ...write.data };
       if (write.kind === "create") this.db.createdPaths.push(write.ref.path);

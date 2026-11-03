@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Mail,
   Lock,
   User,
+  AtSign,
   AlertCircle,
   Loader2,
   Sparkles,
@@ -15,6 +16,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { trpc } from "@/lib/trpc/client";
+import { validateUsername } from "@/lib/auth/username";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 
 export default function AuthClient() {
@@ -37,15 +40,77 @@ export default function AuthClient() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
+  const [usernameChecking, setUsernameChecking] = useState(false);
+  const [usernameStatus, setUsernameStatus] = useState<{
+    checked: boolean;
+    available?: boolean;
+    reason?: string;
+  }>({ checked: false });
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Debounced real-time username availability check (REQ-04)
+  useEffect(() => {
+    if (mode !== "register") return;
+    const trimmed = username.trim();
+    if (!trimmed) {
+      const timer = setTimeout(() => {
+        setUsernameChecking(false);
+        setUsernameStatus({ checked: false });
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+
+    let active = true;
+    const timeoutId = setTimeout(async () => {
+      const validation = validateUsername(trimmed);
+      if (!validation.valid) {
+        if (!active) return;
+        setUsernameChecking(false);
+        setUsernameStatus({
+          checked: true,
+          available: false,
+          reason: validation.error,
+        });
+        return;
+      }
+
+      if (active) setUsernameChecking(true);
+      try {
+        const res = await trpc.users.checkUsernameAvailability.query({ username: trimmed });
+        if (!active) return;
+        setUsernameChecking(false);
+        setUsernameStatus({
+          checked: true,
+          available: res.available,
+          reason: "reason" in res && typeof res.reason === "string" ? res.reason : undefined,
+        });
+      } catch (err: unknown) {
+        if (!active) return;
+        setUsernameChecking(false);
+        setUsernameStatus({
+          checked: true,
+          available: false,
+          reason: err instanceof Error ? err.message : "Failed to verify username availability.",
+        });
+      }
+    }, 300);
+
+    return () => {
+      active = false;
+      clearTimeout(timeoutId);
+    };
+  }, [username, mode]);
 
   const switchMode = (newMode: "signin" | "register") => {
     setMode(newMode);
     setLocalError(null);
     clearError();
     setSuccessMessage(null);
+    setUsernameStatus({ checked: false });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -73,6 +138,23 @@ export default function AuthClient() {
         setLocalError("Passwords do not match. Please verify both entries.");
         return;
       }
+
+      const trimmedUsername = username.trim();
+      if (!trimmedUsername) {
+        setLocalError("Please choose a unique username.");
+        return;
+      }
+
+      const validation = validateUsername(trimmedUsername);
+      if (!validation.valid) {
+        setLocalError(validation.error || "Please enter a valid username.");
+        return;
+      }
+
+      if (usernameStatus.checked && !usernameStatus.available) {
+        setLocalError(usernameStatus.reason || "Username is unavailable.");
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -84,7 +166,18 @@ export default function AuthClient() {
           router.push(redirectTarget);
         }, 600);
       } else {
+        const trimmedUsername = username.trim();
         const result = await registerWithEmail(trimmedEmail, password, displayName);
+
+        // Claim chosen username upon registration
+        if (trimmedUsername) {
+          try {
+            await trpc.users.claimUsername.mutate({ username: trimmedUsername });
+          } catch (claimErr) {
+            console.warn("Could not claim username immediately after registration:", claimErr);
+          }
+        }
+
         const msg = result.linked
           ? "Account created and linked to your guest session! Redirecting..."
           : "Account created successfully! Redirecting...";
@@ -274,6 +367,67 @@ export default function AuthClient() {
                     className="w-full pl-10 pr-4 py-2.5 bg-white/5 border border-white/10 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 transition-all"
                   />
                 </div>
+              </div>
+            )}
+
+            {mode === "register" && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="authUsername"
+                    className="text-xs font-semibold text-slate-300"
+                  >
+                    Desired Username <span className="text-slate-500 font-normal">(Optional, unique)</span>
+                  </label>
+                  {usernameChecking ? (
+                    <span className="flex items-center gap-1 text-[11px] text-cyan-400">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Checking...
+                    </span>
+                  ) : usernameStatus.checked ? (
+                    usernameStatus.available ? (
+                      <span className="flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
+                        <CheckCircle2 className="w-3 h-3" /> Available
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-1 text-[11px] text-rose-400 font-medium">
+                        <AlertCircle className="w-3 h-3" /> Unavailable
+                      </span>
+                    )
+                  ) : null}
+                </div>
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <AtSign className="w-4 h-4" />
+                  </div>
+                  <input
+                    id="authUsername"
+                    type="text"
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      setUsernameStatus({ checked: false });
+                    }}
+                    placeholder="alexmorgan"
+                    disabled={isSubmitting}
+                    autoComplete="username"
+                    data-testid="auth-username-input"
+                    className={`w-full pl-10 pr-4 py-2.5 bg-white/5 border rounded-xl text-sm text-white placeholder-slate-500 focus:outline-none transition-all ${
+                      !usernameChecking && usernameStatus.checked && !usernameStatus.available
+                        ? "border-rose-500/60 focus:border-rose-400 focus:ring-1 focus:ring-rose-400/30"
+                        : !usernameChecking && usernameStatus.checked && usernameStatus.available
+                        ? "border-emerald-500/60 focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400/30"
+                        : "border-white/10 focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30"
+                    }`}
+                  />
+                </div>
+                {!usernameChecking && usernameStatus.checked && !usernameStatus.available && usernameStatus.reason && (
+                  <p
+                    data-testid="username-error-message"
+                    className="text-[11px] text-rose-400 pl-1"
+                  >
+                    {usernameStatus.reason}
+                  </p>
+                )}
               </div>
             )}
 
