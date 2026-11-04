@@ -4,6 +4,7 @@ import { router, protectedProcedure, verifiedHostProcedure } from "../trpc";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { EVENT_CATEGORY_VALUES } from "@/lib/events/categories";
+import { isHostStorageUrl } from "@/lib/events/image-validation";
 import {
   intakeSchemaValidator,
   sanitizeIntakeSchema,
@@ -103,6 +104,13 @@ const createEventInput = z
       .trim()
       .min(1, "Timezone is required")
       .refine(isValidIanaTimezone, "Timezone must be a valid IANA timezone"),
+    coverImageUrl: z
+      .string()
+      .trim()
+      .url("Cover image must be a valid URL")
+      .max(1000)
+      .nullable()
+      .optional(),
     mode: z.enum(["LIVE_QUEUE", "APPOINTMENT"]).default("LIVE_QUEUE"),
     appointmentConfig: appointmentConfigInput.optional(),
     intakeSchema: intakeSchemaValidator.optional().default([]),
@@ -160,6 +168,13 @@ const updateEventInput = z
       .trim()
       .min(1, "Timezone is required")
       .refine(isValidIanaTimezone, "Timezone must be a valid IANA timezone"),
+    coverImageUrl: z
+      .string()
+      .trim()
+      .url("Cover image must be a valid URL")
+      .max(1000)
+      .nullable()
+      .optional(),
     defaultServiceTimeMins: z
       .number()
       .int("Service time must be an integer")
@@ -178,6 +193,13 @@ export const eventsRouter = router({
    * verified ID token, never from client input.
    */
   create: verifiedHostProcedure.input(createEventInput).mutation(async ({ ctx, input }) => {
+    if (input.coverImageUrl && !isHostStorageUrl(input.coverImageUrl, ctx.user.uid)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Cannot reference an event image belonging to another user.",
+      });
+    }
+
     const { adminFirestore } = getFirebaseAdmin();
 
     const eventRef = adminFirestore.collection("events").doc();
@@ -191,6 +213,7 @@ export const eventsRouter = router({
         title: input.title,
         description: input.description,
         category: input.category,
+        coverImageUrl: input.coverImageUrl ?? null,
         status: "ACTIVE",
         supportedModes: ["APPOINTMENT"],
         location: {
@@ -228,6 +251,7 @@ export const eventsRouter = router({
         title: input.title,
         description: input.description,
         category: input.category,
+        coverImageUrl: input.coverImageUrl ?? null,
         status: "ACTIVE",
         supportedModes: ["LIVE_QUEUE"],
         location: {
@@ -278,6 +302,7 @@ export const eventsRouter = router({
         description: (data.description as string) ?? "",
         category: (data.category as string) ?? "OTHER",
         status: (data.status as string) ?? "ACTIVE",
+        coverImageUrl: (data.coverImageUrl as string) ?? null,
         location: (data.location as { placeName?: string; address?: string; lat?: number; lng?: number }) ?? { placeName: "Unspecified" },
         supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
         defaultQueueConfig: (data.defaultQueueConfig as { tokenPrefix?: string; defaultServiceTimeMins?: number }) ?? {
@@ -335,6 +360,7 @@ export const eventsRouter = router({
         description: (data.description as string) ?? "",
         category: (data.category as string) ?? "OTHER",
         status: (data.status as string) ?? "ACTIVE",
+        coverImageUrl: (data.coverImageUrl as string) ?? null,
         supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
         location: (data.location as { placeName?: string; address?: string; lat?: number; lng?: number }) ?? {
           placeName: "",
@@ -385,6 +411,13 @@ export const eventsRouter = router({
         });
       }
 
+      if (input.coverImageUrl && !isHostStorageUrl(input.coverImageUrl, ctx.user.uid)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Cannot reference an event image belonging to another user.",
+        });
+      }
+
       const supportedModes: string[] = Array.isArray(existing.supportedModes)
         ? existing.supportedModes
         : ["LIVE_QUEUE"];
@@ -418,6 +451,10 @@ export const eventsRouter = router({
         },
         updatedAt: FieldValue.serverTimestamp(),
       };
+
+      if (input.coverImageUrl !== undefined) {
+        updateData.coverImageUrl = input.coverImageUrl ?? null;
+      }
 
       if (isAppointmentMode && input.appointmentConfig) {
         updateData.defaultApptConfig = {

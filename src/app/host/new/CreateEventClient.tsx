@@ -48,6 +48,8 @@ import {
   sanitizeIntakeSchema,
 } from "@/lib/events/intake";
 import { LocationPickerMap, type Coordinates } from "@/components/maps/LocationPickerMap";
+import { EventImageUploader } from "@/components/events/EventImageUploader";
+import { deleteEventImage } from "@/lib/storage/event-images";
 
 /**
  * Creates a blank new draft intake question with a stable unique ID.
@@ -300,6 +302,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<string>(EVENT_CATEGORIES[0].value);
+  const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
   const [placeName, setPlaceName] = useState("");
   const [address, setAddress] = useState("");
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
@@ -516,6 +519,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
                 allowRescheduling,
               },
               intakeSchema: sanitizedIntake,
+              ...(coverImageUrl ? { coverImageUrl } : {}),
             }
           : {
               hostDisplayName: hostDisplayName.trim(),
@@ -530,6 +534,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
               timezone,
               mode: "LIVE_QUEUE" as const,
               intakeSchema: sanitizedIntake,
+              ...(coverImageUrl ? { coverImageUrl } : {}),
             };
 
       const result = await trpc.events.create.mutate(payload);
@@ -666,6 +671,24 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-slate-300 ml-1">
+                Cover Image <span className="text-slate-500 text-xs font-normal">(Optional)</span>
+              </label>
+              <EventImageUploader
+                userId={user?.uid ?? ""}
+                value={coverImageUrl}
+                onChange={setCoverImageUrl}
+                disabled={isSubmitting || !user?.uid}
+                onImageReplaced={(oldUrl) => {
+                  deleteEventImage(oldUrl);
+                }}
+                onImageRemoved={(removedUrl) => {
+                  deleteEventImage(removedUrl);
+                }}
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">

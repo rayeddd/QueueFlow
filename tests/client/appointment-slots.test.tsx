@@ -16,6 +16,8 @@ import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlot
 describe("Phase 8.1: Datepicker and Available-Slot Selection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
   });
 
   afterEach(() => {

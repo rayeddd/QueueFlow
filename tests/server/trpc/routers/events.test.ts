@@ -930,6 +930,40 @@ describe("eventsRouter.create", () => {
     });
   });
 
+  describe("Task 5.5: Cloud Storage Cover Image Validation & Persistence", () => {
+    it("persists valid coverImageUrl under host's storage directory in events.create", async () => {
+      const caller = createCaller("host-uid-1");
+      const coverUrl =
+        "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fhost-uid-1%2Fbanner.jpg?alt=media";
+
+      await caller.events.create({
+        ...validInput,
+        coverImageUrl: coverUrl,
+      });
+
+      expect(mockSet).toHaveBeenCalledTimes(1);
+      const written = mockSet.mock.calls[0][0];
+      expect(written.coverImageUrl).toBe(coverUrl);
+    });
+
+    it("rejects coverImageUrl pointing to another user's storage path with FORBIDDEN in events.create", async () => {
+      const caller = createCaller("host-uid-1");
+      const victimCoverUrl =
+        "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fvictim-host-uid%2Fbanner.jpg?alt=media";
+
+      await expect(
+        caller.events.create({
+          ...validInput,
+          coverImageUrl: victimCoverUrl,
+        })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("Cannot reference an event image"),
+      });
+      expect(mockSet).not.toHaveBeenCalled();
+    });
+  });
+
   /* -------------------------------------------------------------------------- */
   /* Task 5.1: eventsRouter.getForEdit                                          */
   /* -------------------------------------------------------------------------- */
@@ -1004,6 +1038,30 @@ describe("eventsRouter.create", () => {
         defaultQueueConfig: { tokenPrefix: "D", defaultServiceTimeMins: 15 },
       });
       expect(result.intakeSchema).toHaveLength(1);
+    });
+
+    it("returns coverImageUrl when populated on the event document", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "host-user-1",
+          title: "Existing Event",
+          coverImageUrl:
+            "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fhost-user-1%2Fbanner.jpg?alt=media",
+          supportedModes: ["LIVE_QUEUE"],
+          intakeSchema: [],
+          status: "ACTIVE",
+          location: { placeName: "Suite 101" },
+          timezone: "UTC",
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+      const event = await caller.events.getForEdit({ eventId: "evt-123" });
+      expect(event.coverImageUrl).toBe(
+        "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fhost-user-1%2Fbanner.jpg?alt=media"
+      );
     });
   });
 
@@ -1218,6 +1276,105 @@ describe("eventsRouter.create", () => {
             allowRescheduling: true,
           },
           updatedAt: expect.anything(),
+        })
+      );
+    });
+
+    it("updates coverImageUrl when pointing to caller's storage directory", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "host-user-1",
+          title: "Existing Event",
+          supportedModes: ["LIVE_QUEUE"],
+          intakeSchema: [],
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+      const coverUrl =
+        "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fhost-user-1%2Fnew-banner.jpg?alt=media";
+
+      await caller.events.update({
+        eventId: "evt-123",
+        title: "Existing Event",
+        description: "Updated description",
+        category: "CLINIC",
+        location: { placeName: "Updated Place" },
+        timezone: "UTC",
+        coverImageUrl: coverUrl,
+      });
+
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          coverImageUrl: coverUrl,
+        })
+      );
+    });
+
+    it("rejects coverImageUrl update pointing to another host's directory with FORBIDDEN", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "host-user-1",
+          title: "Existing Event",
+          supportedModes: ["LIVE_QUEUE"],
+          intakeSchema: [],
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+      const maliciousUrl =
+        "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fother-host%2Fstolen.jpg?alt=media";
+
+      await expect(
+        caller.events.update({
+          eventId: "evt-123",
+          title: "Existing Event",
+          description: "Updated description",
+          category: "CLINIC",
+          location: { placeName: "Updated Place" },
+          timezone: "UTC",
+          coverImageUrl: maliciousUrl,
+        })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("Cannot reference an event image"),
+      });
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("allows clearing coverImageUrl to null on update", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "host-user-1",
+          title: "Existing Event",
+          coverImageUrl:
+            "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fhost-user-1%2Fold.jpg?alt=media",
+          supportedModes: ["LIVE_QUEUE"],
+          intakeSchema: [],
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+
+      await caller.events.update({
+        eventId: "evt-123",
+        title: "Existing Event",
+        description: "Updated description",
+        category: "CLINIC",
+        location: { placeName: "Updated Place" },
+        timezone: "UTC",
+        coverImageUrl: null,
+      });
+
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          coverImageUrl: null,
         })
       );
     });

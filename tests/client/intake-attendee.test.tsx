@@ -48,6 +48,8 @@ describe("Phase 5.3 Stage 4: Attendee Intake Form UI & Integrations", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00Z"));
     db = new FakeFirestore();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (getFirebaseAdmin as any).mockReturnValue({
@@ -408,7 +410,6 @@ describe("Phase 5.3 Stage 4: Attendee Intake Form UI & Integrations", () => {
     });
 
     it("3. passes intakeResponses to tickets.bookAppointment mutation and stores snapshot", async () => {
-      vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-10-22T10:00:00Z"));
 
       const caller = createCaller("attendee-uid-2");
@@ -456,7 +457,6 @@ describe("Phase 5.3 Stage 4: Attendee Intake Form UI & Integrations", () => {
     });
 
     it("4. rejects invalid intake answers in tickets.bookAppointment on the server", async () => {
-      vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-10-22T10:00:00Z"));
 
       const caller = createCaller("attendee-uid-2");

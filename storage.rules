@@ -1,0 +1,30 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Event cover banners and media: /events/{userId}/{fileName}
+    match /events/{userId}/{fileName} {
+      // Public read access so visitors and attendees can view event banners
+      allow read: if true;
+
+      // Only authenticated, non-anonymous hosts who own this storage path can upload or update
+      // Enforce max 5MB size limit and image content type validation (REQ-13)
+      allow create, update: if request.auth != null
+                            && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                            && request.auth.uid == userId
+                            && request.resource != null
+                            && request.resource.size <= 5 * 1024 * 1024
+                            && request.resource.contentType.matches('image/(jpeg|jpg|png|webp|gif)');
+
+      // Only the authenticated, non-anonymous host who owns this storage path can delete their images
+      allow delete: if request.auth != null
+                    && request.auth.token.firebase.sign_in_provider != 'anonymous'
+                    && request.auth.uid == userId;
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

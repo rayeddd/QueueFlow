@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
@@ -20,10 +20,13 @@ import {
   Check,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { RouteGuard } from "@/components/auth/RouteGuard";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { EVENT_CATEGORIES, type EventCategory } from "@/lib/events/categories";
 import { LocationPickerMap, type Coordinates } from "@/components/maps/LocationPickerMap";
+import { EventImageUploader } from "@/components/events/EventImageUploader";
+import { deleteEventImage } from "@/lib/storage/event-images";
 
 export const COMMON_TIMEZONES = [
   "UTC",
@@ -58,6 +61,7 @@ export interface EditableEventData {
   title: string;
   description: string;
   category: string;
+  coverImageUrl?: string | null;
   status: string;
   supportedModes: string[];
   location: { placeName?: string; address?: string; lat?: number; lng?: number };
@@ -93,6 +97,7 @@ export function EditEventContent({
   const params = useParams<{ eventId: string }>();
   const eventId = propEventId ?? params?.eventId;
 
+  const { user } = useAuth();
   const [isLoading, setIsLoading] = useState(!initialEventData);
   const [isUnauthorized, setIsUnauthorized] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -103,6 +108,24 @@ export function EditEventContent({
   const [category, setCategory] = useState<EventCategory>(
     (initialEventData?.category as EventCategory) ?? "CLINIC"
   );
+  const [coverImageUrl, setCoverImageUrl] = useState<string | null>(
+    initialEventData?.coverImageUrl ?? null
+  );
+  const initialCoverImageUrlRef = useRef<string | null>(
+    initialEventData?.coverImageUrl ?? null
+  );
+
+  const handleImageReplaced = (oldUrl: string) => {
+    if (oldUrl !== initialCoverImageUrlRef.current) {
+      deleteEventImage(oldUrl);
+    }
+  };
+
+  const handleImageRemoved = (removedUrl: string) => {
+    if (removedUrl !== initialCoverImageUrlRef.current) {
+      deleteEventImage(removedUrl);
+    }
+  };
   const [placeName, setPlaceName] = useState(initialEventData?.location?.placeName ?? "");
   const [address, setAddress] = useState(initialEventData?.location?.address ?? "");
   const [coordinates, setCoordinates] = useState<Coordinates | null>(
@@ -170,6 +193,8 @@ export function EditEventContent({
         setTitle(data.title);
         setDescription(data.description);
         setCategory((data.category as EventCategory) || "OTHER");
+        setCoverImageUrl(data.coverImageUrl ?? null);
+        initialCoverImageUrlRef.current = data.coverImageUrl ?? null;
         setPlaceName(data.location?.placeName || "");
         setAddress(data.location?.address || "");
         if (typeof data.location?.lat === "number" && typeof data.location?.lng === "number") {
@@ -275,6 +300,7 @@ export function EditEventContent({
         title: title.trim(),
         description: description.trim(),
         category,
+        coverImageUrl: coverImageUrl ?? null,
         location: {
           placeName: placeName.trim(),
           ...(address.trim() ? { address: address.trim() } : {}),
@@ -298,6 +324,12 @@ export function EditEventContent({
               defaultServiceTimeMins,
             }),
       });
+
+      // If the cover image changed from the initial persisted image, delete the old persisted image
+      if (initialCoverImageUrlRef.current && initialCoverImageUrlRef.current !== coverImageUrl) {
+        deleteEventImage(initialCoverImageUrlRef.current);
+        initialCoverImageUrlRef.current = coverImageUrl;
+      }
 
       setSuccessMessage("Event details updated successfully!");
     } catch (err: unknown) {
@@ -501,6 +533,21 @@ export function EditEventContent({
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* Cover Image */}
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-semibold text-slate-300">
+                Cover Image <span className="text-slate-500 font-normal">(Optional)</span>
+              </label>
+              <EventImageUploader
+                userId={user?.uid ?? initialEventData?.hostUserId ?? ""}
+                value={coverImageUrl}
+                onChange={setCoverImageUrl}
+                disabled={isSubmitting}
+                onImageReplaced={handleImageReplaced}
+                onImageRemoved={handleImageRemoved}
+              />
             </div>
 
             {/* Description */}
