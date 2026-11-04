@@ -22,6 +22,7 @@ import {
   Globe,
   ArrowRight,
   ClipboardList,
+  Pause,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
@@ -146,6 +147,7 @@ export function TicketView({
 
   // Authoritative status resolution
   const isAppointment = ticket?.type === "APPOINTMENT";
+  const isLiveQueue = !isAppointment;
   const apptTimezoneDetails =
     isAppointment && ticket?.apptData ? getTicketTimezoneDetails(ticket.apptData) : null;
   const status = ticket?.status;
@@ -350,6 +352,78 @@ export function TicketView({
               </div>
               <p className="text-xs text-slate-200 mt-0.5">
                 Please be ready near the service point. You will be called shortly.
+              </p>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Session PAUSED Alert Banner */}
+        {isLiveQueue && (isWaiting || isNext) && session?.status === "PAUSED" && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            role="status"
+            aria-live="polite"
+            data-testid="ticket-session-paused-banner"
+            className="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/30 shadow-lg shadow-amber-950/20 text-left flex items-start gap-3.5"
+          >
+            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
+              <Pause className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                Queue Temporarily Paused
+              </div>
+              <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
+                The host has temporarily paused ticket calling. Your place in line is preserved, and ticket calling will resume shortly.
+              </p>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Session ENDED Alert Banner */}
+        {isLiveQueue && (isWaiting || isNext) && session?.status === "ENDED" && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            role="status"
+            aria-live="polite"
+            data-testid="ticket-session-ended-banner"
+            className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/30 shadow-lg shadow-rose-950/20 text-left flex items-start gap-3.5"
+          >
+            <div className="w-9 h-9 rounded-xl bg-rose-500/20 text-rose-300 flex items-center justify-center shrink-0">
+              <Clock className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                Queue Ended for Today
+              </div>
+              <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
+                Today&apos;s queue session has ended. Calling for today has closed.
+              </p>
+            </div>
+          </motion.div>
+        )}
+
+        {/* Session SCHEDULED Alert Banner */}
+        {isLiveQueue && (isWaiting || isNext) && (session?.status === "SCHEDULED" || !session) && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            role="status"
+            aria-live="polite"
+            data-testid="ticket-session-scheduled-banner"
+            className="p-4 rounded-2xl bg-slate-800/80 border border-white/10 shadow-lg text-left flex items-start gap-3.5"
+          >
+            <div className="w-9 h-9 rounded-xl bg-slate-700/50 text-slate-300 flex items-center justify-center shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                Queue Opening Soon
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
+                The host has not opened calling for this session yet. Your ticket is registered and you will be called once the queue begins.
               </p>
             </div>
           </motion.div>

@@ -26,6 +26,8 @@ import {
   RotateCcw,
   ClipboardList,
   Pencil,
+  Pause,
+  Square,
 } from "lucide-react";
 import Link from "next/link";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
@@ -74,12 +76,15 @@ export interface HostDashboardContentProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   initialEventData?: any;
   initialIsHost?: boolean;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  initialSessionData?: any;
 }
 
 export function HostDashboardContent({
   eventId: propEventId,
   initialEventData,
   initialIsHost,
+  initialSessionData,
 }: HostDashboardContentProps) {
   const params = useParams<{ eventId: string }>();
   const eventId = propEventId ?? params?.eventId;
@@ -90,7 +95,7 @@ export function HostDashboardContent({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [eventData, setEventData] = useState<any>(initialEventData ?? null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const [sessionData, setSessionData] = useState<any>(null);
+  const [sessionData, setSessionData] = useState<any>(initialSessionData ?? null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [waitingTickets, setWaitingTickets] = useState<any[]>([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,6 +113,8 @@ export function HostDashboardContent({
   const [resolvingAction, setResolvingAction] = useState<string | null>(null);
   const [cancellingTicketId, setCancellingTicketId] = useState<string | null>(null);
   const [expandedIntakeTicketId, setExpandedIntakeTicketId] = useState<string | null>(null);
+  const [sessionActionLoading, setSessionActionLoading] = useState<string | null>(null);
+  const [showEndSessionModal, setShowEndSessionModal] = useState<boolean>(false);
 
   const toggleIntakeExpand = (ticketId: string) => {
     setExpandedIntakeTicketId((prev) => (prev === ticketId ? null : ticketId));
@@ -339,6 +346,63 @@ export function HostDashboardContent({
   /* -------------------------------------------------------------------------- */
   /* Live Queue Actions                                                         */
   /* -------------------------------------------------------------------------- */
+  const handleStartSession = async () => {
+    if (!eventId || sessionActionLoading) return;
+    setSessionActionLoading("start");
+    setError(null);
+    try {
+      await trpc.tickets.startSession.mutate({ eventId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to start queue session.");
+    } finally {
+      setSessionActionLoading(null);
+    }
+  };
+
+  const handlePauseSession = async () => {
+    if (!eventId || sessionActionLoading) return;
+    setSessionActionLoading("pause");
+    setError(null);
+    try {
+      await trpc.tickets.pauseSession.mutate({ eventId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to pause queue.");
+    } finally {
+      setSessionActionLoading(null);
+    }
+  };
+
+  const handleResumeSession = async () => {
+    if (!eventId || sessionActionLoading) return;
+    setSessionActionLoading("resume");
+    setError(null);
+    try {
+      await trpc.tickets.resumeSession.mutate({ eventId });
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to resume queue.");
+    } finally {
+      setSessionActionLoading(null);
+    }
+  };
+
+  const handleEndSession = async () => {
+    if (!eventId || sessionActionLoading) return;
+    setSessionActionLoading("end");
+    setError(null);
+    try {
+      await trpc.tickets.endSession.mutate({ eventId });
+      setShowEndSessionModal(false);
+    } catch (err: unknown) {
+      console.error(err);
+      setError(err instanceof Error ? err.message : "Failed to end queue session.");
+    } finally {
+      setSessionActionLoading(null);
+    }
+  };
+
   const handleCallNext = async () => {
     if (!eventId || callingNext) return;
     setCallingNext(true);
@@ -992,22 +1056,126 @@ export function HostDashboardContent({
           </div>
         </div>
 
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-white mb-2">{eventData?.title}</h1>
-          <div className="flex items-center gap-3 text-sm">
-            <span
-              className={`px-2 py-1 rounded-md font-medium ${
-                sessionData?.status === "ACTIVE"
-                  ? "bg-emerald-500/10 text-emerald-400"
-                  : "bg-slate-800 text-slate-400"
-              }`}
-            >
-              Session {sessionData?.status || "INACTIVE"}
-            </span>
-            <span className="text-slate-500">•</span>
-            <span className="text-slate-400">{sessionData?.date || "No session date"}</span>
+        <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4 bg-[#131127]/80 backdrop-blur-xl border border-white/10 rounded-2xl p-4 sm:p-5">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold text-white mb-2">{eventData?.title}</h1>
+            <div className="flex items-center gap-3 text-sm">
+              <span
+                data-testid="session-status-badge"
+                className={`px-2.5 py-1 rounded-md font-medium text-xs uppercase tracking-wider flex items-center gap-1.5 ${
+                  sessionData?.status === "ACTIVE"
+                    ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                    : sessionData?.status === "PAUSED"
+                    ? "bg-amber-500/10 text-amber-400 border border-amber-500/30"
+                    : sessionData?.status === "ENDED"
+                    ? "bg-rose-500/10 text-rose-400 border border-rose-500/30"
+                    : "bg-slate-800 text-slate-400 border border-white/5"
+                }`}
+              >
+                {sessionData?.status === "ACTIVE" && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                )}
+                {sessionData?.status === "PAUSED" && (
+                  <span className="w-2 h-2 rounded-full bg-amber-400" />
+                )}
+                Session {sessionData?.status || "INACTIVE"}
+              </span>
+              <span className="text-slate-500">•</span>
+              <span className="text-slate-400">{sessionData?.date || "No session date"}</span>
+            </div>
+          </div>
+
+          {/* Session Control Actions */}
+          <div className="flex items-center gap-2.5 flex-wrap">
+            {(!sessionData || sessionData.status === "SCHEDULED") && (
+              <button
+                type="button"
+                data-testid="start-session-button"
+                onClick={handleStartSession}
+                disabled={sessionActionLoading !== null}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-gradient-to-r from-cyan-500 to-indigo-600 text-white hover:opacity-95 shadow-lg shadow-cyan-500/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                <span>{sessionActionLoading === "start" ? "Starting..." : "Start Queue Session"}</span>
+              </button>
+            )}
+
+            {sessionData?.status === "ACTIVE" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="pause-session-button"
+                  onClick={handlePauseSession}
+                  disabled={sessionActionLoading !== null}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all"
+                >
+                  <Pause className="w-4 h-4" />
+                  <span>{sessionActionLoading === "pause" ? "Pausing..." : "Pause Queue"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-end-session-modal-button"
+                  onClick={() => setShowEndSessionModal(true)}
+                  disabled={sessionActionLoading !== null}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all"
+                >
+                  <Square className="w-4 h-4" />
+                  <span>End Session</span>
+                </button>
+              </>
+            )}
+
+            {sessionData?.status === "PAUSED" && (
+              <>
+                <button
+                  type="button"
+                  data-testid="resume-session-button"
+                  onClick={handleResumeSession}
+                  disabled={sessionActionLoading !== null}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-gradient-to-r from-cyan-500 to-indigo-600 text-white hover:opacity-95 shadow-lg shadow-cyan-500/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  <span>{sessionActionLoading === "resume" ? "Resuming..." : "Resume Queue"}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-end-session-modal-button"
+                  onClick={() => setShowEndSessionModal(true)}
+                  disabled={sessionActionLoading !== null}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-all"
+                >
+                  <Square className="w-4 h-4" />
+                  <span>End Session</span>
+                </button>
+              </>
+            )}
+
+            {sessionData?.status === "ENDED" && (
+              <span
+                data-testid="session-ended-notice"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 border border-white/5 flex items-center gap-1.5"
+              >
+                <Clock className="w-3.5 h-3.5 text-slate-500" />
+                Session Ended for Today
+              </span>
+            )}
           </div>
         </div>
+
+        {sessionData?.status === "PAUSED" && (
+          <div
+            data-testid="host-queue-paused-banner"
+            className="mb-8 p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-3 text-amber-300 text-sm"
+          >
+            <Pause className="w-5 h-5 shrink-0 text-amber-400" />
+            <div>
+              <div className="font-semibold">Queue Calling Paused</div>
+              <div className="text-xs text-amber-400/80">
+                Ticket calling is suspended and attendees cannot join. Existing waiting tickets preserve their positions.
+              </div>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="mb-8 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-400 text-sm">
@@ -1329,6 +1497,53 @@ export function HostDashboardContent({
           </div>
         </div>
       </div>
+
+      {/* End Session Confirmation Modal */}
+      {showEndSessionModal && (
+        <div
+          data-testid="end-session-modal"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+        >
+          <div className="bg-[#131127] border border-white/10 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4">
+              <Square className="w-6 h-6" />
+            </div>
+            <h3 className="text-xl font-bold text-white mb-2">End Queue Session?</h3>
+            <p className="text-sm text-slate-400 mb-4 leading-relaxed">
+              Ending today&apos;s session is irreversible. Once ended, no further attendees can join and no further tickets can be called today.
+            </p>
+            {waitingTickets.length > 0 && (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300 text-xs mb-6">
+                <strong>Notice:</strong> There {waitingTickets.length === 1 ? "is" : "are"} still{" "}
+                <span className="font-semibold underline">{waitingTickets.length}</span> attendee
+                {waitingTickets.length === 1 ? "" : "s"} waiting in the queue.
+              </div>
+            )}
+            <div className="flex items-center gap-3 justify-end">
+              <button
+                type="button"
+                data-testid="cancel-end-session-button"
+                onClick={() => setShowEndSessionModal(false)}
+                disabled={sessionActionLoading !== null}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-white/5 transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-end-session-button"
+                onClick={handleEndSession}
+                disabled={sessionActionLoading !== null}
+                className="min-h-[44px] px-5 py-2 rounded-xl text-sm font-bold bg-rose-500 hover:bg-rose-600 text-white shadow-lg shadow-rose-500/25 active:scale-95 disabled:opacity-50 transition-all flex items-center gap-2"
+              >
+                {sessionActionLoading === "end" ? "Ending..." : "End Session"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

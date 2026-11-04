@@ -402,6 +402,11 @@ export const ticketsRouter = router({
             sessionId
           ));
         } else {
+          const hours = checkOperatingHours(eventData.schedule, now);
+          if (!hours.open) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: OUTSIDE_HOURS_MESSAGE });
+          }
+
           sessionRef = eventRef.collection("sessions").doc(sessionId);
           const sessionSnap = await transaction.get(sessionRef);
 
@@ -733,6 +738,309 @@ export const ticketsRouter = router({
           attendeeName: name.trim(),
           alreadyBooked: false,
         };
+      });
+    }),
+
+  startSession: hostProcedure
+    .input(z.object({ eventId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (eventData.status !== "ACTIVE") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Event is not active" });
+        }
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("LIVE_QUEUE") ||
+          eventData.supportedModes.includes("APPOINTMENT")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support live queue sessions",
+          });
+        }
+
+        const now = new Date();
+        const hours = checkOperatingHours(eventData.schedule, now);
+        if (!hours.open) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: OUTSIDE_HOURS_MESSAGE });
+        }
+
+        const sessionId = getSessionDateId(eventData.schedule?.timezone, now);
+        const sessionRef = eventRef.collection("sessions").doc(sessionId);
+        const sessionSnap = await transaction.get(sessionRef);
+
+        if (!sessionSnap.exists) {
+          const queueConfig: DocumentData = { ...(eventData.defaultQueueConfig ?? {}) };
+          const startingSequence =
+            Number.isInteger(queueConfig.startingSequence) && queueConfig.startingSequence >= 1
+              ? queueConfig.startingSequence
+              : 1;
+
+          const sessionData: DocumentData = {
+            eventId,
+            date: sessionId,
+            status: "ACTIVE",
+            effectiveQueueConfig: queueConfig,
+            queueState: {
+              nextSequence: startingSequence,
+              currentlyServingSequence: 0,
+              activeWaitingCount: 0,
+            },
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+
+          transaction.create(sessionRef, sessionData);
+          return { sessionId, status: "ACTIVE" as const, message: "Queue session started" };
+        }
+
+        const sessionData = sessionSnap.data()!;
+        if (sessionData.status === "ACTIVE") {
+          return { sessionId, status: "ACTIVE" as const, message: "Queue session is already active" };
+        }
+
+        if (sessionData.status === "SCHEDULED") {
+          transaction.update(sessionRef, {
+            status: "ACTIVE",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return { sessionId, status: "ACTIVE" as const, message: "Queue session started" };
+        }
+
+        if (sessionData.status === "PAUSED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Session is currently paused. Use resume to continue.",
+          });
+        }
+
+        if (sessionData.status === "ENDED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This session has already ended and cannot be restarted.",
+          });
+        }
+
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Cannot start session with status '${sessionData.status}'`,
+        });
+      });
+    }),
+
+  pauseSession: hostProcedure
+    .input(z.object({ eventId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("LIVE_QUEUE") ||
+          eventData.supportedModes.includes("APPOINTMENT")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support live queue sessions",
+          });
+        }
+
+        const now = new Date();
+        const sessionId = getSessionDateId(eventData.schedule?.timezone, now);
+        const sessionRef = eventRef.collection("sessions").doc(sessionId);
+        const sessionSnap = await transaction.get(sessionRef);
+
+        if (!sessionSnap.exists) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "No queue session found for today.",
+          });
+        }
+
+        const sessionData = sessionSnap.data()!;
+        if (sessionData.status === "PAUSED") {
+          return { sessionId, status: "PAUSED" as const, message: "Queue is already paused" };
+        }
+
+        if (sessionData.status === "ACTIVE") {
+          transaction.update(sessionRef, {
+            status: "PAUSED",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return { sessionId, status: "PAUSED" as const, message: "Queue paused successfully" };
+        }
+
+        if (sessionData.status === "ENDED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Cannot pause an ended session.",
+          });
+        }
+
+        if (sessionData.status === "SCHEDULED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Cannot pause a session that has not started.",
+          });
+        }
+
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Cannot pause session with status '${sessionData.status}'`,
+        });
+      });
+    }),
+
+  resumeSession: hostProcedure
+    .input(z.object({ eventId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("LIVE_QUEUE") ||
+          eventData.supportedModes.includes("APPOINTMENT")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support live queue sessions",
+          });
+        }
+
+        const now = new Date();
+        const sessionId = getSessionDateId(eventData.schedule?.timezone, now);
+        const sessionRef = eventRef.collection("sessions").doc(sessionId);
+        const sessionSnap = await transaction.get(sessionRef);
+
+        if (!sessionSnap.exists) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "No queue session found for today.",
+          });
+        }
+
+        const sessionData = sessionSnap.data()!;
+        if (sessionData.status === "ACTIVE") {
+          return { sessionId, status: "ACTIVE" as const, message: "Queue is already active" };
+        }
+
+        if (sessionData.status === "PAUSED") {
+          transaction.update(sessionRef, {
+            status: "ACTIVE",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return { sessionId, status: "ACTIVE" as const, message: "Queue resumed successfully" };
+        }
+
+        if (sessionData.status === "ENDED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "An ended session cannot be resumed.",
+          });
+        }
+
+        if (sessionData.status === "SCHEDULED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Cannot resume a session that has not started.",
+          });
+        }
+
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Cannot resume session with status '${sessionData.status}'`,
+        });
+      });
+    }),
+
+  endSession: hostProcedure
+    .input(z.object({ eventId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const { eventId } = input;
+      const { adminFirestore } = getFirebaseAdmin();
+
+      return await adminFirestore.runTransaction(async (transaction) => {
+        const eventRef = adminFirestore.collection("events").doc(eventId);
+        const eventSnap = await transaction.get(eventRef);
+
+        if (!eventSnap.exists) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+        }
+        const eventData = eventSnap.data()!;
+        if (
+          !Array.isArray(eventData.supportedModes) ||
+          !eventData.supportedModes.includes("LIVE_QUEUE") ||
+          eventData.supportedModes.includes("APPOINTMENT")
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Event does not support live queue sessions",
+          });
+        }
+
+        const now = new Date();
+        const sessionId = getSessionDateId(eventData.schedule?.timezone, now);
+        const sessionRef = eventRef.collection("sessions").doc(sessionId);
+        const sessionSnap = await transaction.get(sessionRef);
+
+        if (!sessionSnap.exists) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "No queue session found for today.",
+          });
+        }
+
+        const sessionData = sessionSnap.data()!;
+        if (sessionData.status === "ENDED") {
+          return { sessionId, status: "ENDED" as const, message: "Queue session is already ended" };
+        }
+
+        if (sessionData.status === "ACTIVE" || sessionData.status === "PAUSED") {
+          transaction.update(sessionRef, {
+            status: "ENDED",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return { sessionId, status: "ENDED" as const, message: "Queue session ended successfully" };
+        }
+
+        if (sessionData.status === "SCHEDULED") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Cannot end a session that has not started.",
+          });
+        }
+
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Cannot end session with status '${sessionData.status}'`,
+        });
       });
     }),
 

@@ -80,15 +80,21 @@ export class FakeQuery {
     readonly db: FakeFirestore,
     readonly collectionPath: string,
     readonly filters: Filter[] = [],
-    readonly limitCount: number | null = null
+    readonly limitCount: number | null = null,
+    readonly orderByField: string | null = null,
+    readonly orderDirection: "asc" | "desc" = "asc"
   ) {}
 
   where(field: string, op: "==" | "in" | "<" | "<=" | ">" | ">=", value: unknown): FakeQuery {
-    return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount);
+    return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount, this.orderByField, this.orderDirection);
+  }
+
+  orderBy(field: string, direction: "asc" | "desc" = "asc"): FakeQuery {
+    return new FakeQuery(this.db, this.collectionPath, this.filters, this.limitCount, field, direction);
   }
 
   limit(n: number): FakeQuery {
-    return new FakeQuery(this.db, this.collectionPath, this.filters, n);
+    return new FakeQuery(this.db, this.collectionPath, this.filters, n, this.orderByField, this.orderDirection);
   }
 
   count(): { get: () => Promise<{ data: () => { count: number } }> } {
@@ -125,9 +131,24 @@ export class FakeQuery {
           data: () => structuredCloneSafe(stored.data),
         });
       }
-      if (this.limitCount !== null && docs.length >= this.limitCount) break;
     }
-    return { empty: docs.length === 0, docs };
+
+    if (this.orderByField) {
+      const field = this.orderByField;
+      const factor = this.orderDirection === "desc" ? -1 : 1;
+      docs.sort((a, b) => {
+        const valA = getField(a.data()!, field);
+        const valB = getField(b.data()!, field);
+        if (valA === valB) return 0;
+        if (valA === undefined) return 1;
+        if (valB === undefined) return -1;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (valA as any) < (valB as any) ? -factor : factor;
+      });
+    }
+
+    const sliced = this.limitCount !== null ? docs.slice(0, this.limitCount) : docs;
+    return { empty: sliced.length === 0, docs: sliced };
   }
 }
 
