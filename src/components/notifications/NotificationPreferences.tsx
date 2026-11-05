@@ -12,7 +12,19 @@ import {
   Check,
   Info,
   Sliders,
+  Bell,
+  BellOff,
+  BellRing,
+  AlertCircle,
+  Loader2,
 } from "lucide-react";
+import {
+  isPushSupported,
+  getNotificationPermission,
+  requestBrowserPushToken,
+  type PushPermissionStatus,
+} from "@/lib/notifications/messaging";
+import { trpc } from "@/lib/trpc/client";
 import {
   isVibrationSupported,
   playGettingCloserChime,
@@ -50,6 +62,38 @@ export function NotificationPreferences({
   const [vibrationSupported] = useState<boolean>(() => isVibrationSupported());
   const [previewFeedback, setPreviewFeedback] = useState<string | null>(null);
 
+  const [pushSupported, setPushSupported] = useState<boolean | null>(null);
+  const [permission, setPermission] = useState<PushPermissionStatus>("default");
+  const [pushToken, setPushToken] = useState<string | null>(null);
+  const [pushLoading, setPushLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function checkPushState() {
+      if (typeof window === "undefined") return;
+      const supported = await isPushSupported();
+      if (!mounted) return;
+      setPushSupported(supported);
+      setPermission(getNotificationPermission());
+
+      try {
+        const storedToken = localStorage.getItem("queueflow_fcm_token");
+        setPushToken(storedToken);
+      } catch {
+        // localStorage unavailable
+      }
+    }
+
+    if (isOpen) {
+      checkPushState();
+    }
+
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen]);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isOpen) {
@@ -64,6 +108,80 @@ export function NotificationPreferences({
     const updated = { ...categories, [key]: !categories[key] };
     setCategories(updated);
     setNotificationCategoryPreferences(updated);
+
+    if (pushToken) {
+      trpc.notifications.updatePreferences
+        .mutate({ token: pushToken, categories: updated })
+        .catch((err) => {
+          console.warn("Could not sync category preferences to server:", err);
+        });
+    }
+  };
+
+  const handleEnablePush = async () => {
+    setPushLoading(true);
+    setPreviewFeedback(null);
+
+    try {
+      const res = await requestBrowserPushToken();
+      setPermission(res.permission);
+
+      if (res.error) {
+        setPreviewFeedback(res.error);
+        setTimeout(() => setPreviewFeedback(null), 4000);
+        return;
+      }
+
+      if (res.token) {
+        setPushToken(res.token);
+        try {
+          localStorage.setItem("queueflow_fcm_token", res.token);
+        } catch {
+          // ignore
+        }
+
+        // Register device installation on server
+        await trpc.notifications.registerDevice.mutate({
+          token: res.token,
+          platform: "web",
+          categories,
+        });
+
+        setPreviewFeedback("Browser push notifications enabled!");
+        setTimeout(() => setPreviewFeedback(null), 3500);
+      } else if (res.permission === "denied") {
+        setPreviewFeedback("Notification permission was denied in your browser settings.");
+        setTimeout(() => setPreviewFeedback(null), 4000);
+      }
+    } catch (err) {
+      console.error("Push registration error:", err);
+      setPreviewFeedback(err instanceof Error ? err.message : "Failed to enable notifications.");
+      setTimeout(() => setPreviewFeedback(null), 4000);
+    } finally {
+      setPushLoading(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    if (!pushToken) return;
+    setPushLoading(true);
+
+    try {
+      await trpc.notifications.unregisterDevice.mutate({ token: pushToken });
+    } catch (err) {
+      console.warn("Unregister device failed on server:", err);
+    }
+
+    try {
+      localStorage.removeItem("queueflow_fcm_token");
+    } catch {
+      // ignore
+    }
+
+    setPushToken(null);
+    setPushLoading(false);
+    setPreviewFeedback("Browser push notifications disabled.");
+    setTimeout(() => setPreviewFeedback(null), 3000);
   };
 
   const handlePreviewSound = (level: 1 | 2 | 3) => {
@@ -282,6 +400,120 @@ export function NotificationPreferences({
                 )}
               </div>
 
+              {/* Browser Push Notifications Section */}
+              <div className="space-y-3">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Browser Push Notifications
+                </span>
+
+                <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/5 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          pushToken && permission === "granted"
+                            ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/20"
+                            : permission === "denied"
+                            ? "bg-rose-500/10 text-rose-300 border border-rose-500/20"
+                            : "bg-cyan-500/10 text-cyan-300 border border-cyan-500/20"
+                        }`}
+                      >
+                        {pushToken && permission === "granted" ? (
+                          <BellRing className="w-4 h-4" />
+                        ) : permission === "denied" ? (
+                          <BellOff className="w-4 h-4" />
+                        ) : (
+                          <Bell className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-white">Web Push</span>
+                          {pushToken && permission === "granted" ? (
+                            <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                              Active
+                            </span>
+                          ) : permission === "denied" ? (
+                            <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-300 border border-rose-500/20">
+                              Blocked
+                            </span>
+                          ) : pushSupported === false ? (
+                            <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-slate-500/10 text-slate-300 border border-slate-500/20">
+                              Unsupported
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
+                              Not Enabled
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {pushToken && permission === "granted"
+                            ? "Receiving background alerts"
+                            : permission === "denied"
+                            ? "Blocked in browser permissions"
+                            : pushSupported === false
+                            ? "Not supported on this platform"
+                            : "Alerts when tab is in background"}
+                        </div>
+                      </div>
+                    </div>
+
+                    {pushToken && permission === "granted" ? (
+                      <button
+                        type="button"
+                        onClick={handleDisablePush}
+                        disabled={pushLoading}
+                        aria-label="Disable browser push"
+                        className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white text-xs font-medium border border-white/10 transition-colors disabled:opacity-50"
+                      >
+                        {pushLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          "Disable"
+                        )}
+                      </button>
+                    ) : permission !== "denied" && pushSupported !== false ? (
+                      <button
+                        type="button"
+                        onClick={handleEnablePush}
+                        disabled={pushLoading}
+                        aria-label="Enable browser push notifications"
+                        className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-md shadow-cyan-950/30 transition-all flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        {pushLoading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <>
+                            <Bell className="w-3.5 h-3.5" />
+                            <span>Enable Push</span>
+                          </>
+                        )}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {permission === "denied" && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 text-[11px] text-rose-200 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <span>
+                        Notifications are blocked in your browser site permissions. Click the lock or settings icon
+                        in your address bar to reset permissions to &ldquo;Allow&rdquo;. In-tab audio, vibration, and banner alerts remain fully active.
+                      </span>
+                    </div>
+                  )}
+
+                  {pushSupported === false && (
+                    <div className="p-2.5 rounded-xl bg-slate-500/10 border border-slate-500/20 text-[11px] text-slate-300 flex items-start gap-2">
+                      <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                      <span>
+                        Web Push is not supported in this browser environment. You will continue to receive audible chimes, device vibration, and visual status updates as long as this page is open.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {/* Interactive Audio & Haptic Previews */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
@@ -483,10 +715,11 @@ export function NotificationPreferences({
               <div className="p-3.5 rounded-2xl bg-cyan-950/20 border border-cyan-500/20 flex items-start gap-3">
                 <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                 <div className="text-[11px] text-slate-300 leading-relaxed">
-                  <span className="font-bold text-white">Active In-Tab Delivery:</span> Real-time
-                  chimes, vibration, banner notifications, and tab title flashing are active in
-                  this browser session. Background Web Push notifications will be available in an
-                  upcoming update.
+                  <span className="font-bold text-white">Alert Delivery:</span> Real-time chimes,
+                  vibration, visual banners, and tab title flashing are active in this browser tab.{" "}
+                  {pushToken && permission === "granted"
+                    ? "Web Push notifications are also enabled to reach you when QueueFlow is minimized or running in the background."
+                    : "Enable Browser Push above to receive background notifications even when this tab is closed or minimized."}
                 </div>
               </div>
             </div>

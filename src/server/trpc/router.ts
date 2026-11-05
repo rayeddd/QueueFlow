@@ -7,6 +7,7 @@ import { usersRouter } from "./routers/users";
 import { commentsRouter } from "./routers/comments";
 import { announcementsRouter } from "./routers/announcements";
 import { ratingsRouter } from "./routers/ratings";
+import { notificationsRouter } from "./routers/notifications";
 
 export const appRouter = router({
   users: usersRouter,
@@ -15,6 +16,7 @@ export const appRouter = router({
   comments: commentsRouter,
   announcements: announcementsRouter,
   ratings: ratingsRouter,
+  notifications: notificationsRouter,
   healthCheck: publicProcedure.query(() => {
     return { status: "ok" };
   }),

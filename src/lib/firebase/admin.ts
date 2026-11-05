@@ -2,11 +2,13 @@ import "server-only";
 import { App, cert, getApp, getApps, initializeApp } from "firebase-admin/app";
 import { Auth, getAuth } from "firebase-admin/auth";
 import { Firestore, getFirestore } from "firebase-admin/firestore";
+import { Messaging, getMessaging } from "firebase-admin/messaging";
 
 export interface FirebaseAdmin {
   adminApp: App;
   adminAuth: Auth;
   adminFirestore: Firestore;
+  adminMessaging: Messaging;
 }
 
 let adminInstance: FirebaseAdmin | null = null;
@@ -37,7 +39,8 @@ export function getFirebaseAdmin(): FirebaseAdmin {
 
   const adminAuth = getAuth(adminApp);
   const adminFirestore = getFirestore(adminApp);
+  const adminMessaging = getMessaging(adminApp);
 
-  adminInstance = { adminApp, adminAuth, adminFirestore };
+  adminInstance = { adminApp, adminAuth, adminFirestore, adminMessaging };
   return adminInstance;
 }

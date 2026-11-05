@@ -15,6 +15,7 @@ import {
   validateAndSnapshotIntakeResponses,
   type IntakeResponseSnapshot,
 } from "@/lib/events/intake";
+import { dispatchQueueProximityPush } from "@/server/notifications/dispatcher";
 
 const QUEUE_PAUSED_MESSAGE = "The queue is currently paused. Please try again shortly.";
 const QUEUE_ENDED_MESSAGE = "The queue has ended for today.";
@@ -1050,7 +1051,7 @@ export const ticketsRouter = router({
       const { eventId } = input;
       const { adminFirestore } = getFirebaseAdmin();
 
-      return await adminFirestore.runTransaction(async (transaction) => {
+      const result = await adminFirestore.runTransaction(async (transaction) => {
         // 1. Fetch Event
         const eventRef = adminFirestore.collection("events").doc(eventId);
         const eventSnap = await transaction.get(eventRef);
@@ -1127,8 +1128,33 @@ export const ticketsRouter = router({
           ticketId: nextTicketDoc.id,
           displayToken: nextTicketData.queueData.displayToken,
           tokenSequence: nextTicketData.queueData.tokenSequence,
+          userId: nextTicketData.attendee?.userId,
+          eventTitle: eventData.title,
+          location: eventData.location?.placeName,
+          sessionId,
         };
       });
+
+      // Post-transaction FCM push dispatch (strictly outside transaction callback)
+      try {
+        await dispatchQueueProximityPush(eventId, result.sessionId, {
+          calledTicket: {
+            ticketId: result.ticketId,
+            userId: result.userId,
+            displayToken: result.displayToken,
+            eventTitle: result.eventTitle,
+            location: result.location,
+          },
+        });
+      } catch (err) {
+        console.error("Post-callNext push failed:", err);
+      }
+
+      return {
+        ticketId: result.ticketId,
+        displayToken: result.displayToken,
+        tokenSequence: result.tokenSequence,
+      };
     }),
 
   cancelTicket: protectedProcedure
@@ -1138,7 +1164,7 @@ export const ticketsRouter = router({
       const { adminFirestore } = getFirebaseAdmin();
       const uid = ctx.user.uid;
 
-      return await adminFirestore.runTransaction(async (transaction) => {
+      const cancelResult = await adminFirestore.runTransaction(async (transaction) => {
         const eventRef = adminFirestore.collection("events").doc(eventId);
         const eventSnap = await transaction.get(eventRef);
         if (!eventSnap.exists) {
@@ -1162,7 +1188,7 @@ export const ticketsRouter = router({
 
         // Idempotent return if already CANCELLED
         if (ticketData.status === "CANCELLED") {
-          return { ticketId, status: "CANCELLED", alreadyCancelled: true };
+          return { ticketId, status: "CANCELLED", alreadyCancelled: true, sessionId: null };
         }
 
         // Mode isolation guard
@@ -1205,8 +1231,23 @@ export const ticketsRouter = router({
           });
         }
 
-        return { ticketId, status: "CANCELLED" };
+        return { ticketId, status: "CANCELLED", alreadyCancelled: false, sessionId: ticketData.sessionId };
       });
+
+      // Post-transaction FCM push dispatch for downstream queue position shifts
+      if (!cancelResult.alreadyCancelled && cancelResult.sessionId) {
+        try {
+          await dispatchQueueProximityPush(eventId, cancelResult.sessionId);
+        } catch (err) {
+          console.error("Post-cancelTicket push failed:", err);
+        }
+      }
+
+      return {
+        ticketId: cancelResult.ticketId,
+        status: cancelResult.status,
+        alreadyCancelled: cancelResult.alreadyCancelled,
+      };
     }),
 
   completeTicket: hostProcedure
@@ -1985,7 +2026,7 @@ async function resolveCalledTicket(
   ticketId: string,
   targetStatus: "COMPLETED" | "SKIPPED" | "NO_SHOW"
 ) {
-  return await adminFirestore.runTransaction(async (transaction) => {
+  const result = await adminFirestore.runTransaction(async (transaction) => {
     const eventRef = adminFirestore.collection("events").doc(eventId);
     const eventSnap = await transaction.get(eventRef);
     if (!eventSnap.exists) {
@@ -2012,7 +2053,7 @@ async function resolveCalledTicket(
 
     // Idempotent return if already in target state
     if (ticketData.status === targetStatus) {
-      return { ticketId, status: targetStatus, alreadyResolved: true };
+      return { ticketId, status: targetStatus, alreadyResolved: true, sessionId: null };
     }
 
     // Source state guard: only CALLED tickets can be resolved
@@ -2046,6 +2087,17 @@ async function resolveCalledTicket(
       });
     }
 
-    return { ticketId, status: targetStatus };
+    return { ticketId, status: targetStatus, alreadyResolved: false, sessionId: ticketData.sessionId };
   });
+
+  // Post-transaction FCM proximity dispatch for downstream queue attendees
+  if (!result.alreadyResolved && result.sessionId) {
+    try {
+      await dispatchQueueProximityPush(eventId, result.sessionId);
+    } catch (err) {
+      console.error(`Post-${targetStatus} push failed:`, err);
+    }
+  }
+
+  return { ticketId: result.ticketId, status: result.status, alreadyResolved: result.alreadyResolved };
 }

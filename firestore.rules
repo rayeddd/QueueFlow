@@ -41,6 +41,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // --- DEVICE INSTALLATIONS REGISTRY (Task 10.3) ---
+    // Server-controlled token registry. Clients cannot read or write directly.
+    match /device_installations/{tokenHash} {
+      allow read, write: if false;
+    }
+
     // --- EVENTS ---
     // Public read (includes hostDisplayName, but not private User fields). All writes via tRPC.
     match /events/{eventId} {

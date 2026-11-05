@@ -356,6 +356,35 @@ export class FakeFirestore {
     return Promise.all(refs.map((r) => r.get()));
   }
 
+  batch() {
+    const operations: Array<() => void> = [];
+    return {
+      set: (ref: FakeDocRef, data: DocData, options?: { merge?: boolean }) => {
+        operations.push(() => {
+          const existing = this.docs.get(ref.path);
+          const finalData = options?.merge && existing ? { ...existing.data, ...data } : { ...data };
+          this.docs.set(ref.path, { data: finalData, version: (existing?.version ?? 0) + 1 });
+        });
+      },
+      update: (ref: FakeDocRef, data: DocData) => {
+        operations.push(() => {
+          const existing = this.docs.get(ref.path);
+          if (existing) {
+            this.docs.set(ref.path, { data: { ...existing.data, ...data }, version: existing.version + 1 });
+          }
+        });
+      },
+      delete: (ref: FakeDocRef) => {
+        operations.push(() => {
+          this.docs.delete(ref.path);
+        });
+      },
+      commit: async () => {
+        for (const op of operations) op();
+      },
+    };
+  }
+
   seed(path: string, data: DocData): void {
     this.docs.set(path, { data, version: 1 });
   }

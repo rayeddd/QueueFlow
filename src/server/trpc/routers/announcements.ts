@@ -4,6 +4,7 @@ import { z } from "zod";
 import { FieldValue } from "firebase-admin/firestore";
 import { router, publicProcedure, registeredProcedure, protectedProcedure } from "../trpc";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
+import { dispatchAnnouncementPush } from "@/server/notifications/dispatcher";
 
 export type ReactionType = "LIKE" | "DISLIKE";
 
@@ -182,6 +183,15 @@ export const announcementsRouter = router({
           dislikeCount: 0,
         },
         createdAt: FieldValue.serverTimestamp(),
+      });
+
+      // Post-announcement FCM push dispatch to active ticket holders
+      dispatchAnnouncementPush(input.eventId, eventData.title || "QueueFlow", {
+        id: announcementRef.id,
+        content: input.content,
+        authorId: ctx.user.uid,
+      }).catch((err) => {
+        console.error("Post-announcement push failed:", err);
       });
 
       return {
