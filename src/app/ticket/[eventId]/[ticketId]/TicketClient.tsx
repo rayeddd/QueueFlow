@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useParams } from "next/navigation";
 import { getFirebaseClient } from "@/lib/firebase/client";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -14,20 +14,28 @@ import {
   type EventSummaryData
 } from "@/components/tickets/TicketView";
 import {
+  playGettingCloserChime,
   playNextInLineChime,
   playCalledChime,
+  triggerGettingCloserVibration,
   triggerNextVibration,
   triggerCalledVibration,
   startTitleFlashing,
   stopTitleFlashing,
   isAudioAlertsEnabled,
   setAudioAlertsEnabled,
+  isVibrationAlertsEnabled,
+  setVibrationAlertsEnabled,
   unlockAudioContext,
-  hasAlertBeenTriggered,
-  markAlertTriggered,
+  resolveProximityTier,
+  hasProximityAlertBeenTriggered,
+  markProximityAlertTriggered,
+  isProximityAlertDismissed,
+  dismissProximityAlert,
   isAlertDismissedByAttendee,
   dismissAlertForAttendee,
   clearAlertStateForTicket,
+  type ProximityAlertType,
 } from "@/lib/tickets/alerts";
 
 export default function TicketClient() {
@@ -46,13 +54,98 @@ export default function TicketClient() {
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
-  const isInitialSnapshotRef = useRef<boolean>(true);
+  const isInitialEvaluationRef = useRef<boolean>(true);
   const prevStatusRef = useRef<string | null>(null);
+  const highestAlertedTierRef = useRef<number>(0);
   const stopTitleAlertRef = useRef<(() => void) | null>(null);
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isAudioAlertsEnabled());
+  const [vibrationEnabled, setVibrationEnabled] = useState<boolean>(() => isVibrationAlertsEnabled());
+  const [activeAlertType, setActiveAlertType] = useState<ProximityAlertType>("NONE");
   const [isAlertDismissed, setIsAlertDismissed] = useState<boolean>(false);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const evaluateAlerts = useCallback(
+    (
+      currentPeopleAhead: number | null,
+      currentStatus: string | undefined,
+      displayToken?: string
+    ) => {
+      if (!currentStatus) return;
+
+      // Terminal statuses clean up alerts immediately
+      if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW", "RESCHEDULED"].includes(currentStatus)) {
+        stopTitleAlertRef.current?.();
+        stopTitleAlertRef.current = null;
+        setActiveAlertType("NONE");
+        setIsAlertDismissed(false);
+        clearAlertStateForTicket(ticketId);
+        highestAlertedTierRef.current = 0;
+        prevStatusRef.current = currentStatus;
+        return;
+      }
+
+      const { tier, alertType } = resolveProximityTier(currentPeopleAhead, currentStatus);
+
+      if (isInitialEvaluationRef.current) {
+        isInitialEvaluationRef.current = false;
+        highestAlertedTierRef.current = tier;
+        prevStatusRef.current = currentStatus;
+        if (tier > 0) {
+          setActiveAlertType(alertType);
+          setIsAlertDismissed(
+            isProximityAlertDismissed(ticketId, alertType) ||
+            isAlertDismissedByAttendee(ticketId, alertType as "NEXT" | "CALLED")
+          );
+        }
+        return; // Initial snapshot suppresses audible & haptic alerts
+      }
+
+      // Meaningful progression check: current tier is strictly higher than previously alerted tier
+      if (tier > highestAlertedTierRef.current) {
+        highestAlertedTierRef.current = tier;
+        setActiveAlertType(alertType);
+        setIsAlertDismissed(false);
+
+        if (!hasProximityAlertBeenTriggered(ticketId, tier)) {
+          markProximityAlertTriggered(ticketId, tier);
+
+          if (tier === 1) {
+            playGettingCloserChime();
+            triggerGettingCloserVibration();
+            stopTitleAlertRef.current?.();
+            stopTitleAlertRef.current = startTitleFlashing("CLOSER", displayToken);
+          } else if (tier === 2) {
+            playNextInLineChime();
+            triggerNextVibration();
+            stopTitleAlertRef.current?.();
+            stopTitleAlertRef.current = startTitleFlashing("NEXT", displayToken);
+          } else if (tier === 3) {
+            playCalledChime();
+            triggerCalledVibration();
+            stopTitleAlertRef.current?.();
+            stopTitleAlertRef.current = startTitleFlashing("CALLED", displayToken);
+          }
+        }
+      } else if (currentStatus === "CALLED" && prevStatusRef.current !== "CALLED") {
+        // Direct host call action must always trigger Level 3
+        highestAlertedTierRef.current = 3;
+        setActiveAlertType("CALLED");
+        setIsAlertDismissed(false);
+
+        if (!hasProximityAlertBeenTriggered(ticketId, 3)) {
+          markProximityAlertTriggered(ticketId, 3);
+          playCalledChime();
+          triggerCalledVibration();
+          stopTitleAlertRef.current?.();
+          stopTitleAlertRef.current = startTitleFlashing("CALLED", displayToken);
+        }
+      }
+
+      prevStatusRef.current = currentStatus;
+    },
+    [ticketId]
+  );
 
   useEffect(() => {
     if (!eventId || !ticketId) return;
@@ -138,49 +231,6 @@ export default function TicketClient() {
           setTicket(currentTicket);
           setLoading(false);
 
-          // Real-time status alert transitions (Task 10.1)
-          const currentStatus = tData.status;
-
-          if (isInitialSnapshotRef.current) {
-            isInitialSnapshotRef.current = false;
-            prevStatusRef.current = currentStatus;
-            // Restore dismissal state if attendee already dismissed in this session
-            if (currentStatus === "NEXT" || currentStatus === "CALLED") {
-              setIsAlertDismissed(isAlertDismissedByAttendee(ticketId, currentStatus));
-            }
-            // Initial snapshot never triggers audible/vibrating alerts
-          } else {
-            const previousStatus = prevStatusRef.current;
-            prevStatusRef.current = currentStatus;
-
-            if (previousStatus !== currentStatus) {
-              if (currentStatus === "NEXT") {
-                setIsAlertDismissed(false);
-                if (!hasAlertBeenTriggered(ticketId, "NEXT")) {
-                  markAlertTriggered(ticketId, "NEXT");
-                  playNextInLineChime();
-                  triggerNextVibration();
-                  stopTitleAlertRef.current?.();
-                  stopTitleAlertRef.current = startTitleFlashing("NEXT", tData.queueData?.displayToken);
-                }
-              } else if (currentStatus === "CALLED") {
-                setIsAlertDismissed(false);
-                if (!hasAlertBeenTriggered(ticketId, "CALLED")) {
-                  markAlertTriggered(ticketId, "CALLED");
-                  playCalledChime();
-                  triggerCalledVibration();
-                  stopTitleAlertRef.current?.();
-                  stopTitleAlertRef.current = startTitleFlashing("CALLED", tData.queueData?.displayToken);
-                }
-              } else if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW", "RESCHEDULED"].includes(currentStatus)) {
-                stopTitleAlertRef.current?.();
-                stopTitleAlertRef.current = null;
-                setIsAlertDismissed(false);
-                clearAlertStateForTicket(ticketId);
-              }
-            }
-          }
-
           // Local ticket continuity persistence (Task 7.6A / DEC-02)
           if (["WAITING", "NEXT", "CALLED"].includes(tData.status)) {
             saveActiveTicketPointer(eventId, snap.id, tData.queueData?.displayToken);
@@ -188,19 +238,24 @@ export default function TicketClient() {
             clearActiveTicketPointer(eventId);
           }
 
-          // Initial people ahead fetch if waiting
+          // Fetch wait position and evaluate proximity alerts (Tasks 10.1 & 10.2)
+          let currentPeopleAhead: number | null = null;
           if (tData.status === "WAITING") {
             try {
               const res = await trpc.tickets.getWaitPosition.query({ eventId, ticketId });
+              currentPeopleAhead = res.peopleAhead;
               setPeopleAhead(res.peopleAhead);
             } catch (err) {
               console.error("Failed to fetch wait position:", err);
             }
           } else if (tData.status === "NEXT") {
+            currentPeopleAhead = 0;
             setPeopleAhead(0);
           } else {
             setPeopleAhead(null);
           }
+
+          evaluateAlerts(currentPeopleAhead, tData.status, tData.queueData?.displayToken);
 
           // 3. Subscribe to Session if sessionId is present and not already subscribed
           if (tData.sessionId && !unsubSession) {
@@ -222,6 +277,7 @@ export default function TicketClient() {
                     try {
                       const res = await trpc.tickets.getWaitPosition.query({ eventId, ticketId });
                       setPeopleAhead(res.peopleAhead);
+                      evaluateAlerts(res.peopleAhead, tData.status, tData.queueData?.displayToken);
                     } catch (err) {
                       console.error("Failed to refresh wait position:", err);
                     }
@@ -259,9 +315,9 @@ export default function TicketClient() {
       stopTitleAlertRef.current = null;
       stopTitleFlashing();
     };
-  }, [eventId, ticketId, refreshKey]);
+  }, [eventId, ticketId, refreshKey, evaluateAlerts]);
 
-  // Audio & Dismissal Alert Handlers (Task 10.1)
+  // Audio, Vibration & Dismissal Alert Handlers (Tasks 10.1 & 10.2)
   const handleToggleSound = () => {
     const next = !soundEnabled;
     setSoundEnabled(next);
@@ -271,11 +327,20 @@ export default function TicketClient() {
     }
   };
 
+  const handleToggleVibration = () => {
+    const next = !vibrationEnabled;
+    setVibrationEnabled(next);
+    setVibrationAlertsEnabled(next);
+  };
+
   const handleDismissAlert = () => {
     setIsAlertDismissed(true);
     stopTitleAlertRef.current?.();
     stopTitleAlertRef.current = null;
     stopTitleFlashing();
+    if (activeAlertType !== "NONE") {
+      dismissProximityAlert(ticketId, activeAlertType);
+    }
     if (ticket?.status === "NEXT" || ticket?.status === "CALLED") {
       dismissAlertForAttendee(ticketId, ticket.status);
     }
@@ -326,8 +391,11 @@ export default function TicketClient() {
       onRetry={handleRetry}
       soundEnabled={soundEnabled}
       onToggleSound={handleToggleSound}
+      vibrationEnabled={vibrationEnabled}
+      onToggleVibration={handleToggleVibration}
       onDismissAlert={handleDismissAlert}
       isAlertDismissed={isAlertDismissed}
+      activeAlertType={activeAlertType}
     />
   );
 }

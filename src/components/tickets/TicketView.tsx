@@ -24,11 +24,13 @@ import {
   Pause,
   Volume2,
   VolumeX,
+  Sliders,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { TicketStatusAlert } from "./TicketStatusAlert";
+import { NotificationPreferences } from "@/components/notifications/NotificationPreferences";
 import { getTicketTimezoneDetails } from "@/lib/appointments/schedule";
 import type { IntakeResponseSnapshot } from "@/lib/events/intake";
 
@@ -112,11 +114,14 @@ export interface TicketViewProps {
   cancelError?: string | null;
   onCancelTicket?: () => Promise<void>;
   onRetry?: () => void;
-  // Alert Props (Task 10.1)
+  // Alert & Notification Props (Tasks 10.1 & 10.2)
   soundEnabled?: boolean;
   onToggleSound?: () => void;
+  vibrationEnabled?: boolean;
+  onToggleVibration?: () => void;
   onDismissAlert?: () => void;
   isAlertDismissed?: boolean;
+  activeAlertType?: "NONE" | "CLOSER" | "NEXT" | "CALLED";
 }
 
 export function formatTimestamp(ts: unknown): string | null {
@@ -151,10 +156,14 @@ export function TicketView({
   onRetry,
   soundEnabled = true,
   onToggleSound,
+  vibrationEnabled = true,
+  onToggleVibration,
   onDismissAlert,
   isAlertDismissed = false,
+  activeAlertType,
 }: TicketViewProps) {
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [showPreferencesModal, setShowPreferencesModal] = useState(false);
 
   // Authoritative status resolution
   const isAppointment = ticket?.type === "APPOINTMENT";
@@ -308,6 +317,18 @@ export function TicketView({
           </Link>
 
           <div className="flex items-center gap-2.5">
+            {isLiveQueue && !isTerminal && (
+              <button
+                type="button"
+                onClick={() => setShowPreferencesModal(true)}
+                aria-label="Alert settings"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 transition-colors"
+                title="Alert & notification settings"
+              >
+                <Sliders className="w-3 h-3 text-cyan-400" />
+                <span className="hidden xs:inline">Alerts</span>
+              </button>
+            )}
             {isLiveQueue && !isTerminal && onToggleSound && (
               <button
                 type="button"
@@ -341,28 +362,46 @@ export function TicketView({
           </div>
         </header>
 
-        {/* CALLED State: Top High-Priority Alert Banner */}
-        {isCalled && !isAlertDismissed && (
-          <TicketStatusAlert
-            status="CALLED"
-            displayToken={ticket?.queueData?.displayToken}
-            calledAt={ticket?.calledAt}
-            soundEnabled={soundEnabled}
-            onToggleSound={onToggleSound || (() => {})}
-            onDismiss={onDismissAlert || (() => {})}
-          />
-        )}
+        {/* Progressive Alert Banners (Tasks 10.1 & 10.2) */}
+        {!isAlertDismissed && (
+          <>
+            {(activeAlertType === "CALLED" || (!activeAlertType && isCalled)) && (
+              <TicketStatusAlert
+                status="CALLED"
+                displayToken={ticket?.queueData?.displayToken}
+                calledAt={ticket?.calledAt}
+                soundEnabled={soundEnabled}
+                onToggleSound={onToggleSound || (() => {})}
+                onOpenPreferences={() => setShowPreferencesModal(true)}
+                onDismiss={onDismissAlert || (() => {})}
+              />
+            )}
 
-        {/* NEXT State: Urgent Alert Banner */}
-        {isNext && !isAlertDismissed && (
-          <TicketStatusAlert
-            status="NEXT"
-            displayToken={ticket?.queueData?.displayToken}
-            calledAt={ticket?.calledAt}
-            soundEnabled={soundEnabled}
-            onToggleSound={onToggleSound || (() => {})}
-            onDismiss={onDismissAlert || (() => {})}
-          />
+            {(activeAlertType === "NEXT" || (!activeAlertType && isNext)) && (
+              <TicketStatusAlert
+                status="NEXT"
+                displayToken={ticket?.queueData?.displayToken}
+                calledAt={ticket?.calledAt}
+                soundEnabled={soundEnabled}
+                onToggleSound={onToggleSound || (() => {})}
+                onOpenPreferences={() => setShowPreferencesModal(true)}
+                onDismiss={onDismissAlert || (() => {})}
+              />
+            )}
+
+            {activeAlertType === "CLOSER" && (
+              <TicketStatusAlert
+                status="CLOSER"
+                peopleAhead={peopleAhead}
+                displayToken={ticket?.queueData?.displayToken}
+                calledAt={ticket?.calledAt}
+                soundEnabled={soundEnabled}
+                onToggleSound={onToggleSound || (() => {})}
+                onOpenPreferences={() => setShowPreferencesModal(true)}
+                onDismiss={onDismissAlert || (() => {})}
+              />
+            )}
+          </>
         )}
 
         {/* Session PAUSED Alert Banner */}
@@ -942,6 +981,16 @@ export function TicketView({
           </div>
         )}
       </AnimatePresence>
+
+      {/* Notification & Alert Preferences Modal (Task 10.2) */}
+      <NotificationPreferences
+        isOpen={showPreferencesModal}
+        onClose={() => setShowPreferencesModal(false)}
+        soundEnabled={soundEnabled}
+        onToggleSound={() => onToggleSound && onToggleSound()}
+        vibrationEnabled={vibrationEnabled}
+        onToggleVibration={() => onToggleVibration && onToggleVibration()}
+      />
 
       {/* Mobile Bottom Navigation */}
       <BottomNav />

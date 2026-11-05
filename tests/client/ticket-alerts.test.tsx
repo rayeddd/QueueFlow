@@ -5,6 +5,9 @@ import {
   TicketStatusAlert,
 } from "@/components/tickets/TicketStatusAlert";
 import {
+  NotificationPreferences,
+} from "@/components/notifications/NotificationPreferences";
+import {
   TicketView,
   type TicketData,
   type SessionData,
@@ -13,19 +16,32 @@ import {
 import {
   isAudioAlertsEnabled,
   setAudioAlertsEnabled,
+  isVibrationAlertsEnabled,
+  setVibrationAlertsEnabled,
+  isVibrationSupported,
   unlockAudioContext,
+  playGettingCloserChime,
   playNextInLineChime,
   playCalledChime,
+  triggerGettingCloserVibration,
   triggerNextVibration,
   triggerCalledVibration,
   startTitleFlashing,
   stopTitleFlashing,
+  resolveProximityTier,
+  hasProximityAlertBeenTriggered,
+  markProximityAlertTriggered,
+  isProximityAlertDismissed,
+  dismissProximityAlert,
+  getNotificationCategoryPreferences,
+  setNotificationCategoryPreferences,
   hasAlertBeenTriggered,
   markAlertTriggered,
   isAlertDismissedByAttendee,
   dismissAlertForAttendee,
   clearAlertStateForTicket,
   _resetAudioContextForTesting,
+  type ProximityAlertType,
 } from "@/lib/tickets/alerts";
 
 // Mock localStorage and sessionStorage
@@ -690,6 +706,508 @@ describe("Phase 10 — Task 10.1: Real-Time Ticket Status Alerts", () => {
       controller.onSnapshot("COMPLETED", "A12", "tkt-001");
       expect(doc.title).toBe("QueueFlow - Clinic");
       expect(hasAlertBeenTriggered("tkt-001", "CALLED")).toBe(false);
+    });
+  });
+
+  describe("Phase 10 — Task 10.2: Progressive In-App Queue Proximity Alerts & Notification Settings UI", () => {
+    describe("Proximity Tier Resolution (resolveProximityTier)", () => {
+      it("resolves peopleAhead === 2 while WAITING to Tier 1 (CLOSER)", () => {
+        const result = resolveProximityTier(2, "WAITING");
+        expect(result).toEqual({ tier: 1, alertType: "CLOSER" });
+      });
+
+      it("resolves peopleAhead === 1 while WAITING to Tier 2 (NEXT)", () => {
+        const result = resolveProximityTier(1, "WAITING");
+        expect(result).toEqual({ tier: 2, alertType: "NEXT" });
+      });
+
+      it("resolves peopleAhead === 0 while WAITING to Tier 2 (NEXT) — NEVER CALLED", () => {
+        const result = resolveProximityTier(0, "WAITING");
+        expect(result).toEqual({ tier: 2, alertType: "NEXT" });
+        expect(result.tier).not.toBe(3);
+        expect(result.alertType).not.toBe("CALLED");
+      });
+
+      it("resolves status === 'NEXT' to Tier 2 (NEXT) regardless of peopleAhead", () => {
+        expect(resolveProximityTier(null, "NEXT")).toEqual({ tier: 2, alertType: "NEXT" });
+        expect(resolveProximityTier(0, "NEXT")).toEqual({ tier: 2, alertType: "NEXT" });
+        expect(resolveProximityTier(5, "NEXT")).toEqual({ tier: 2, alertType: "NEXT" });
+      });
+
+      it("resolves authoritative status === 'CALLED' strictly to Tier 3 (CALLED)", () => {
+        expect(resolveProximityTier(0, "CALLED")).toEqual({ tier: 3, alertType: "CALLED" });
+        expect(resolveProximityTier(null, "CALLED")).toEqual({ tier: 3, alertType: "CALLED" });
+        expect(resolveProximityTier(2, "CALLED")).toEqual({ tier: 3, alertType: "CALLED" });
+      });
+
+      it("resolves peopleAhead >= 3 while WAITING to Tier 0 (NONE)", () => {
+        expect(resolveProximityTier(3, "WAITING")).toEqual({ tier: 0, alertType: "NONE" });
+        expect(resolveProximityTier(10, "WAITING")).toEqual({ tier: 0, alertType: "NONE" });
+      });
+
+      it("resolves terminal statuses to Tier 0 (NONE)", () => {
+        expect(resolveProximityTier(0, "COMPLETED")).toEqual({ tier: 0, alertType: "NONE" });
+        expect(resolveProximityTier(0, "CANCELLED")).toEqual({ tier: 0, alertType: "NONE" });
+        expect(resolveProximityTier(0, "SKIPPED")).toEqual({ tier: 0, alertType: "NONE" });
+        expect(resolveProximityTier(null, "NO_SHOW")).toEqual({ tier: 0, alertType: "NONE" });
+      });
+    });
+
+    describe("Level 1 Chime & Vibration Patterns", () => {
+      it("synthesizes single gentle chime note (D5 587Hz) for Level 1 Getting Closer", () => {
+        const mockSetValueAtTime = vi.fn();
+        const mockExponentialRampToValueAtTime = vi.fn();
+        const mockConnect = vi.fn();
+        const mockStart = vi.fn();
+        const mockStop = vi.fn();
+
+        const mockOscillator = {
+          type: "sine",
+          frequency: {
+            setValueAtTime: mockSetValueAtTime,
+            exponentialRampToValueAtTime: mockExponentialRampToValueAtTime,
+          },
+          connect: mockConnect,
+          start: mockStart,
+          stop: mockStop,
+        };
+
+        const mockGain = {
+          gain: {
+            setValueAtTime: mockSetValueAtTime,
+            exponentialRampToValueAtTime: mockExponentialRampToValueAtTime,
+          },
+          connect: mockConnect,
+        };
+
+        const mockDestination = {};
+        const mockAudioContextInstance = {
+          state: "running",
+          currentTime: 10,
+          createOscillator: vi.fn(() => mockOscillator),
+          createGain: vi.fn(() => mockGain),
+          destination: mockDestination,
+          resume: vi.fn().mockResolvedValue(undefined),
+        };
+
+        vi.stubGlobal("window", {
+          AudioContext: vi.fn(() => mockAudioContextInstance),
+        });
+
+        playGettingCloserChime();
+
+        expect(mockAudioContextInstance.createOscillator).toHaveBeenCalled();
+        expect(mockSetValueAtTime).toHaveBeenCalledWith(587.33, 10);
+        expect(mockStart).toHaveBeenCalledWith(10);
+        expect(mockStop).toHaveBeenCalledWith(10.45);
+      });
+
+      it("triggers 100ms vibration pattern for Level 1 Getting Closer", () => {
+        const mockVibrate = vi.fn().mockReturnValue(true);
+        vi.stubGlobal("navigator", { vibrate: mockVibrate });
+
+        triggerGettingCloserVibration();
+        expect(mockVibrate).toHaveBeenCalledWith([100]);
+      });
+
+      it("allows force option to preview sound even when sound is muted", () => {
+        setAudioAlertsEnabled(false);
+        expect(isAudioAlertsEnabled()).toBe(false);
+
+        const mockSetValueAtTime = vi.fn();
+        const mockAudioContextInstance = {
+          state: "running",
+          currentTime: 0,
+          createOscillator: vi.fn(() => ({
+            type: "sine",
+            frequency: { setValueAtTime: mockSetValueAtTime, exponentialRampToValueAtTime: vi.fn() },
+            connect: vi.fn(),
+            start: vi.fn(),
+            stop: vi.fn(),
+          })),
+          createGain: vi.fn(() => ({
+            gain: { setValueAtTime: mockSetValueAtTime, exponentialRampToValueAtTime: vi.fn() },
+            connect: vi.fn(),
+          })),
+          destination: {},
+          resume: vi.fn().mockResolvedValue(undefined),
+        };
+
+        vi.stubGlobal("window", { AudioContext: vi.fn(() => mockAudioContextInstance) });
+
+        // Normal chime suppressed
+        playGettingCloserChime();
+        expect(mockAudioContextInstance.createOscillator).not.toHaveBeenCalled();
+
+        // Forced preview succeeds
+        playGettingCloserChime({ force: true });
+        expect(mockAudioContextInstance.createOscillator).toHaveBeenCalled();
+      });
+
+      it("allows force option to preview vibration even when vibration is disabled", () => {
+        setVibrationAlertsEnabled(false);
+        expect(isVibrationAlertsEnabled()).toBe(false);
+
+        const mockVibrate = vi.fn().mockReturnValue(true);
+        vi.stubGlobal("navigator", { vibrate: mockVibrate });
+
+        // Normal vibration suppressed
+        triggerGettingCloserVibration();
+        expect(mockVibrate).not.toHaveBeenCalled();
+
+        // Forced preview succeeds
+        triggerGettingCloserVibration({ force: true });
+        expect(mockVibrate).toHaveBeenCalledWith([100]);
+      });
+    });
+
+    describe("Independent Sound and Vibration Preferences", () => {
+      it("manages vibration preferences independently from audio preferences", () => {
+        expect(isVibrationAlertsEnabled()).toBe(true);
+        expect(isAudioAlertsEnabled()).toBe(true);
+
+        // Turn off vibration only
+        setVibrationAlertsEnabled(false);
+        expect(isVibrationAlertsEnabled()).toBe(false);
+        expect(isAudioAlertsEnabled()).toBe(true);
+
+        // Turn off audio only
+        setAudioAlertsEnabled(false);
+        expect(isVibrationAlertsEnabled()).toBe(false);
+        expect(isAudioAlertsEnabled()).toBe(false);
+
+        // Turn vibration back on while audio is still off
+        setVibrationAlertsEnabled(true);
+        expect(isVibrationAlertsEnabled()).toBe(true);
+        expect(isAudioAlertsEnabled()).toBe(false);
+      });
+
+      it("detects vibration support accurately via isVibrationSupported()", () => {
+        vi.stubGlobal("navigator", {});
+        expect(isVibrationSupported()).toBe(false);
+
+        vi.stubGlobal("navigator", { vibrate: vi.fn() });
+        expect(isVibrationSupported()).toBe(true);
+      });
+
+      it("manages notification category preferences", () => {
+        const defaults = getNotificationCategoryPreferences();
+        expect(defaults.queueProximity).toBe(true);
+        expect(defaults.announcements).toBe(true);
+        expect(defaults.appointmentReminders).toBe(true);
+
+        setNotificationCategoryPreferences({
+          ...defaults,
+          queueProximity: false,
+        });
+
+        const updated = getNotificationCategoryPreferences();
+        expect(updated.queueProximity).toBe(false);
+        expect(updated.announcements).toBe(true);
+        expect(updated.appointmentReminders).toBe(true);
+      });
+    });
+
+    describe("Proximity Deduplication & Session Tracking", () => {
+      it("records and checks triggered proximity alert tiers per ticket", () => {
+        expect(hasProximityAlertBeenTriggered("tkt-001", 1)).toBe(false);
+        expect(hasProximityAlertBeenTriggered("tkt-001", 2)).toBe(false);
+
+        markProximityAlertTriggered("tkt-001", 1);
+        expect(hasProximityAlertBeenTriggered("tkt-001", 1)).toBe(true);
+        expect(hasProximityAlertBeenTriggered("tkt-001", 2)).toBe(false);
+
+        markProximityAlertTriggered("tkt-001", 2);
+        expect(hasProximityAlertBeenTriggered("tkt-001", 2)).toBe(true);
+      });
+
+      it("records and checks dismissed proximity alert types per ticket", () => {
+        expect(isProximityAlertDismissed("tkt-001", "CLOSER")).toBe(false);
+
+        dismissProximityAlert("tkt-001", "CLOSER");
+        expect(isProximityAlertDismissed("tkt-001", "CLOSER")).toBe(true);
+        expect(isProximityAlertDismissed("tkt-001", "NEXT")).toBe(false);
+      });
+    });
+
+    describe("TicketStatusAlert UI Component — Level 1 CLOSER", () => {
+      it("renders Level 1 Getting Closer banner with polite ARIA role and people ahead indicator", () => {
+        const html = renderToStaticMarkup(
+          <TicketStatusAlert
+            status="CLOSER"
+            peopleAhead={2}
+            displayToken="A42"
+            soundEnabled={true}
+            onToggleSound={() => {}}
+            onOpenPreferences={() => {}}
+            onDismiss={() => {}}
+          />
+        );
+
+        expect(html).toContain('role="status"');
+        expect(html).toContain('aria-live="polite"');
+        expect(html).toContain('data-testid="ticket-closer-heading"');
+        expect(html).toContain("You&#x27;re Getting Closer!");
+        expect(html).toContain("2 people ahead");
+        expect(html).toContain('aria-label="Open alert preferences"');
+      });
+    });
+
+    describe("NotificationPreferences UI Component", () => {
+      it("renders Notification Preferences modal when open", () => {
+        const html = renderToStaticMarkup(
+          <NotificationPreferences
+            isOpen={true}
+            onClose={() => {}}
+            soundEnabled={true}
+            onToggleSound={() => {}}
+            vibrationEnabled={true}
+            onToggleVibration={() => {}}
+          />
+        );
+
+        expect(html).toContain("Alert &amp; Notification Settings");
+        expect(html).toContain("Audio Chimes");
+        expect(html).toContain("Getting Closer");
+        expect(html).toContain("Up Next");
+        expect(html).toContain("Your Turn");
+        expect(html).toContain("Preview Sound");
+        expect(html).toContain("Notification Categories");
+      });
+
+      it("renders nothing when isOpen is false", () => {
+        const html = renderToStaticMarkup(
+          <NotificationPreferences
+            isOpen={false}
+            onClose={() => {}}
+            soundEnabled={true}
+            onToggleSound={() => {}}
+            vibrationEnabled={true}
+            onToggleVibration={() => {}}
+          />
+        );
+
+        expect(html).toBe("");
+      });
+    });
+
+    describe("Progressive Transition State Machine (TicketClient Proximity Logic)", () => {
+      class MockProximityTransitionController {
+        prevStatus: string | null = null;
+        highestTier = 0;
+        isInitialEvaluation = true;
+        isAlertDismissed = false;
+        activeAlertType: ProximityAlertType = "NONE";
+
+        closerChimes = 0;
+        closerVibrations = 0;
+        nextChimes = 0;
+        nextVibrations = 0;
+        calledChimes = 0;
+        calledVibrations = 0;
+        stopTitleAlert: (() => void) | null = null;
+
+        evaluate(peopleAhead: number | null, status: string, displayToken: string, ticketId: string) {
+          if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW", "RESCHEDULED"].includes(status)) {
+            this.stopTitleAlert?.();
+            this.stopTitleAlert = null;
+            this.activeAlertType = "NONE";
+            this.isAlertDismissed = false;
+            clearAlertStateForTicket(ticketId);
+            this.highestTier = 0;
+            this.prevStatus = status;
+            return;
+          }
+
+          const { tier, alertType } = resolveProximityTier(peopleAhead, status);
+
+          if (this.isInitialEvaluation) {
+            this.isInitialEvaluation = false;
+            this.highestTier = tier;
+            this.prevStatus = status;
+            if (tier > 0) {
+              this.activeAlertType = alertType;
+              this.isAlertDismissed = isProximityAlertDismissed(ticketId, alertType);
+            }
+            return;
+          }
+
+          if (tier > this.highestTier) {
+            this.highestTier = tier;
+            this.activeAlertType = alertType;
+            this.isAlertDismissed = false;
+
+            if (!hasProximityAlertBeenTriggered(ticketId, tier)) {
+              markProximityAlertTriggered(ticketId, tier);
+
+              if (tier === 1) {
+                this.closerChimes++;
+                this.closerVibrations++;
+                this.stopTitleAlert?.();
+                this.stopTitleAlert = startTitleFlashing("CLOSER", displayToken);
+              } else if (tier === 2) {
+                this.nextChimes++;
+                this.nextVibrations++;
+                this.stopTitleAlert?.();
+                this.stopTitleAlert = startTitleFlashing("NEXT", displayToken);
+              } else if (tier === 3) {
+                this.calledChimes++;
+                this.calledVibrations++;
+                this.stopTitleAlert?.();
+                this.stopTitleAlert = startTitleFlashing("CALLED", displayToken);
+              }
+            }
+          } else if (status === "CALLED" && this.prevStatus !== "CALLED") {
+            this.highestTier = 3;
+            this.activeAlertType = "CALLED";
+            this.isAlertDismissed = false;
+
+            if (!hasProximityAlertBeenTriggered(ticketId, 3)) {
+              markProximityAlertTriggered(ticketId, 3);
+              this.calledChimes++;
+              this.calledVibrations++;
+              this.stopTitleAlert?.();
+              this.stopTitleAlert = startTitleFlashing("CALLED", displayToken);
+            }
+          }
+
+          this.prevStatus = status;
+        }
+
+        dismiss(ticketId: string, alertType: ProximityAlertType) {
+          this.isAlertDismissed = true;
+          this.stopTitleAlert?.();
+          this.stopTitleAlert = null;
+          stopTitleFlashing();
+          dismissProximityAlert(ticketId, alertType);
+        }
+      }
+
+      it("initial snapshot with 3 people ahead suppresses alerts", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(3, "WAITING", "A10", "tkt-001");
+
+        expect(ctrl.closerChimes).toBe(0);
+        expect(ctrl.nextChimes).toBe(0);
+        expect(ctrl.calledChimes).toBe(0);
+        expect(ctrl.activeAlertType).toBe("NONE");
+        expect(doc.title).toBe("QueueFlow - Event");
+      });
+
+      it("queue advance from 3 to 2 people ahead triggers Level 1 Getting Closer", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(3, "WAITING", "A10", "tkt-001");
+
+        // Advance to 2 ahead
+        ctrl.evaluate(2, "WAITING", "A10", "tkt-001");
+        expect(ctrl.closerChimes).toBe(1);
+        expect(ctrl.closerVibrations).toBe(1);
+        expect(ctrl.activeAlertType).toBe("CLOSER");
+        expect(doc.title).toBe("🔔 2 AHEAD (A10)! - QueueFlow");
+      });
+
+      it("queue advance from 2 to 1 person ahead triggers Level 2 Up Next", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(3, "WAITING", "A10", "tkt-001");
+        ctrl.evaluate(2, "WAITING", "A10", "tkt-001");
+
+        // Advance to 1 ahead
+        ctrl.evaluate(1, "WAITING", "A10", "tkt-001");
+        expect(ctrl.nextChimes).toBe(1);
+        expect(ctrl.nextVibrations).toBe(1);
+        expect(ctrl.activeAlertType).toBe("NEXT");
+        expect(doc.title).toBe("🔔 UP NEXT (A10)! - QueueFlow");
+      });
+
+      it("queue advance from 1 to 0 people ahead while still WAITING does NOT trigger CALLED", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(3, "WAITING", "A10", "tkt-001");
+        ctrl.evaluate(1, "WAITING", "A10", "tkt-001");
+
+        // Advance to 0 ahead while WAITING
+        ctrl.evaluate(0, "WAITING", "A10", "tkt-001");
+        expect(ctrl.calledChimes).toBe(0);
+        expect(ctrl.calledVibrations).toBe(0);
+        expect(ctrl.activeAlertType).toBe("NEXT");
+        expect(doc.title).toBe("🔔 UP NEXT (A10)! - QueueFlow");
+      });
+
+      it("host calling ticket triggers Level 3 CALLED alert", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(3, "WAITING", "A10", "tkt-001");
+        ctrl.evaluate(0, "WAITING", "A10", "tkt-001");
+
+        // Host calls attendee
+        ctrl.evaluate(0, "CALLED", "A10", "tkt-001");
+        expect(ctrl.calledChimes).toBe(1);
+        expect(ctrl.calledVibrations).toBe(1);
+        expect(ctrl.activeAlertType).toBe("CALLED");
+        expect(doc.title).toBe("🚨 YOUR TURN (A10)! - QueueFlow");
+      });
+
+      it("direct jump from 4+ people ahead directly to 0 people ahead triggers Tier 2 without claiming CALLED", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(5, "WAITING", "A10", "tkt-001");
+
+        // Direct jump to 0 people ahead (e.g. people ahead were skipped)
+        ctrl.evaluate(0, "WAITING", "A10", "tkt-001");
+        expect(ctrl.nextChimes).toBe(1);
+        expect(ctrl.nextVibrations).toBe(1);
+        expect(ctrl.calledChimes).toBe(0);
+        expect(ctrl.calledVibrations).toBe(0);
+        expect(ctrl.activeAlertType).toBe("NEXT");
+        expect(doc.title).toBe("🔔 UP NEXT (A10)! - QueueFlow");
+      });
+
+      it("direct jump from 4+ people ahead directly to CALLED triggers Level 3 chime and vibration", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(5, "WAITING", "A10", "tkt-001");
+
+        // Direct jump to CALLED
+        ctrl.evaluate(0, "CALLED", "A10", "tkt-001");
+        expect(ctrl.calledChimes).toBe(1);
+        expect(ctrl.calledVibrations).toBe(1);
+        expect(ctrl.activeAlertType).toBe("CALLED");
+        expect(doc.title).toBe("🚨 YOUR TURN (A10)! - QueueFlow");
+      });
+
+      it("attendee dismiss stops title alert and persists dismissed state", () => {
+        const doc = { title: "QueueFlow - Event" };
+        vi.stubGlobal("document", doc);
+
+        const ctrl = new MockProximityTransitionController();
+        ctrl.evaluate(3, "WAITING", "A10", "tkt-001");
+        ctrl.evaluate(2, "WAITING", "A10", "tkt-001");
+
+        expect(ctrl.activeAlertType).toBe("CLOSER");
+        expect(ctrl.isAlertDismissed).toBe(false);
+
+        ctrl.dismiss("tkt-001", "CLOSER");
+        expect(ctrl.isAlertDismissed).toBe(true);
+        expect(doc.title).toBe("QueueFlow - Event");
+        expect(isProximityAlertDismissed("tkt-001", "CLOSER")).toBe(true);
+      });
     });
   });
 });
