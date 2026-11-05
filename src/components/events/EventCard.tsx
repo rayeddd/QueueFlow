@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Users, Calendar, MapPin, Clock, ChevronRight, User } from "lucide-react";
+import { Users, Calendar, MapPin, Clock, ChevronRight, User, Star } from "lucide-react";
 import { motion } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 
@@ -26,6 +26,11 @@ export interface EventData {
     timezone: string;
     rules?: unknown[];
     exceptions?: unknown[];
+  } | null;
+  ratingMetrics?: {
+    average: number;
+    count: number;
+    totalScore?: number;
   } | null;
   createdAt?: string | null;
 }
@@ -122,11 +127,23 @@ export function EventCard({ event }: EventCardProps) {
           )}
         </div>
 
-        {/* Host line */}
-        <p className="text-xs text-slate-400 flex items-center gap-1.5 mb-2.5">
-          <User className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-          <span className="truncate">Hosted by {event.hostDisplayName}</span>
-        </p>
+        {/* Host line & Rating */}
+        <div className="flex items-center justify-between gap-2 mb-2.5 text-xs text-slate-400">
+          <p className="flex items-center gap-1.5 truncate">
+            <User className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="truncate">Hosted by {event.hostDisplayName}</span>
+          </p>
+          {event.ratingMetrics && event.ratingMetrics.count > 0 && (
+            <span
+              data-testid={`event-card-rating-${event.id}`}
+              className="shrink-0 flex items-center gap-1 font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full text-[11px]"
+            >
+              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+              <span>{event.ratingMetrics.average.toFixed(1)}</span>
+              <span className="text-slate-400 font-normal">({event.ratingMetrics.count})</span>
+            </span>
+          )}
+        </div>
 
         {/* Description snippet */}
         <p className="text-xs sm:text-sm text-slate-300 line-clamp-2 mb-4 leading-relaxed">

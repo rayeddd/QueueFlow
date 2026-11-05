@@ -49,6 +49,12 @@ export async function GET(
       defaultApptConfig: data.defaultApptConfig || null,
       defaultQueueConfig: data.defaultQueueConfig || null,
       intakeSchema: Array.isArray(data.intakeSchema) ? data.intakeSchema : [],
+      ratingMetrics: data.ratingMetrics
+        ? {
+            average: Math.max(0, Number(data.ratingMetrics.average) || 0),
+            count: Math.max(0, Number(data.ratingMetrics.count) || 0),
+          }
+        : null,
       createdAt: data.createdAt?.toDate
         ? data.createdAt.toDate().toISOString()
         : typeof data.createdAt === 'string'

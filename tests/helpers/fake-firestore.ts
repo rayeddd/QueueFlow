@@ -232,7 +232,7 @@ export interface FakeDocSnapshot {
 
 type PendingWrite =
   | { kind: "create"; ref: FakeDocRef; data: DocData }
-  | { kind: "set"; ref: FakeDocRef; data: DocData }
+  | { kind: "set"; ref: FakeDocRef; data: DocData; merge?: boolean }
   | { kind: "update"; ref: FakeDocRef; data: DocData }
   | { kind: "delete"; ref: FakeDocRef };
 
@@ -273,8 +273,8 @@ export class FakeTransaction {
     return this;
   }
 
-  set(ref: FakeDocRef, data: DocData) {
-    this.writes.push({ kind: "set", ref, data });
+  set(ref: FakeDocRef, data: DocData, options?: { merge?: boolean }) {
+    this.writes.push({ kind: "set", ref, data, merge: options?.merge });
     return this;
   }
 
@@ -307,7 +307,10 @@ export class FakeTransaction {
         continue;
       }
       const existing = this.db.docs.get(write.ref.path);
-      const data = write.kind === "update" ? { ...existing!.data, ...write.data } : { ...write.data };
+      const data =
+        write.kind === "update" || (write.kind === "set" && write.merge && existing)
+          ? { ...existing!.data, ...write.data }
+          : { ...write.data };
       if (write.kind === "create") this.db.createdPaths.push(write.ref.path);
       this.db.docs.set(write.ref.path, { data, version: (existing?.version ?? 0) + 1 });
     }

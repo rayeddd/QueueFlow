@@ -89,6 +89,12 @@ export async function GET(req: NextRequest) {
         supportedModes: Array.isArray(data.supportedModes) ? data.supportedModes : [],
         location: data.location || null,
         schedule: data.schedule || null,
+        ratingMetrics: data.ratingMetrics
+          ? {
+              average: Math.max(0, Number(data.ratingMetrics.average) || 0),
+              count: Math.max(0, Number(data.ratingMetrics.count) || 0),
+            }
+          : null,
         createdAt: data.createdAt?.toDate
           ? data.createdAt.toDate().toISOString()
           : typeof data.createdAt === 'string'

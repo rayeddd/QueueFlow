@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ChevronLeft, Users, Calendar, AlertCircle, Loader2, Ticket } from "lucide-react";
+import { ChevronLeft, Users, Calendar, AlertCircle, Loader2, Ticket, Star } from "lucide-react";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { getFirebaseClient } from "@/lib/firebase/client";
@@ -14,6 +14,7 @@ import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlot
 import { EventVenueMap } from "@/components/events/EventVenueMap";
 import { EventComments } from "@/components/events/EventComments";
 import { EventAnnouncements } from "@/components/events/EventAnnouncements";
+import { EventRatingSection } from "@/components/events/EventRatingSection";
 import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
 import type { IntakeQuestion } from "@/lib/events/intake";
 
@@ -40,6 +41,11 @@ interface Event {
     defaultServiceTimeMins?: number;
   };
   intakeSchema?: IntakeQuestion[];
+  ratingMetrics?: {
+    average: number;
+    count: number;
+    totalScore: number;
+  };
   createdAt: string;
 }
 
@@ -176,8 +182,15 @@ export default function EventDetailsClient() {
               <div className="absolute inset-0 bg-gradient-to-t from-[#0B0A1A] via-transparent to-transparent" />
               <div className="absolute bottom-6 left-6 right-6 flex items-end justify-between">
                 <div>
-                  <div className="flex items-center gap-2 text-sm font-bold text-cyan-400 mb-3 uppercase tracking-wider drop-shadow-md">
+                  <div className="flex items-center gap-3 text-sm font-bold text-cyan-400 mb-3 uppercase tracking-wider drop-shadow-md flex-wrap">
                     <span>{event.category || "Event"}</span>
+                    {event.ratingMetrics && event.ratingMetrics.count > 0 && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold text-xs capitalize tracking-normal">
+                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                        <span>{event.ratingMetrics.average.toFixed(1)}</span>
+                        <span className="text-amber-300/70">({event.ratingMetrics.count})</span>
+                      </span>
+                    )}
                   </div>
                   <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight text-white drop-shadow-lg">
                     {event.title}
@@ -222,6 +235,14 @@ export default function EventDetailsClient() {
                 {event.location && (
                   <EventVenueMap location={event.location} />
                 )}
+
+                {/* Event Ratings Section (Phase 9.3 / REQ-07) */}
+                <EventRatingSection
+                  eventId={event.id}
+                  eventTitle={event.title}
+                  initialAverage={event.ratingMetrics?.average}
+                  initialCount={event.ratingMetrics?.count}
+                />
 
                 {/* Event Announcements & Live Reactions Section (Phase 9.2 / REQ-03) */}
                 <EventAnnouncements eventId={event.id} eventTitle={event.title} />

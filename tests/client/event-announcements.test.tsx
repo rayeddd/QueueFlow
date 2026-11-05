@@ -175,6 +175,15 @@ describe("EventAnnouncements & Reactions (Task 9.2 / REQ-03)", () => {
   /* 2. Visual Feedback for User Reaction State                                */
   /* -------------------------------------------------------------------------- */
   describe("User Reaction Visual Feedback", () => {
+    beforeEach(() => {
+      mockAuthValue = {
+        ...mockAuthValue,
+        user: { uid: "reg-user-123", isAnonymous: false } as unknown as FirebaseUser,
+        isAuthenticated: true,
+        isAnonymous: false,
+      };
+    });
+
     it("highlights LIKE button with aria-pressed='true' and active cyan styling when active", () => {
       const html = renderToStaticMarkup(
         <EventAnnouncements
