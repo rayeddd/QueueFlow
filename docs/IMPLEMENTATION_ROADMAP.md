@@ -329,10 +329,11 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Implemented based on guest eligibility policies.
 
 ## Phase 10 — Notifications and host communication
-* [ ] **10.1** Ticket status alerts and queue announcements.
-  * *Status*: `[ ]`
-  * *Deliverable*: State-change listener.
-  * *Acceptance*: Client detects when their ticket status shifts to "Called".
+* [x] **10.1** Ticket status alerts and queue announcements.
+  * *Status*: `[x]`
+  * *Deliverable*: Real-time ticket state transition listener (`TicketClient.tsx`, `TicketStatusAlert.tsx`, and `src/lib/tickets/alerts.ts`).
+  * *Acceptance*: Client detects genuine queue position changes without reload; suppresses alert on initial snapshot; delivers distinct audio chime and haptic feedback for NEXT_IN_LINE (NEXT) and CALLED transitions; flashes browser tab title with token until dismissed or resolved; provides user sound toggle with AudioContext unlocking; prevents duplicate alerts across snapshots and reconnects; dismisses alert cleanly without losing ticket status.
+  * *Evidence*: 28 automated client tests in `tests/client/ticket-alerts.test.tsx` (covering Web Audio synthesis, haptic vibration fallbacks, document title flashing and restoration, alert deduplication, session storage persistence, UI components, and the transition state machine), 45/45 test files passing with 825/825 tests in the full Vitest regression suite. End-to-end multi-state browser test verified in headless Chrome: initial WAITING ticket loads without alerts; real-time host update to NEXT triggers in-tab NEXT banner and `🔔 UP NEXT (A1)!` title flashing; sound toggle switches between Sound On and Muted; real-time host update to CALLED renders high-priority `IT'S YOUR TURN!` banner and `🚨 YOUR TURN (A1)!` title flashing; attendee dismissal immediately stops title flashing, restores base title, and collapses banner while preserving ticket status on hero card; transition to COMPLETED resolves smoothly with full teardown. TypeScript (`tsc --noEmit`), ESLint (`npm run lint`), build (`npm run build`), and `git diff --check` all pass with zero errors.
 * [ ] **10.2** In-tab visual, audio, and other supported notifications.
   * *Status*: `[ ]`
   * *Deliverable*: Local media triggers.

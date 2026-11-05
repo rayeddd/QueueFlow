@@ -13,42 +13,22 @@ import {
   type SessionData,
   type EventSummaryData
 } from "@/components/tickets/TicketView";
-
-function playCallingAlertChime() {
-  if (typeof window === "undefined") return;
-  try {
-    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15); // A5
-
-    gain.gain.setValueAtTime(0.2, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start();
-    osc.stop(ctx.currentTime + 0.4);
-  } catch {
-    // Ignore audio permission or context restrictions
-  }
-}
-
-function triggerCallingVibration() {
-  if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-    try {
-      navigator.vibrate([200, 100, 200]);
-    } catch {
-      // Ignore vibration error
-    }
-  }
-}
+import {
+  playNextInLineChime,
+  playCalledChime,
+  triggerNextVibration,
+  triggerCalledVibration,
+  startTitleFlashing,
+  stopTitleFlashing,
+  isAudioAlertsEnabled,
+  setAudioAlertsEnabled,
+  unlockAudioContext,
+  hasAlertBeenTriggered,
+  markAlertTriggered,
+  isAlertDismissedByAttendee,
+  dismissAlertForAttendee,
+  clearAlertStateForTicket,
+} from "@/lib/tickets/alerts";
 
 export default function TicketClient() {
   const params = useParams<{ eventId: string; ticketId: string }>();
@@ -66,7 +46,12 @@ export default function TicketClient() {
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
 
+  const isInitialSnapshotRef = useRef<boolean>(true);
   const prevStatusRef = useRef<string | null>(null);
+  const stopTitleAlertRef = useRef<(() => void) | null>(null);
+
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isAudioAlertsEnabled());
+  const [isAlertDismissed, setIsAlertDismissed] = useState<boolean>(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -153,12 +138,48 @@ export default function TicketClient() {
           setTicket(currentTicket);
           setLoading(false);
 
-          // Audio & haptic notification when transitioning to CALLED
-          if (prevStatusRef.current && prevStatusRef.current !== "CALLED" && tData.status === "CALLED") {
-            playCallingAlertChime();
-            triggerCallingVibration();
+          // Real-time status alert transitions (Task 10.1)
+          const currentStatus = tData.status;
+
+          if (isInitialSnapshotRef.current) {
+            isInitialSnapshotRef.current = false;
+            prevStatusRef.current = currentStatus;
+            // Restore dismissal state if attendee already dismissed in this session
+            if (currentStatus === "NEXT" || currentStatus === "CALLED") {
+              setIsAlertDismissed(isAlertDismissedByAttendee(ticketId, currentStatus));
+            }
+            // Initial snapshot never triggers audible/vibrating alerts
+          } else {
+            const previousStatus = prevStatusRef.current;
+            prevStatusRef.current = currentStatus;
+
+            if (previousStatus !== currentStatus) {
+              if (currentStatus === "NEXT") {
+                setIsAlertDismissed(false);
+                if (!hasAlertBeenTriggered(ticketId, "NEXT")) {
+                  markAlertTriggered(ticketId, "NEXT");
+                  playNextInLineChime();
+                  triggerNextVibration();
+                  stopTitleAlertRef.current?.();
+                  stopTitleAlertRef.current = startTitleFlashing("NEXT", tData.queueData?.displayToken);
+                }
+              } else if (currentStatus === "CALLED") {
+                setIsAlertDismissed(false);
+                if (!hasAlertBeenTriggered(ticketId, "CALLED")) {
+                  markAlertTriggered(ticketId, "CALLED");
+                  playCalledChime();
+                  triggerCalledVibration();
+                  stopTitleAlertRef.current?.();
+                  stopTitleAlertRef.current = startTitleFlashing("CALLED", tData.queueData?.displayToken);
+                }
+              } else if (["COMPLETED", "CANCELLED", "SKIPPED", "NO_SHOW", "RESCHEDULED"].includes(currentStatus)) {
+                stopTitleAlertRef.current?.();
+                stopTitleAlertRef.current = null;
+                setIsAlertDismissed(false);
+                clearAlertStateForTicket(ticketId);
+              }
+            }
           }
-          prevStatusRef.current = tData.status;
 
           // Local ticket continuity persistence (Task 7.6A / DEC-02)
           if (["WAITING", "NEXT", "CALLED"].includes(tData.status)) {
@@ -234,8 +255,31 @@ export default function TicketClient() {
       if (unsubTicket) unsubTicket();
       if (unsubSession) unsubSession();
       if (unsubEvent) unsubEvent();
+      stopTitleAlertRef.current?.();
+      stopTitleAlertRef.current = null;
+      stopTitleFlashing();
     };
   }, [eventId, ticketId, refreshKey]);
+
+  // Audio & Dismissal Alert Handlers (Task 10.1)
+  const handleToggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    setAudioAlertsEnabled(next);
+    if (next) {
+      unlockAudioContext();
+    }
+  };
+
+  const handleDismissAlert = () => {
+    setIsAlertDismissed(true);
+    stopTitleAlertRef.current?.();
+    stopTitleAlertRef.current = null;
+    stopTitleFlashing();
+    if (ticket?.status === "NEXT" || ticket?.status === "CALLED") {
+      dismissAlertForAttendee(ticketId, ticket.status);
+    }
+  };
 
   // Attendee Cancellation Handler
   const handleCancelTicket = async () => {
@@ -280,6 +324,10 @@ export default function TicketClient() {
       cancelError={cancelError}
       onCancelTicket={handleCancelTicket}
       onRetry={handleRetry}
+      soundEnabled={soundEnabled}
+      onToggleSound={handleToggleSound}
+      onDismissAlert={handleDismissAlert}
+      isAlertDismissed={isAlertDismissed}
     />
   );
 }

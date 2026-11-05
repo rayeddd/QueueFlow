@@ -14,7 +14,6 @@ import {
   Radio, 
   Clock, 
   MapPin, 
-  Sparkles,
   Building2,
   RotateCcw,
   User,
@@ -23,10 +22,13 @@ import {
   ArrowRight,
   ClipboardList,
   Pause,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
+import { TicketStatusAlert } from "./TicketStatusAlert";
 import { getTicketTimezoneDetails } from "@/lib/appointments/schedule";
 import type { IntakeResponseSnapshot } from "@/lib/events/intake";
 
@@ -110,6 +112,11 @@ export interface TicketViewProps {
   cancelError?: string | null;
   onCancelTicket?: () => Promise<void>;
   onRetry?: () => void;
+  // Alert Props (Task 10.1)
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
+  onDismissAlert?: () => void;
+  isAlertDismissed?: boolean;
 }
 
 export function formatTimestamp(ts: unknown): string | null {
@@ -142,6 +149,10 @@ export function TicketView({
   cancelError = null,
   onCancelTicket,
   onRetry,
+  soundEnabled = true,
+  onToggleSound,
+  onDismissAlert,
+  isAlertDismissed = false,
 }: TicketViewProps) {
   const [showCancelModal, setShowCancelModal] = useState(false);
 
@@ -187,7 +198,6 @@ export function TicketView({
 
   // Resolved timestamp formatting
   const resolvedTimeStr = formatTimestamp(ticket?.resolvedAt);
-  const calledTimeStr = formatTimestamp(ticket?.calledAt);
 
   // Loading Skeleton State
   if (loading) {
@@ -298,6 +308,31 @@ export function TicketView({
           </Link>
 
           <div className="flex items-center gap-2.5">
+            {isLiveQueue && !isTerminal && onToggleSound && (
+              <button
+                type="button"
+                onClick={onToggleSound}
+                aria-label={soundEnabled ? "Mute alert audio" : "Unmute alert audio"}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold transition-all border ${
+                  soundEnabled
+                    ? "bg-cyan-500/10 text-cyan-300 border-cyan-500/20 hover:bg-cyan-500/20"
+                    : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
+                }`}
+                title={soundEnabled ? "Audio alerts enabled" : "Audio alerts muted"}
+              >
+                {soundEnabled ? (
+                  <>
+                    <Volume2 className="w-3 h-3 text-cyan-400" />
+                    <span>Sound On</span>
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3 h-3 text-slate-400" />
+                    <span>Muted</span>
+                  </>
+                )}
+              </button>
+            )}
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-500/20">
               <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
               <span>Live Sync</span>
@@ -307,54 +342,27 @@ export function TicketView({
         </header>
 
         {/* CALLED State: Top High-Priority Alert Banner */}
-        {isCalled && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            role="alert"
-            aria-live="assertive"
-            className="p-5 rounded-3xl bg-gradient-to-r from-emerald-600/30 via-emerald-500/20 to-cyan-500/20 border-2 border-emerald-400/50 shadow-xl shadow-emerald-950/40 text-left flex items-start gap-3.5"
-          >
-            <div className="w-10 h-10 rounded-2xl bg-emerald-500 text-emerald-950 flex items-center justify-center shrink-0 shadow-lg shadow-emerald-500/30 animate-pulse">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-extrabold text-white tracking-tight">
-                IT&apos;S YOUR TURN!
-              </h1>
-              <p className="text-xs sm:text-sm text-emerald-200/90 mt-0.5 leading-snug">
-                Your ticket is currently being called. Please proceed immediately to the service counter.
-              </p>
-              {calledTimeStr && (
-                <span className="inline-block mt-2 text-[10px] font-mono font-medium text-emerald-300/80">
-                  Called at {calledTimeStr}
-                </span>
-              )}
-            </div>
-          </motion.div>
+        {isCalled && !isAlertDismissed && (
+          <TicketStatusAlert
+            status="CALLED"
+            displayToken={ticket?.queueData?.displayToken}
+            calledAt={ticket?.calledAt}
+            soundEnabled={soundEnabled}
+            onToggleSound={onToggleSound || (() => {})}
+            onDismiss={onDismissAlert || (() => {})}
+          />
         )}
 
         {/* NEXT State: Urgent Alert Banner */}
-        {isNext && (
-          <motion.div
-            initial={{ opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            role="status"
-            aria-live="polite"
-            className="p-4 rounded-2xl bg-cyan-500/15 border border-cyan-500/30 shadow-lg shadow-cyan-950/20 text-left flex items-center gap-3.5"
-          >
-            <div className="w-9 h-9 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">
-                You&apos;re Next in Line
-              </div>
-              <p className="text-xs text-slate-200 mt-0.5">
-                Please be ready near the service point. You will be called shortly.
-              </p>
-            </div>
-          </motion.div>
+        {isNext && !isAlertDismissed && (
+          <TicketStatusAlert
+            status="NEXT"
+            displayToken={ticket?.queueData?.displayToken}
+            calledAt={ticket?.calledAt}
+            soundEnabled={soundEnabled}
+            onToggleSound={onToggleSound || (() => {})}
+            onDismiss={onDismissAlert || (() => {})}
+          />
         )}
 
         {/* Session PAUSED Alert Banner */}
