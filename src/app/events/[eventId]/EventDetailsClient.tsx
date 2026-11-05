@@ -13,6 +13,7 @@ import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets
 import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlotPicker";
 import { EventVenueMap } from "@/components/events/EventVenueMap";
 import { EventComments } from "@/components/events/EventComments";
+import { EventAnnouncements } from "@/components/events/EventAnnouncements";
 import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
 import type { IntakeQuestion } from "@/lib/events/intake";
 
@@ -221,6 +222,9 @@ export default function EventDetailsClient() {
                 {event.location && (
                   <EventVenueMap location={event.location} />
                 )}
+
+                {/* Event Announcements & Live Reactions Section (Phase 9.2 / REQ-03) */}
+                <EventAnnouncements eventId={event.id} eventTitle={event.title} />
 
                 {/* Event Comments Section (Phase 9.1 / REQ-02) */}
                 <EventComments eventId={event.id} eventTitle={event.title} />

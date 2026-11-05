@@ -37,6 +37,7 @@ import {
   getFriendlyTimezoneName,
 } from "@/lib/appointments/schedule";
 import type { IntakeResponseSnapshot } from "@/lib/events/intake";
+import { HostAnnouncementComposer } from "@/components/host/HostAnnouncementComposer";
 
 type ApptFilterStatus = "ALL" | "BOOKED" | "CHECKED_IN" | "COMPLETED" | "NO_SHOW" | "CANCELLED" | "RESCHEDULED";
 
@@ -1018,6 +1019,11 @@ export function HostDashboardContent({
               })}
             </div>
           )}
+
+          {/* Host Announcement Broadcast Section (Phase 9.2 / REQ-03) */}
+          <div className="mt-8">
+            <HostAnnouncementComposer eventId={eventId} />
+          </div>
         </div>
       </div>
     );
@@ -1494,6 +1500,9 @@ export function HostDashboardContent({
                 <p className="text-xs text-center text-slate-500 mt-4">Queue is empty</p>
               )}
             </div>
+
+            {/* Host Announcement Composer (Phase 9.2 / REQ-03) */}
+            <HostAnnouncementComposer eventId={eventId} />
           </div>
         </div>
       </div>

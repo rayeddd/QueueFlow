@@ -5,12 +5,14 @@ import { ticketsRouter } from "./routers/tickets";
 import { eventsRouter } from "./routers/events";
 import { usersRouter } from "./routers/users";
 import { commentsRouter } from "./routers/comments";
+import { announcementsRouter } from "./routers/announcements";
 
 export const appRouter = router({
   users: usersRouter,
   tickets: ticketsRouter,
   events: eventsRouter,
   comments: commentsRouter,
+  announcements: announcementsRouter,
   healthCheck: publicProcedure.query(() => {
     return { status: "ok" };
   }),
