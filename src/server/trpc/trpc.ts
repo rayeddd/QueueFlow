@@ -60,6 +60,36 @@ const isEmailVerified = t.middleware(({ ctx, next }) => {
 export const verifiedProcedure = protectedProcedure.use(isEmailVerified);
 
 /**
+ * Helper to check registered (non-anonymous) account status (REQ-02 / DEC-03).
+ * Ordinary comments require a registered user, but do not require email verification or phone OTP.
+ */
+export function requireRegisteredUser(user: AuthenticatedUser | null): void {
+  if (!user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+  }
+  if (user.isAnonymous) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "A registered QueueFlow account is required to post comments.",
+    });
+  }
+}
+
+/**
+ * Middleware ensuring the authenticated user is non-anonymous (registered account).
+ */
+const isRegisteredUser = t.middleware(({ ctx, next }) => {
+  requireRegisteredUser(ctx.user);
+  return next({
+    ctx: {
+      user: ctx.user!,
+    },
+  });
+});
+
+export const registeredProcedure = protectedProcedure.use(isRegisteredUser);
+
+/**
  * Helper to check phone verification inside procedures or mutations.
  */
 export function requireVerifiedPhone(user: AuthenticatedUser | null): void {

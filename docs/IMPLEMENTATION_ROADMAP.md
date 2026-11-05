@@ -305,11 +305,12 @@ This document is the single source of truth for implementation progress and what
   * *Evidence*: 22 automated integration tests in `tests/server/trpc/routers/tickets.appointment-cancel-reschedule.test.ts` and 5 client tests in `tests/client/appointment-ticket-detail.test.tsx` (267/267 full test suite pass). `tsc --noEmit`, `npm run lint`, `npm run build`, and `git diff --check` all pass cleanly with zero errors.
 
 ## Phase 9 — Realtime social and feedback features
-* [ ] **9.1** Realtime comments without page refresh.
-  * *Status*: `[ ]`
+* [x] **9.1** Realtime comments without page refresh.
+  * *Status*: `[x]`
   * *Reqs*: REQ-02
-  * *Deliverable*: `onSnapshot` chat feed.
-  * *Acceptance*: A second client observes a new comment appear without refreshing their browser.
+  * *Deliverable*: Dedicated comments tRPC router (`comments.list`, `comments.post`), server-side non-anonymous registered user gate (`requireRegisteredUser`), Firestore security rules (`firestore.rules` public read, server-mediated create, non-anonymous author/host update & delete), mobile-first real-time client feed (`EventComments.tsx`) with Firestore `onSnapshot` listener and tRPC fallback, character counter (500 chars max), verified host badge (`HOST`), and event detail integration (`EventDetailsClient.tsx`).
+  * *Acceptance*: All visitors (including anonymous walk-in guests) can read event discussions in real-time without refreshing; only registered users with verified non-anonymous accounts can submit comments; submissions strictly validate non-empty text and <=500 characters; author identity and host status are derived authoritatively on the server; anonymous visitors receive an explanatory banner with a login/register CTA.
+  * *Evidence*: 15 automated backend unit/integration tests in `tests/server/trpc/routers/comments.test.ts` and 9 client UI tests in `tests/client/event-comments.test.tsx` (737/737 full test suite pass). Multi-client headless browser E2E test verified: real DOM mounting, anonymous prompt, sign-in CTA redirect, empty state, real-time comment delivery via Firestore `onSnapshot` without page reload, second observer client reception, unauthenticated backend rejection (HTTP 401), and real-time deletion reflection. Live security rules verified via source inspection (no dedicated emulator runner present). Typecheck (`tsc --noEmit`), lint (`npm run lint`), build (`npm run build`), and `git diff --check` all pass cleanly with zero errors.
 * [ ] **9.2** Like/dislike functionality with live counts.
   * *Status*: `[ ]`
   * *Reqs*: REQ-03
@@ -463,7 +464,7 @@ These pending policy choices must be addressed by the user before related tasks 
 
 * **[?] DEC-01**: Whether a host may join their own event's queue.
 * **[?] DEC-02**: Guest ticket transfer and recovery behavior.
-* **[?] DEC-03**: Guest eligibility to comment and rate.
+* **[x] DEC-03 (Resolved for Event Comments v1 — owner-approved)**: Guest eligibility to comment and rate. Finalized policy for event comments (Task 9.1 / REQ-02): Public comment reading is enabled for everyone, including anonymous visitors; comment submission strictly requires a registered QueueFlow account (anonymous Firebase sessions are denied); registered hosts may post comments; enforced authoritatively on the server via tRPC (rejecting anonymous tokens) and backed by Firestore security rules. Rating submission policy remains governed under Task 9.3.
 * **[?] DEC-04**: Appointment cancellation, rescheduling, and early check-in logic.
 * **[x] DEC-05 (Resolved for Live Queue v1 — owner-approved)**: Ticket cancellation & terminal states. Attendee can cancel their own WAITING ticket; host can cancel any WAITING ticket. Neither can cancel CALLED tickets (must be resolved via Complete, Skip, or No-Show). CANCELLED, COMPLETED, SKIPPED, and NO_SHOW are terminal in v1 (no grace periods or reinstatement). Tickets are preserved with `resolvedAt`. Appointment cancellation deferred to Phase 8.
 * **[?] DEC-06**: Chatbot placement in the UI.
@@ -487,7 +488,7 @@ These pending policy choices must be addressed by the user before related tasks 
 | ID | Title | Status | Tasks | Evidence |
 |---|---|---|---|---|
 | REQ-01 | REQ-01 — ERD | `[x]` Completed | 1.2 | Logical ERD reconciled in queueflow-erd.drawio; PDF re-export documented under BLK-02 |
-| REQ-02 | REQ-02 — Real-Time Comments | `[ ]` Not started | 9.1 | - |
+| REQ-02 | REQ-02 — Real-Time Comments | `[x]` Completed | 9.1 | Dedicated comments tRPC router (comments.list, comments.post) with non-anonymous check (DEC-03), safe QueueFlow User fallback, firestore.rules public read and author/host update/delete, onSnapshot real-time listener with tRPC fallback, 500-char counter, host badging, and EventComments integration (24 tests: 15 server, 9 client; 737/737 suite pass; multi-client browser E2E verified) |
 | REQ-03 | REQ-03 — Like/Dislike | `[ ]` Not started | 9.2 | - |
 | REQ-04 | REQ-04 — Real-Time Username Verification | `[x]` Completed | 4.6 | Root /usernames/{normalizedUsername} registry with Admin SDK isolation (firestore.rules), format validation, reserved name blocking, debounced UI feedback in registration and profile, and atomic transaction race-condition handling (12 server tests, 14 client tests) |
 | REQ-05 | REQ-05 — Email and Phone Verification | `[x]` Completed | 4.3, 4.4 | Email verification verified in Task 4.3 with send/resend cooldown, reactive refresh, RouteGuard gate, and verifiedProcedure; Phone OTP verification for registered hosts verified in Task 4.4 with linkWithPhoneNumber, RecaptchaVerifier, 60s cooldown, authoritative ID token/Admin SDK verification, fail-closed getVerificationStatus, verifiedHostProcedure on events.create (DEC-10), and RouteGuard requireVerifiedHost gate (49 tests across Tasks 4.3 & 4.4, 604/604 suite pass; live Firebase SMS exchange in sandboxed browser BLOCKED due to container network isolation) |

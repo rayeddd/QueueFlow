@@ -25,7 +25,7 @@ service cloud.firestore {
     function isValidCommentText(text) {
       return text is string
         && text.trim().size() > 0
-        && text.size() <= 2000;
+        && text.size() <= 500;
     }
 
     // --- USERS ---
@@ -69,19 +69,25 @@ service cloud.firestore {
       }
 
       // --- COMMENTS (Hybrid) ---
-      // Creation via tRPC. Updates and deletes remain client-native.
+      // Public read for everyone including anonymous visitors (DEC-03).
+      // Creation strictly via backend tRPC / Admin SDK (allow create: if false).
+      // Updates and deletes require a registered account and author/host ownership.
       match /comments/{commentId} {
         allow read: if true;
 
         allow create: if false; // Mutated via tRPC to securely derive author identity
 
         allow update: if isAuthenticated()
-          && resource.data.authorId == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
-          && isValidCommentText(request.resource.data.text);
+          && request.auth.token.firebase.sign_in_provider != 'anonymous'
+          && (resource.data.authorId == request.auth.uid || resource.data.userId == request.auth.uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'content'])
+          && (
+            (request.resource.data.text != null && isValidCommentText(request.resource.data.text)) ||
+            (request.resource.data.content != null && isValidCommentText(request.resource.data.content))
+          );
 
         allow delete: if isAuthenticated() && (
-          resource.data.authorId == request.auth.uid ||
+          (request.auth.token.firebase.sign_in_provider != 'anonymous' && (resource.data.authorId == request.auth.uid || resource.data.userId == request.auth.uid)) ||
           isEventHost(eventId)
         );
       }

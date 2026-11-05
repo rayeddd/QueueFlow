@@ -12,6 +12,7 @@ import { trpc } from "@/lib/trpc/client";
 import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
 import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlotPicker";
 import { EventVenueMap } from "@/components/events/EventVenueMap";
+import { EventComments } from "@/components/events/EventComments";
 import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
 import type { IntakeQuestion } from "@/lib/events/intake";
 
@@ -220,6 +221,9 @@ export default function EventDetailsClient() {
                 {event.location && (
                   <EventVenueMap location={event.location} />
                 )}
+
+                {/* Event Comments Section (Phase 9.1 / REQ-02) */}
+                <EventComments eventId={event.id} eventTitle={event.title} />
               </div>
 
               <div className="flex flex-col gap-4">

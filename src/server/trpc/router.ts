@@ -4,11 +4,13 @@ import { z } from "zod";
 import { ticketsRouter } from "./routers/tickets";
 import { eventsRouter } from "./routers/events";
 import { usersRouter } from "./routers/users";
+import { commentsRouter } from "./routers/comments";
 
 export const appRouter = router({
   users: usersRouter,
   tickets: ticketsRouter,
   events: eventsRouter,
+  comments: commentsRouter,
   healthCheck: publicProcedure.query(() => {
     return { status: "ok" };
   }),
