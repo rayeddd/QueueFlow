@@ -62,6 +62,13 @@ describe("Phase 10 — Task 10.3: FCM Dispatcher & Queue Proximity Push", () => 
       expect(callArgs.notification.title).toBe("Queue Alert");
       expect(callArgs.notification.body).toBe("You are up next!");
       expect(callArgs.webpush.fcmOptions.link).toBe("/ticket/evt_1");
+      expect(callArgs.android).toEqual({
+        notification: {
+          channelId: "queueflow_alerts",
+          sound: "default",
+        },
+        priority: "high",
+      });
     });
 
     it("respects category preferences and filters out opted-out users", async () => {

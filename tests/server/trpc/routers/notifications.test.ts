@@ -130,6 +130,42 @@ describe("notificationsRouter (Phase 10 — Task 10.3: FCM Infrastructure)", () 
       // The same doc should now belong to User B (atomic overwrite)
       expect(db.getData(`device_installations/${tokenHash}`)?.userId).toBe(USER_B_UID);
     });
+
+    it("accepts platform: 'android' and stores it in device_installations", async () => {
+      const anonUser: AuthenticatedUser = {
+        uid: ANON_UID,
+        emailVerified: false,
+        isAnonymous: true,
+      };
+      const caller = createCaller(anonUser);
+      const token = "fcm_token_android_device_12345";
+      const tokenHash = hashDeviceToken(token);
+
+      const res = await caller.notifications.registerDevice({
+        token,
+        platform: "android",
+      });
+
+      expect(res.success).toBe(true);
+      const stored = db.getData(`device_installations/${tokenHash}`);
+      expect(stored?.platform).toBe("android");
+    });
+
+    it("rejects unauthorized platforms such as 'ios' with validation error", async () => {
+      const anonUser: AuthenticatedUser = {
+        uid: ANON_UID,
+        emailVerified: false,
+        isAnonymous: true,
+      };
+      const caller = createCaller(anonUser);
+
+      await expect(
+        caller.notifications.registerDevice({
+          token: "fcm_token_ios_device_12345",
+          platform: "ios" as unknown as "web",
+        })
+      ).rejects.toThrow();
+    });
   });
 
   describe("notifications.unregisterDevice", () => {

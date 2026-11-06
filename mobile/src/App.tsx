@@ -3,6 +3,7 @@ import { Layers, Sparkles, Ticket } from 'lucide-react';
 import { BottomNav, NavTab } from './components/BottomNav';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { BackendConnectivityCard } from './components/BackendConnectivityCard';
+import { PushNotificationCard } from './components/PushNotificationCard';
 
 function MobileAppContent() {
   const [activeTab, setActiveTab] = useState<NavTab>('explore');
@@ -63,6 +64,9 @@ function MobileAppContent() {
 
             {/* Live Backend & Auth Connectivity Section */}
             <BackendConnectivityCard />
+
+            {/* Native Android Push Notifications */}
+            <PushNotificationCard onNavigateToTab={setActiveTab} />
           </div>
         )}
 
@@ -90,6 +94,7 @@ function MobileAppContent() {
               <p className="text-xs text-slate-400">Manage your guest session, credentials, and backend connection.</p>
             </div>
             <BackendConnectivityCard />
+            <PushNotificationCard onNavigateToTab={setActiveTab} />
           </div>
         )}
       </main>

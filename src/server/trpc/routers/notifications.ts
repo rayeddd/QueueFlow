@@ -33,7 +33,7 @@ export const notificationsRouter = router({
     .input(
       z.object({
         token: z.string().min(10, "Valid device token required"),
-        platform: z.enum(["web"]).default("web"),
+        platform: z.enum(["web", "android"]).default("web"),
         categories: notificationCategoriesSchema.optional(),
       })
     )

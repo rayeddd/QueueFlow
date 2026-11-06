@@ -8,6 +8,8 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
       'server-only': path.resolve(__dirname, './node_modules/server-only/empty.js'),
+      '@capacitor/core': path.resolve(__dirname, './mobile/node_modules/@capacitor/core'),
+      '@capacitor/push-notifications': path.resolve(__dirname, './mobile/node_modules/@capacitor/push-notifications'),
     },
   },
 });

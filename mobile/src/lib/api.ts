@@ -42,6 +42,41 @@ export interface MobileTRPCClient {
       }>>;
     };
   };
+  notifications: {
+    registerDevice: {
+      mutate: (input: {
+        token: string;
+        platform?: 'web' | 'android';
+        categories?: {
+          queueProximity?: boolean;
+          announcements?: boolean;
+          appointmentReminders?: boolean;
+        };
+      }) => Promise<{ success: boolean; tokenHash: string }>;
+    };
+    unregisterDevice: {
+      mutate: (input: { token: string }) => Promise<{ success: boolean }>;
+    };
+    updatePreferences: {
+      mutate: (input: {
+        token?: string;
+        categories: {
+          queueProximity: boolean;
+          announcements: boolean;
+          appointmentReminders: boolean;
+        };
+      }) => Promise<{ success: boolean; categories: any }>;
+    };
+    getPreferences: {
+      query: (input?: { token?: string }) => Promise<{
+        categories: {
+          queueProximity: boolean;
+          announcements: boolean;
+          appointmentReminders: boolean;
+        };
+      }>;
+    };
+  };
 }
 
 export function getApiBaseUrl(): {
@@ -51,7 +86,9 @@ export function getApiBaseUrl(): {
   error?: string;
 } {
   const envUrl = import.meta.env.VITE_API_BASE_URL;
-  const isProd = Boolean(import.meta.env.PROD);
+  const isProd =
+    import.meta.env.MODE === 'production' ||
+    (Boolean(import.meta.env.PROD) && import.meta.env.MODE !== 'development');
 
   const validation = validateApiUrl(envUrl, isProd);
 

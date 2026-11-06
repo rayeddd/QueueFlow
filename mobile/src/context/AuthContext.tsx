@@ -18,6 +18,7 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { getMobileFirebaseClient } from '../lib/firebase';
+import { unregisterPushNotifications } from '../lib/notifications';
 
 export interface AuthContextValue {
   user: FirebaseUser | null;
@@ -232,6 +233,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!isConfigured || !auth) throw new Error(configError || 'Firebase not configured');
 
     try {
+      try {
+        await unregisterPushNotifications();
+      } catch (pushErr) {
+        console.warn('[QueueFlow Mobile] Failed to clean up push notifications on sign-out:', pushErr);
+      }
       await firebaseSignOut(auth);
       // Automatically provision a fresh guest session on sign-out
       try {

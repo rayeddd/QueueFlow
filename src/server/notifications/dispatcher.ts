@@ -92,6 +92,13 @@ export async function sendPushNotificationToUsers(
             body: payload.body,
           },
           data: payload.data,
+          android: {
+            notification: {
+              channelId: "queueflow_alerts",
+              sound: "default",
+            },
+            priority: "high",
+          },
           webpush: {
             notification: {
               icon: "/icon-192.png",
