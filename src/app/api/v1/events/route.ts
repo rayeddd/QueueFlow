@@ -2,6 +2,36 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { z } from "zod";
 
+const ALLOWED_ORIGINS = new Set([
+  "http://localhost:5173",
+  "http://localhost:4173",
+  "https://localhost",
+  "capacitor://localhost",
+]);
+
+function getCorsHeaders(origin: string | null): Record<string, string> {
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    return {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Max-Age": "86400",
+      "Vary": "Origin",
+    };
+  }
+  return {
+    "Vary": "Origin",
+  };
+}
+
+export async function OPTIONS(req: NextRequest) {
+  const origin = req.headers.get("origin");
+  return new NextResponse(null, {
+    status: 204,
+    headers: getCorsHeaders(origin),
+  });
+}
+
 const querySchema = z.object({
   status: z.literal("ACTIVE").optional(),
   category: z.string().optional(),
@@ -105,18 +135,23 @@ export async function GET(req: NextRequest) {
 
     const nextCursor = hasMore ? actualDocs[actualDocs.length - 1].id : null;
 
-    return NextResponse.json({
-      data: events,
-      metadata: {
-        nextCursor,
-        count: events.length,
+    return NextResponse.json(
+      {
+        data: events,
+        metadata: {
+          nextCursor,
+          count: events.length,
+        },
       },
-    });
+      {
+        headers: getCorsHeaders(req.headers.get("origin")),
+      }
+    );
   } catch (error) {
     console.error("Error fetching events:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500 }
+      { status: 500, headers: getCorsHeaders(req.headers.get("origin")) }
     );
   }
 }
