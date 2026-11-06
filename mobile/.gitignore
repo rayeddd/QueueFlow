@@ -1,0 +1,20 @@
+# Mobile build outputs
+dist/
+dist-ssr/
+*.local
+
+# Node modules
+node_modules/
+
+# Android generated native build artifacts
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/.idea/
+android/*.iml
+
+# Environment variables
+.env
+.env.local
+
