@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getApiBaseUrl, createMobileTrpcClient, fetchActiveEvents } from '../../mobile/src/lib/api';
+import { validateApiUrl } from '../../mobile/src/lib/validate-api-url';
 import { getMobileFirebaseConfig } from '../../mobile/src/lib/firebase';
 import { formatAuthError } from '../../mobile/src/context/AuthContext';
 
@@ -44,9 +45,107 @@ describe('Mobile API & Connectivity Module', () => {
 
   it('fetchActiveEvents handles HTTP failure status cleanly', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:3000');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(null, { status: 500 }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Server unavailable' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    }));
 
-    await expect(fetchActiveEvents(5)).rejects.toThrow('Failed to fetch active events: HTTP 500');
+    await expect(fetchActiveEvents(5)).rejects.toThrow('Server unavailable');
+  });
+
+  it('fetchActiveEvents handles network connection failure', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:3000');
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    await expect(fetchActiveEvents(5)).rejects.toThrow('Network connection failed: Failed to fetch');
+  });
+
+  it('fetchActiveEvents handles non-JSON malformed server responses safely', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:3000');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('<html>Bad Gateway</html>', {
+      status: 502,
+      headers: { 'Content-Type': 'text/html' },
+    }));
+
+    await expect(fetchActiveEvents(5)).rejects.toThrow('Invalid response format from server (HTTP 502)');
+  });
+
+  it('flags production warning when local or cleartext URL is used in production', () => {
+    vi.stubEnv('PROD', true);
+    vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:3000');
+    const localCheck = getApiBaseUrl();
+    expect(localCheck.isProductionWarning).toBe(true);
+
+    vi.stubEnv('VITE_API_BASE_URL', 'https://queueflow.example.com');
+    const prodCheck = getApiBaseUrl();
+    expect(prodCheck.isProductionWarning).toBe(false);
+  });
+});
+
+describe('Mobile API URL Build-Time & Runtime Validator', () => {
+  it('rejects missing or empty API URL in production mode', () => {
+    const resUndefined = validateApiUrl(undefined, true);
+    expect(resUndefined.valid).toBe(false);
+    expect(resUndefined.error).toContain('required for production builds');
+
+    const resEmpty = validateApiUrl('   ', true);
+    expect(resEmpty.valid).toBe(false);
+    expect(resEmpty.error).toContain('required for production builds');
+  });
+
+  it('rejects http://localhost:3000 in production mode', () => {
+    const res = validateApiUrl('http://localhost:3000', true);
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('strictly require HTTPS');
+  });
+
+  it('rejects https://localhost in production mode', () => {
+    const res = validateApiUrl('https://localhost:3000', true);
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('cannot use localhost or loopback address');
+  });
+
+  it('rejects http://10.0.2.2:3000 in production mode', () => {
+    const res = validateApiUrl('http://10.0.2.2:3000', true);
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('strictly require HTTPS');
+  });
+
+  it('rejects https://10.0.2.2:3000 in production mode', () => {
+    const res = validateApiUrl('https://10.0.2.2:3000', true);
+    expect(res.valid).toBe(false);
+    expect(res.error).toContain('cannot use Android emulator alias');
+  });
+
+  it('rejects malformed URLs in both production and development modes', () => {
+    const resProd = validateApiUrl('not-a-valid-url', true);
+    expect(resProd.valid).toBe(false);
+    expect(resProd.error).toContain('malformed');
+
+    const resDev = validateApiUrl('not-a-valid-url', false);
+    expect(resDev.valid).toBe(false);
+    expect(resDev.error).toContain('malformed');
+  });
+
+  it('accepts valid HTTPS production API URL and normalizes trailing slashes', () => {
+    const res = validateApiUrl('https://api.queueflow.com///', true);
+    expect(res.valid).toBe(true);
+    expect(res.normalizedUrl).toBe('https://api.queueflow.com');
+    expect(res.error).toBeUndefined();
+  });
+
+  it('development mode accepts http://localhost:3000, 10.0.2.2, and dev tunnels', () => {
+    const resLocal = validateApiUrl('http://localhost:3000', false);
+    expect(resLocal.valid).toBe(true);
+    expect(resLocal.normalizedUrl).toBe('http://localhost:3000');
+
+    const resEmulator = validateApiUrl('http://10.0.2.2:3000', false);
+    expect(resEmulator.valid).toBe(true);
+    expect(resEmulator.normalizedUrl).toBe('http://10.0.2.2:3000');
+
+    const resTunnel = validateApiUrl('https://dev-tunnel.ngrok-free.app', false);
+    expect(resTunnel.valid).toBe(true);
+    expect(resTunnel.normalizedUrl).toBe('https://dev-tunnel.ngrok-free.app');
   });
 });
 

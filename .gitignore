@@ -146,4 +146,8 @@ yarn-error.log*
 next-env.d.ts
 
 !src/lib/
+!mobile/src/lib/
 !.env.example
+
+# Local Firebase Android configuration
+/mobile/android/app/google-services.json

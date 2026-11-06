@@ -316,6 +316,15 @@ export const BackendConnectivityCard: React.FC = () => {
           <span className="font-mono text-slate-200">{apiConfig.url || 'Not configured'}</span>
         </div>
 
+        {apiConfig.isProductionWarning && (
+          <div className="p-2.5 rounded-xl bg-amber-950/40 border border-amber-800/80 text-amber-300 text-[11px] flex items-center space-x-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>
+              Insecure local API URL in production mode. Release APK builds block cleartext HTTP traffic and require a reachable HTTPS endpoint.
+            </span>
+          </div>
+        )}
+
         {/* Probe 1: Public Health Check */}
         <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-1.5">
           <div className="flex items-center justify-between text-xs">

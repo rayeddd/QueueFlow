@@ -2,17 +2,21 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { appRouter } from "@/server/trpc/router";
 import { createContext } from "@/server/trpc/context";
 
-const ALLOWED_ORIGINS = new Set([
-  "http://localhost:5173",
-  "http://localhost:4173",
-  "https://localhost",
-  "capacitor://localhost",
-]);
+function isAllowedOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  if (origin === "https://localhost" || origin === "capacitor://localhost") {
+    return true;
+  }
+  if (process.env.NODE_ENV !== "production") {
+    return origin === "http://localhost:5173" || origin === "http://localhost:4173";
+  }
+  return false;
+}
 
 function getCorsHeaders(origin: string | null): Record<string, string> {
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
+  if (isAllowedOrigin(origin)) {
     return {
-      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Origin": origin!,
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "Authorization, Content-Type, x-trpc-source",
       "Access-Control-Max-Age": "86400",

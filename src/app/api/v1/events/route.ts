@@ -2,17 +2,21 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { z } from "zod";
 
-const ALLOWED_ORIGINS = new Set([
-  "http://localhost:5173",
-  "http://localhost:4173",
-  "https://localhost",
-  "capacitor://localhost",
-]);
+function isAllowedOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  if (origin === "https://localhost" || origin === "capacitor://localhost") {
+    return true;
+  }
+  if (process.env.NODE_ENV !== "production") {
+    return origin === "http://localhost:5173" || origin === "http://localhost:4173";
+  }
+  return false;
+}
 
 function getCorsHeaders(origin: string | null): Record<string, string> {
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
+  if (isAllowedOrigin(origin)) {
     return {
-      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Origin": origin!,
       "Access-Control-Allow-Methods": "GET, OPTIONS",
       "Access-Control-Allow-Headers": "Authorization, Content-Type",
       "Access-Control-Max-Age": "86400",
@@ -40,6 +44,9 @@ const querySchema = z.object({
 });
 
 export async function GET(req: NextRequest) {
+  const origin = req.headers.get("origin");
+  const corsHeaders = getCorsHeaders(origin);
+
   // Read searchParams outside the try-catch block.
   // Next.js throws an internal bailout error here during static prerendering to switch to dynamic rendering.
   // By not catching it, we allow Next.js to handle the interruption gracefully.
@@ -51,7 +58,7 @@ export async function GET(req: NextRequest) {
     if (!query.success) {
       return NextResponse.json(
         { error: "Invalid query parameters", details: query.error.format() },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
@@ -75,7 +82,7 @@ export async function GET(req: NextRequest) {
       if (!cursorDoc.exists) {
         return NextResponse.json(
           { error: "Invalid cursor" },
-          { status: 400 }
+          { status: 400, headers: corsHeaders }
         );
       }
 
@@ -83,13 +90,13 @@ export async function GET(req: NextRequest) {
       if (cursorData?.status !== "ACTIVE") {
         return NextResponse.json(
           { error: "Incompatible cursor: event is not ACTIVE" },
-          { status: 400 }
+          { status: 400, headers: corsHeaders }
         );
       }
       if (category && cursorData?.category !== category) {
         return NextResponse.json(
           { error: "Incompatible cursor: category mismatch" },
-          { status: 400 }
+          { status: 400, headers: corsHeaders }
         );
       }
 
@@ -144,14 +151,14 @@ export async function GET(req: NextRequest) {
         },
       },
       {
-        headers: getCorsHeaders(req.headers.get("origin")),
+        headers: corsHeaders,
       }
     );
   } catch (error) {
     console.error("Error fetching events:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500, headers: getCorsHeaders(req.headers.get("origin")) }
+      { status: 500, headers: corsHeaders }
     );
   }
 }
