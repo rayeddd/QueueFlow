@@ -21,6 +21,7 @@
     "paths": {
       "@/*": ["./src/*"],
       "@capacitor/core": ["./mobile/node_modules/@capacitor/core"],
+      "@capacitor/app": ["./mobile/node_modules/@capacitor/app"],
       "@capacitor/push-notifications": ["./mobile/node_modules/@capacitor/push-notifications"]
     }
   },

@@ -8,7 +8,11 @@ export default defineConfig({
     alias: {
       '@': path.resolve(__dirname, './src'),
       'server-only': path.resolve(__dirname, './node_modules/server-only/empty.js'),
+      react: path.resolve(__dirname, './node_modules/react'),
+      'react-dom': path.resolve(__dirname, './node_modules/react-dom'),
+      'lucide-react': path.resolve(__dirname, './node_modules/lucide-react'),
       '@capacitor/core': path.resolve(__dirname, './mobile/node_modules/@capacitor/core'),
+      '@capacitor/app': path.resolve(__dirname, './mobile/node_modules/@capacitor/app'),
       '@capacitor/push-notifications': path.resolve(__dirname, './mobile/node_modules/@capacitor/push-notifications'),
       'firebase/firestore': path.resolve(__dirname, './node_modules/firebase/firestore'),
     },

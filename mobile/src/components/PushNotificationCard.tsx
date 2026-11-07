@@ -21,11 +21,17 @@ import {
 } from '../lib/notifications';
 import type { PushNotificationSchema } from '@capacitor/push-notifications';
 
+import type { NavTab } from '../context/NavigationContext';
+
 interface PushNotificationCardProps {
-  onNavigateToTab?: (tab: 'explore' | 'tickets' | 'profile') => void;
+  onNavigateToTab?: (tab: NavTab) => void;
+  onOpenTicketDetail?: (eventId: string, ticketId: string) => void;
 }
 
-export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({ onNavigateToTab }) => {
+export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
+  onNavigateToTab,
+  onOpenTicketDetail,
+}) => {
   const isAndroid = isNativeAndroid();
 
   const [permission, setPermission] = useState<string>('checking');
@@ -77,8 +83,12 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({ onNa
                 timestamp: new Date().toLocaleTimeString(),
                 source: 'action',
               });
-              if (action.data.ticketId && onNavigateToTab) {
-                onNavigateToTab('tickets');
+              if (action.data.ticketId) {
+                if (action.data.eventId && onOpenTicketDetail) {
+                  onOpenTicketDetail(action.data.eventId, action.data.ticketId);
+                } else if (onNavigateToTab) {
+                  onNavigateToTab('activity');
+                }
               }
             }
           },
@@ -88,7 +98,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({ onNa
     return () => {
       mounted = false;
     };
-  }, [onNavigateToTab]);
+  }, [onNavigateToTab, onOpenTicketDetail]);
 
   const handleEnablePush = useCallback(async () => {
     setLoading(true);
@@ -115,9 +125,13 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({ onNa
             source: 'action',
           });
 
-          // If notification contains a ticketId, automatically navigate to tickets tab
-          if (action.data.ticketId && onNavigateToTab) {
-            onNavigateToTab('tickets');
+          // If notification contains a ticketId, navigate to detail or activity tab
+          if (action.data.ticketId) {
+            if (action.data.eventId && onOpenTicketDetail) {
+              onOpenTicketDetail(action.data.eventId, action.data.ticketId);
+            } else if (onNavigateToTab) {
+              onNavigateToTab('activity');
+            }
           }
         },
         onTokenRegistered: (hash: string) => {
@@ -139,7 +153,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({ onNa
     } finally {
       setLoading(false);
     }
-  }, [onNavigateToTab]);
+  }, [onNavigateToTab, onOpenTicketDetail]);
 
   const handleUnregister = useCallback(async () => {
     setLoading(true);
@@ -306,12 +320,24 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({ onNa
               Payload: {JSON.stringify(lastNotification.data)}
             </div>
           )}
-          {Boolean(lastNotification.data?.ticketId) && onNavigateToTab && (
+          {Boolean(lastNotification.data?.ticketId) && (
             <button
-              onClick={() => onNavigateToTab('tickets')}
+              onClick={() => {
+                const tId = lastNotification.data?.ticketId as string;
+                const eId = lastNotification.data?.eventId as string;
+                if (eId && tId && onOpenTicketDetail) {
+                  onOpenTicketDetail(eId, tId);
+                } else if (onNavigateToTab) {
+                  onNavigateToTab('activity');
+                }
+              }}
               className="mt-1 text-[11px] text-cyan-400 hover:text-cyan-300 font-medium flex items-center space-x-1"
             >
-              <span>View Ticket in Tickets Tab</span>
+              <span>
+                {lastNotification.data?.eventId && onOpenTicketDetail
+                  ? 'Open Ticket Details'
+                  : 'View in My Activity'}
+              </span>
               <ExternalLink className="w-3 h-3" />
             </button>
           )}
