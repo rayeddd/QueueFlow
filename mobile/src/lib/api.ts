@@ -67,6 +67,7 @@ export interface AppointmentTicketItem {
   sessionId: string;
   apptData: AppointmentSlotData | null;
   createdAt: string | null;
+  completedAt?: string | null;
 }
 
 export interface MyTicketsResult {
