@@ -1,5 +1,6 @@
 import { Layers } from 'lucide-react';
 import { BottomNav } from './components/BottomNav';
+import { PushNotificationCoordinator } from './components/PushNotificationCoordinator';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NavigationProvider, useNavigation } from './context/NavigationContext';
 import { ExploreScreen } from './screens/ExploreScreen';
@@ -87,6 +88,7 @@ export default function App() {
   return (
     <AuthProvider>
       <NavigationProvider>
+        <PushNotificationCoordinator />
         <MobileAppContent />
       </NavigationProvider>
     </AuthProvider>

@@ -8,7 +8,6 @@ import {
   AlertCircle,
   Smartphone,
   Radio,
-  ExternalLink,
 } from 'lucide-react';
 import {
   isNativeAndroid,
@@ -16,10 +15,7 @@ import {
   requestAndRegisterPushNotifications,
   unregisterPushNotifications,
   getRegisteredTokenHash,
-  initPushIfGranted,
-  type ParsedNotificationAction,
 } from '../lib/notifications';
-import type { PushNotificationSchema } from '@capacitor/push-notifications';
 
 import type { NavTab } from '../context/NavigationContext';
 
@@ -28,10 +24,7 @@ interface PushNotificationCardProps {
   onOpenTicketDetail?: (eventId: string, ticketId: string) => void;
 }
 
-export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
-  onNavigateToTab,
-  onOpenTicketDetail,
-}) => {
+export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
   const isAndroid = isNativeAndroid();
 
   const [permission, setPermission] = useState<string>('checking');
@@ -41,19 +34,10 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Live notification state for testing/observability
-  const [lastNotification, setLastNotification] = useState<{
-    title?: string;
-    body?: string;
-    data?: Record<string, unknown>;
-    timestamp: string;
-    source: 'foreground' | 'action';
-  } | null>(null);
-
-  // Check initial permission status and initialize listeners if already granted
+  // Check initial permission status and existing token hash
   useEffect(() => {
     let mounted = true;
-    checkPushPermissionStatus().then(async (status) => {
+    checkPushPermissionStatus().then((status) => {
       if (!mounted) return;
       setPermission(status);
       const existingHash = getRegisteredTokenHash();
@@ -61,44 +45,11 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
         setIsRegistered(true);
         setTokenHash(existingHash);
       }
-      if (status === 'granted') {
-        await initPushIfGranted({
-          onNotificationReceived: (notification: PushNotificationSchema) => {
-            if (mounted) {
-              setLastNotification({
-                title: notification.title,
-                body: notification.body,
-                data: notification.data,
-                timestamp: new Date().toLocaleTimeString(),
-                source: 'foreground',
-              });
-            }
-          },
-          onNotificationActionPerformed: (action: ParsedNotificationAction) => {
-            if (mounted) {
-              setLastNotification({
-                title: action.title,
-                body: action.body,
-                data: action.data as Record<string, unknown>,
-                timestamp: new Date().toLocaleTimeString(),
-                source: 'action',
-              });
-              if (action.data.ticketId) {
-                if (action.data.eventId && onOpenTicketDetail) {
-                  onOpenTicketDetail(action.data.eventId, action.data.ticketId);
-                } else if (onNavigateToTab) {
-                  onNavigateToTab('activity');
-                }
-              }
-            }
-          },
-        });
-      }
     });
     return () => {
       mounted = false;
     };
-  }, [onNavigateToTab, onOpenTicketDetail]);
+  }, []);
 
   const handleEnablePush = useCallback(async () => {
     setLoading(true);
@@ -107,33 +58,6 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
 
     try {
       const result = await requestAndRegisterPushNotifications({
-        onNotificationReceived: (notification: PushNotificationSchema) => {
-          setLastNotification({
-            title: notification.title,
-            body: notification.body,
-            data: notification.data,
-            timestamp: new Date().toLocaleTimeString(),
-            source: 'foreground',
-          });
-        },
-        onNotificationActionPerformed: (action: ParsedNotificationAction) => {
-          setLastNotification({
-            title: action.title,
-            body: action.body,
-            data: action.data as Record<string, unknown>,
-            timestamp: new Date().toLocaleTimeString(),
-            source: 'action',
-          });
-
-          // If notification contains a ticketId, navigate to detail or activity tab
-          if (action.data.ticketId) {
-            if (action.data.eventId && onOpenTicketDetail) {
-              onOpenTicketDetail(action.data.eventId, action.data.ticketId);
-            } else if (onNavigateToTab) {
-              onNavigateToTab('activity');
-            }
-          }
-        },
         onTokenRegistered: (hash: string) => {
           setIsRegistered(true);
           setTokenHash(hash);
@@ -145,7 +69,13 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
       });
 
       setPermission(result.permission);
-      if (!result.isRegistered && result.error) {
+      if (result.isRegistered) {
+        setIsRegistered(true);
+        if (result.registeredTokenHash) {
+          setTokenHash(result.registeredTokenHash);
+        }
+        setFeedback('Device successfully registered for FCM notifications.');
+      } else if (result.error) {
         setError(result.error);
       }
     } catch (err: unknown) {
@@ -153,7 +83,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [onNavigateToTab, onOpenTicketDetail]);
+  }, []);
 
   const handleUnregister = useCallback(async () => {
     setLoading(true);
@@ -300,49 +230,6 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = ({
           </button>
         )}
       </div>
-
-      {/* Observability: Last Received Push (for Emulator verification) */}
-      {lastNotification && (
-        <div className="p-3 rounded-xl bg-indigo-950/30 border border-indigo-800/50 space-y-1.5 text-xs">
-          <div className="flex items-center justify-between text-indigo-300 font-semibold">
-            <span className="flex items-center space-x-1">
-              <BellRing className="w-3.5 h-3.5" />
-              <span>Latest Alert ({lastNotification.source})</span>
-            </span>
-            <span className="text-[10px] text-indigo-400/80 font-mono">
-              {lastNotification.timestamp}
-            </span>
-          </div>
-          <div className="text-white font-medium">{lastNotification.title}</div>
-          <div className="text-slate-300 text-[11px]">{lastNotification.body}</div>
-          {lastNotification.data && Object.keys(lastNotification.data).length > 0 && (
-            <div className="mt-1 pt-1 border-t border-indigo-800/40 text-[10px] font-mono text-cyan-300">
-              Payload: {JSON.stringify(lastNotification.data)}
-            </div>
-          )}
-          {Boolean(lastNotification.data?.ticketId) && (
-            <button
-              onClick={() => {
-                const tId = lastNotification.data?.ticketId as string;
-                const eId = lastNotification.data?.eventId as string;
-                if (eId && tId && onOpenTicketDetail) {
-                  onOpenTicketDetail(eId, tId);
-                } else if (onNavigateToTab) {
-                  onNavigateToTab('activity');
-                }
-              }}
-              className="mt-1 text-[11px] text-cyan-400 hover:text-cyan-300 font-medium flex items-center space-x-1"
-            >
-              <span>
-                {lastNotification.data?.eventId && onOpenTicketDetail
-                  ? 'Open Ticket Details'
-                  : 'View in My Activity'}
-              </span>
-              <ExternalLink className="w-3 h-3" />
-            </button>
-          )}
-        </div>
-      )}
     </section>
   );
 };

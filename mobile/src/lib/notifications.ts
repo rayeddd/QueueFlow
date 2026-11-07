@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import {
   PushNotifications,
   type Channel,
@@ -11,6 +11,40 @@ import {
 import { trpc } from './api';
 
 export const QUEUEFLOW_NOTIFICATION_CHANNEL_ID = 'queueflow_alerts';
+
+// Permission grant event listeners for coordinating root listener lifecycle
+type PushPermissionGrantedListener = () => void;
+const permissionGrantedListeners = new Set<PushPermissionGrantedListener>();
+
+export function onPushPermissionGranted(listener: PushPermissionGrantedListener): () => void {
+  permissionGrantedListeners.add(listener);
+  return () => {
+    permissionGrantedListeners.delete(listener);
+  };
+}
+
+export function notifyPushPermissionGranted(): void {
+  for (const listener of permissionGrantedListeners) {
+    try {
+      listener();
+    } catch (err) {
+      console.warn('[QueueFlow Push] Error in permission granted listener:', err);
+    }
+  }
+}
+
+// In-memory retained cold-start action buffer to prevent loss during React StrictMode mount/remount cycles
+let retainedColdStartAction: ParsedNotificationAction | null = null;
+
+export function getAndClearRetainedColdStartAction(): ParsedNotificationAction | null {
+  const action = retainedColdStartAction;
+  retainedColdStartAction = null;
+  return action;
+}
+
+export function setRetainedColdStartAction(action: ParsedNotificationAction | null): void {
+  retainedColdStartAction = action;
+}
 
 export interface PushNotificationPayloadData {
   eventId?: string;
@@ -41,6 +75,9 @@ export interface PushRegistrationStatus {
 let currentDeviceToken: string | null = null;
 let currentTokenHash: string | null = null;
 let listenersAttached = false;
+let registrationHandle: PluginListenerHandle | null = null;
+let registrationErrorHandle: PluginListenerHandle | null = null;
+let registrationListenersActive = false;
 
 /**
  * Checks whether the current runtime environment is native Android.
@@ -101,20 +138,88 @@ export async function checkPushPermissionStatus(): Promise<PermissionStatus['rec
 export function parseNotificationData(
   rawNotification: PushNotificationSchema
 ): PushNotificationPayloadData {
-  const data = (rawNotification.data || {}) as Record<string, unknown>;
+  if (!rawNotification || typeof rawNotification !== 'object') {
+    return {};
+  }
+  const data = (rawNotification.data && typeof rawNotification.data === 'object'
+    ? rawNotification.data
+    : {}) as Record<string, unknown>;
 
   const parsed: PushNotificationPayloadData = {};
-  if (typeof data.eventId === 'string') parsed.eventId = data.eventId;
-  if (typeof data.ticketId === 'string') parsed.ticketId = data.ticketId;
-  if (typeof data.announcementId === 'string') parsed.announcementId = data.announcementId;
-  if (typeof data.type === 'string') parsed.type = data.type as any;
+  if (typeof data.eventId === 'string' && data.eventId.trim()) {
+    parsed.eventId = data.eventId.trim();
+  }
+  if (typeof data.ticketId === 'string' && data.ticketId.trim()) {
+    parsed.ticketId = data.ticketId.trim();
+  }
+  if (typeof data.announcementId === 'string' && data.announcementId.trim()) {
+    parsed.announcementId = data.announcementId.trim();
+  }
+  if (typeof data.type === 'string' && data.type.trim()) {
+    parsed.type = data.type.trim().toUpperCase();
+  }
 
   // Sanitize navigation URL to strictly internal relative paths
-  if (typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) {
-    parsed.url = data.url;
+  if (typeof data.url === 'string') {
+    const trimmedUrl = data.url.trim();
+    if (trimmedUrl.startsWith('/') && !trimmedUrl.startsWith('//')) {
+      parsed.url = trimmedUrl;
+    }
   }
 
   return parsed;
+}
+
+/**
+ * Attaches an application-level listener for notification tap actions (pushNotificationActionPerformed).
+ * Returns the PluginListenerHandle for explicit handle ownership and cleanup.
+ */
+export async function addPushNotificationActionListener(
+  callback: (action: ParsedNotificationAction) => void
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+
+  try {
+    return await PushNotifications.addListener(
+      'pushNotificationActionPerformed',
+      (action: ActionPerformed) => {
+        const payloadData = parseNotificationData(action.notification);
+        const parsedAction: ParsedNotificationAction = {
+          actionId: action.actionId,
+          title: action.notification?.title,
+          body: action.notification?.body,
+          data: payloadData,
+          targetInternalUrl: payloadData.url,
+        };
+        callback(parsedAction);
+      }
+    );
+  } catch (err) {
+    console.warn('[QueueFlow Push] Failed to add action listener:', err);
+    return null;
+  }
+}
+
+/**
+ * Attaches an application-level listener for foreground notification receipt (pushNotificationReceived).
+ * Returns the PluginListenerHandle for explicit handle ownership and cleanup.
+ */
+export async function addPushNotificationReceivedListener(
+  callback: (notification: PushNotificationSchema) => void
+): Promise<PluginListenerHandle | null> {
+  if (!isNativeAndroid()) return null;
+
+  try {
+    return await PushNotifications.addListener(
+      'pushNotificationReceived',
+      (notification: PushNotificationSchema) => {
+        callback(notification);
+      }
+    );
+  } catch (err) {
+    console.warn('[QueueFlow Push] Failed to add received listener:', err);
+    return null;
+  }
 }
 
 export interface RegisterPushOptions {
@@ -130,55 +235,76 @@ export interface RegisterPushOptions {
 }
 
 /**
+ * Attaches scoped listeners for FCM registration and registrationError.
+ * Uses explicit handle management and never calls PushNotifications.removeAllListeners().
+ */
+export async function attachRegistrationListeners(
+  options: RegisterPushOptions = {}
+): Promise<void> {
+  if (!isNativeAndroid() || registrationListenersActive) return;
+
+  try {
+    registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
+      try {
+        currentDeviceToken = token.value;
+        // Register device with backend authoritative tRPC endpoint
+        const res = await trpc.notifications.registerDevice.mutate({
+          token: token.value,
+          platform: 'android',
+          categories: options.categories,
+        });
+
+        currentTokenHash = res.tokenHash;
+        options.onTokenRegistered?.(res.tokenHash);
+      } catch (regErr: unknown) {
+        const msg = regErr instanceof Error ? regErr.message : 'Backend device registration failed';
+        console.error('[QueueFlow Push] Backend registration failed:', msg);
+        options.onError?.(msg);
+      }
+    });
+
+    registrationErrorHandle = await PushNotifications.addListener('registrationError', (error: RegistrationError) => {
+      console.error('[QueueFlow Push] Native FCM registration failed:', error.error);
+      options.onError?.(error.error);
+    });
+
+    registrationListenersActive = true;
+  } catch (err) {
+    console.warn('[QueueFlow Push] Failed to attach registration listeners:', err);
+  }
+}
+
+/**
  * Attaches push notification event listeners if not already active.
- * Guarantees listeners are attached at most once and cleans up previous listeners first.
+ * Retained for backwards compatibility; attaches registration listeners and optional caller callbacks
+ * without calling removeAllListeners().
  */
 export async function attachPushListeners(
   options: RegisterPushOptions = {}
 ): Promise<void> {
   if (!isNativeAndroid() || listenersAttached) return;
 
-  await PushNotifications.removeAllListeners();
+  await attachRegistrationListeners(options);
 
-  await PushNotifications.addListener('registration', async (token: Token) => {
-    try {
-      currentDeviceToken = token.value;
-      // Register device with backend authoritative tRPC endpoint
-      const res = await trpc.notifications.registerDevice.mutate({
-        token: token.value,
-        platform: 'android',
-        categories: options.categories,
-      });
+  if (options.onNotificationReceived) {
+    await PushNotifications.addListener('pushNotificationReceived', (notification: PushNotificationSchema) => {
+      options.onNotificationReceived?.(notification);
+    });
+  }
 
-      currentTokenHash = res.tokenHash;
-      options.onTokenRegistered?.(res.tokenHash);
-    } catch (regErr: unknown) {
-      const msg = regErr instanceof Error ? regErr.message : 'Backend device registration failed';
-      console.error('[QueueFlow Push] Backend registration failed:', msg);
-      options.onError?.(msg);
-    }
-  });
-
-  await PushNotifications.addListener('registrationError', (error: RegistrationError) => {
-    console.error('[QueueFlow Push] Native FCM registration failed:', error.error);
-    options.onError?.(error.error);
-  });
-
-  await PushNotifications.addListener('pushNotificationReceived', (notification: PushNotificationSchema) => {
-    options.onNotificationReceived?.(notification);
-  });
-
-  await PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
-    const payloadData = parseNotificationData(action.notification);
-    const parsedAction: ParsedNotificationAction = {
-      actionId: action.actionId,
-      title: action.notification.title,
-      body: action.notification.body,
-      data: payloadData,
-      targetInternalUrl: payloadData.url,
-    };
-    options.onNotificationActionPerformed?.(parsedAction);
-  });
+  if (options.onNotificationActionPerformed) {
+    await PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
+      const payloadData = parseNotificationData(action.notification);
+      const parsedAction: ParsedNotificationAction = {
+        actionId: action.actionId,
+        title: action.notification?.title,
+        body: action.notification?.body,
+        data: payloadData,
+        targetInternalUrl: payloadData.url,
+      };
+      options.onNotificationActionPerformed?.(parsedAction);
+    });
+  }
 
   listenersAttached = true;
 }
@@ -236,10 +362,13 @@ export async function requestAndRegisterPushNotifications(
     // 2. Ensure Android notification channel is configured
     const channelCreated = await setupAndroidNotificationChannel();
 
-    // 3. Attach listeners before triggering register()
-    await attachPushListeners(options);
+    // 3. Notify application coordinator that permission has been granted
+    notifyPushPermissionGranted();
 
-    // 4. Trigger native FCM registration
+    // 4. Attach scoped FCM registration listeners (NEVER purges global listeners, avoids duplicate action listeners)
+    await attachRegistrationListeners(options);
+
+    // 5. Trigger native FCM registration
     await PushNotifications.register();
 
     return {
@@ -280,7 +409,24 @@ export async function unregisterPushNotifications(): Promise<{ success: boolean;
       }
     }
 
-    await PushNotifications.removeAllListeners();
+    // Explicit handle cleanup for registration listeners
+    if (registrationHandle) {
+      try {
+        await registrationHandle.remove();
+      } catch {
+        // ignore
+      }
+      registrationHandle = null;
+    }
+    if (registrationErrorHandle) {
+      try {
+        await registrationErrorHandle.remove();
+      } catch {
+        // ignore
+      }
+      registrationErrorHandle = null;
+    }
+    registrationListenersActive = false;
     listenersAttached = false;
     currentDeviceToken = null;
     currentTokenHash = null;
@@ -305,5 +451,17 @@ export async function unregisterPushNotifications(): Promise<{ success: boolean;
  */
 export function getRegisteredTokenHash(): string | null {
   return currentTokenHash;
+}
+
+/**
+ * Resets internal registration tracking state for test isolation.
+ */
+export function resetPushRegistrationState(): void {
+  registrationListenersActive = false;
+  listenersAttached = false;
+  registrationHandle = null;
+  registrationErrorHandle = null;
+  currentDeviceToken = null;
+  currentTokenHash = null;
 }
 

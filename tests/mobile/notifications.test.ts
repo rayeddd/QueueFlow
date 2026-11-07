@@ -236,17 +236,17 @@ describe('Mobile Push Notifications Module', () => {
       expect(PushNotifications.register).not.toHaveBeenCalled();
     });
 
-    it('unregisters device from backend and removes listeners on cleanup', async () => {
+    it('unregisters device from backend and removes listeners on cleanup without global purge', async () => {
       vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({
         success: true,
       });
 
       const unregStatus = await unregisterPushNotifications();
       expect(unregStatus.success).toBe(true);
-      expect(PushNotifications.removeAllListeners).toHaveBeenCalled();
+      expect(PushNotifications.removeAllListeners).not.toHaveBeenCalled();
     });
 
-    it('attaches listeners only once across repeated calls', async () => {
+    it('attaches scoped registration listeners only once across repeated calls', async () => {
       vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({
         receive: 'granted',
       });
@@ -258,7 +258,9 @@ describe('Mobile Push Notifications Module', () => {
 
       await requestAndRegisterPushNotifications();
       const initialListenerCount = vi.mocked(PushNotifications.addListener).mock.calls.length;
-      expect(initialListenerCount).toBe(4);
+      // Scoped FCM registration attaches 2 listeners: registration and registrationError (action/received owned solely by Coordinator)
+      expect(initialListenerCount).toBe(2);
+      expect(PushNotifications.removeAllListeners).not.toHaveBeenCalled();
 
       // Second call while already attached
       await requestAndRegisterPushNotifications();
@@ -281,7 +283,8 @@ describe('Mobile Push Notifications Module', () => {
 
       expect(initialized).toBe(true);
       expect(PushNotifications.createChannel).toHaveBeenCalled();
-      expect(vi.mocked(PushNotifications.addListener).mock.calls.length).toBe(4);
+      // Scoped listeners: registration, registrationError, and the requested action listener
+      expect(vi.mocked(PushNotifications.addListener).mock.calls.length).toBe(3);
 
       // Simulate a notification tap action delivered by native layer
       (
