@@ -7,6 +7,13 @@ import {
   inMemoryPersistence,
   type Auth,
 } from 'firebase/auth';
+import {
+  initializeFirestore,
+  getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 
 export interface FirebaseMobileConfig {
   apiKey: string;
@@ -20,11 +27,17 @@ export interface FirebaseMobileConfig {
 export interface FirebaseMobileClient {
   app: FirebaseApp | null;
   auth: Auth | null;
+  firestore: Firestore | null;
   isConfigured: boolean;
   configError?: string;
+  isPersistenceEnabled?: boolean;
 }
 
 let clientInstance: FirebaseMobileClient | null = null;
+
+export function _resetMobileFirebaseClientForTesting(): void {
+  clientInstance = null;
+}
 
 export function getMobileFirebaseConfig(): { config: FirebaseMobileConfig | null; error?: string } {
   const env = import.meta.env;
@@ -61,8 +74,10 @@ export function getMobileFirebaseClient(): FirebaseMobileClient {
     clientInstance = {
       app: null,
       auth: null,
+      firestore: null,
       isConfigured: false,
       configError: error,
+      isPersistenceEnabled: false,
     };
     return clientInstance;
   }
@@ -79,10 +94,31 @@ export function getMobileFirebaseClient(): FirebaseMobileClient {
       auth = getAuth(app);
     }
 
+    let firestore: Firestore;
+    let isPersistenceEnabled = false;
+    try {
+      firestore = initializeFirestore(app, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+      isPersistenceEnabled = true;
+    } catch (fsInitErr) {
+      // If Firestore has already been initialized (e.g. HMR or existing instance) or persistent cache is unsupported
+      try {
+        firestore = getFirestore(app);
+      } catch (fallbackErr) {
+        console.warn('[QueueFlow Mobile] Firestore fallback initialization error:', fallbackErr, fsInitErr);
+        throw fallbackErr;
+      }
+    }
+
     clientInstance = {
       app,
       auth,
+      firestore,
       isConfigured: true,
+      isPersistenceEnabled,
     };
     return clientInstance;
   } catch (err: unknown) {
@@ -90,10 +126,18 @@ export function getMobileFirebaseClient(): FirebaseMobileClient {
     clientInstance = {
       app: null,
       auth: null,
+      firestore: null,
       isConfigured: false,
       configError: errorMsg,
+      isPersistenceEnabled: false,
     };
     return clientInstance;
   }
+}
+
+export function getMobileFirestore(): Firestore | null {
+  const { firestore, isConfigured } = getMobileFirebaseClient();
+  if (!isConfigured || !firestore) return null;
+  return firestore;
 }
 

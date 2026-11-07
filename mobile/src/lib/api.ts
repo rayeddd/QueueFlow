@@ -16,6 +16,106 @@ export interface PublicEventItem {
   hostDisplayName?: string;
 }
 
+export interface ActiveTicketItem {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  eventCategory: string;
+  hostDisplayName?: string;
+  location?: { placeName?: string; address?: string; lat?: number; lng?: number };
+  status: 'WAITING' | 'NEXT' | 'CALLED';
+  displayToken: string | null;
+  tokenSequence: number | null;
+  sessionId: string;
+  type: string;
+  createdAt: string | null;
+}
+
+export interface HistoryTicketItem {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  eventCategory: string;
+  hostDisplayName?: string;
+  status: 'COMPLETED' | 'SKIPPED' | 'NO_SHOW' | 'CANCELLED';
+  displayToken: string | null;
+  tokenSequence: number | null;
+  sessionId: string;
+  type: string;
+  createdAt: string | null;
+  completedAt?: string | null;
+}
+
+export interface AppointmentSlotData {
+  slotId: string;
+  startTime: string;
+  endTime: string;
+  displayTime: string;
+  date: string;
+  timezone: string;
+}
+
+export interface AppointmentTicketItem {
+  id: string;
+  eventId: string;
+  eventTitle: string;
+  eventCategory: string;
+  hostDisplayName?: string;
+  location?: { placeName?: string; address?: string; lat?: number; lng?: number };
+  status: string;
+  type: string;
+  sessionId: string;
+  apptData: AppointmentSlotData | null;
+  createdAt: string | null;
+}
+
+export interface MyTicketsResult {
+  active: ActiveTicketItem[];
+  history: HistoryTicketItem[];
+  appointments: AppointmentTicketItem[];
+}
+
+export interface IntakeResponseItem {
+  questionId: string;
+  questionText: string;
+  type: string;
+  value: string | string[];
+}
+
+export interface TicketDetailResult {
+  id: string;
+  type: string;
+  status: string;
+  sessionId: string | null;
+  queueData: {
+    tokenSequence: number;
+    displayToken: string;
+  } | null;
+  apptData: AppointmentSlotData | null;
+  attendee: {
+    userId: string;
+    name: string;
+    phone?: string | null;
+  } | null;
+  notes: string | null;
+  intakeResponses: IntakeResponseItem[];
+  createdAt: string | null;
+  calledAt: string | null;
+  checkedInAt: string | null;
+  completedAt: string | null;
+  noShowAt: string | null;
+  cancelledAt: string | null;
+  resolvedAt: string | null;
+  rescheduledFromTicketId: string | null;
+  rescheduledToTicketId: string | null;
+}
+
+export interface NotificationCategories {
+  queueProximity: boolean;
+  announcements: boolean;
+  appointmentReminders: boolean;
+}
+
 export interface MobileTRPCClient {
   healthCheck: {
     query: () => Promise<{ status: string }>;
@@ -25,12 +125,28 @@ export interface MobileTRPCClient {
   };
   tickets: {
     getMyTickets: {
-      query: () => Promise<Array<{
+      query: () => Promise<MyTicketsResult>;
+    };
+    getTicket: {
+      query: (input: { eventId: string; ticketId: string }) => Promise<TicketDetailResult>;
+    };
+    getWaitPosition: {
+      query: (input: { eventId: string; ticketId: string }) => Promise<{ peopleAhead: number }>;
+    };
+    cancelTicket: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
         ticketId: string;
-        eventId: string;
         status: string;
-        ticketNumber?: string;
-      }>>;
+        alreadyCancelled?: boolean;
+        sessionId: string | null;
+      }>;
+    };
+    cancelAppointment: {
+      mutate: (input: { eventId: string; ticketId: string; reason?: string }) => Promise<{
+        ticketId: string;
+        status: 'CANCELLED';
+        alreadyCancelled?: boolean;
+      }>;
     };
   };
   events: {
@@ -47,11 +163,7 @@ export interface MobileTRPCClient {
       mutate: (input: {
         token: string;
         platform?: 'web' | 'android';
-        categories?: {
-          queueProximity?: boolean;
-          announcements?: boolean;
-          appointmentReminders?: boolean;
-        };
+        categories?: Partial<NotificationCategories>;
       }) => Promise<{ success: boolean; tokenHash: string }>;
     };
     unregisterDevice: {
@@ -60,20 +172,12 @@ export interface MobileTRPCClient {
     updatePreferences: {
       mutate: (input: {
         token?: string;
-        categories: {
-          queueProximity: boolean;
-          announcements: boolean;
-          appointmentReminders: boolean;
-        };
-      }) => Promise<{ success: boolean; categories: any }>;
+        categories: NotificationCategories;
+      }) => Promise<{ success: boolean; categories: NotificationCategories }>;
     };
     getPreferences: {
       query: (input?: { token?: string }) => Promise<{
-        categories: {
-          queueProximity: boolean;
-          announcements: boolean;
-          appointmentReminders: boolean;
-        };
+        categories: NotificationCategories;
       }>;
     };
   };

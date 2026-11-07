@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getApiBaseUrl, createMobileTrpcClient, fetchActiveEvents } from '../../mobile/src/lib/api';
 import { validateApiUrl } from '../../mobile/src/lib/validate-api-url';
-import { getMobileFirebaseConfig } from '../../mobile/src/lib/firebase';
+import {
+  getMobileFirebaseConfig,
+  getMobileFirebaseClient,
+  getMobileFirestore,
+  _resetMobileFirebaseClientForTesting,
+} from '../../mobile/src/lib/firebase';
 import { formatAuthError } from '../../mobile/src/context/AuthContext';
 
 describe('Mobile API & Connectivity Module', () => {
@@ -27,7 +32,7 @@ describe('Mobile API & Connectivity Module', () => {
     expect(error).toContain('VITE_API_BASE_URL is not configured');
   });
 
-  it('creates tRPC client with correct endpoint path', () => {
+  it('creates tRPC client with correct endpoint path and complete attendee procedures', () => {
     vi.stubEnv('VITE_API_BASE_URL', 'http://10.0.2.2:3000');
     const client = createMobileTrpcClient();
 
@@ -35,7 +40,13 @@ describe('Mobile API & Connectivity Module', () => {
     expect(typeof client.healthCheck.query).toBe('function');
     expect(typeof client.protectedCheck.query).toBe('function');
     expect(typeof client.tickets.getMyTickets.query).toBe('function');
+    expect(typeof client.tickets.getTicket.query).toBe('function');
+    expect(typeof client.tickets.getWaitPosition.query).toBe('function');
+    expect(typeof client.tickets.cancelTicket.mutate).toBe('function');
+    expect(typeof client.tickets.cancelAppointment.mutate).toBe('function');
     expect(typeof client.events.listHosted.query).toBe('function');
+    expect(typeof client.notifications.getPreferences.query).toBe('function');
+    expect(typeof client.notifications.updatePreferences.mutate).toBe('function');
   });
 
   it('fetchActiveEvents throws clear diagnostic error when VITE_API_BASE_URL is missing', async () => {
@@ -172,6 +183,18 @@ describe('Mobile Firebase Client Configuration', () => {
     expect(config).not.toBeNull();
     expect(config?.projectId).toBe('queueflow-6e2cb');
     expect(config?.authDomain).toBe('queueflow-6e2cb.firebaseapp.com');
+  });
+
+  it('reports missing client when Firebase configuration is absent', () => {
+    vi.stubEnv('VITE_FIREBASE_API_KEY', '');
+    _resetMobileFirebaseClientForTesting();
+
+    const client = getMobileFirebaseClient();
+    expect(client.isConfigured).toBe(false);
+    expect(client.app).toBeNull();
+    expect(client.auth).toBeNull();
+    expect(client.firestore).toBeNull();
+    expect(getMobileFirestore()).toBeNull();
   });
 });
 
