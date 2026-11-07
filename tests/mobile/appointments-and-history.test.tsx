@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MyActivityScreen } from '../../mobile/src/screens/MyActivityScreen';
-import { AppointmentDetailScreen } from '../../mobile/src/screens/AppointmentDetailScreen';
+import {
+  AppointmentDetailScreen,
+  formatAppointmentCancelError,
+  formatAppointmentUnavailableError,
+} from '../../mobile/src/screens/AppointmentDetailScreen';
 import { NavigationProvider } from '../../mobile/src/context/NavigationContext';
 import * as useMyTicketsModule from '../../mobile/src/hooks/useMyTickets';
 import * as useLiveTicketModule from '../../mobile/src/hooks/useLiveTicket';
@@ -464,6 +468,181 @@ describe('Task 10.4.5 Stage 5 — Mobile Appointments & History Experience', () 
       expect(markup).toContain('Return to My Activity');
       expect(markup).not.toContain('Cancel Appointment');
     });
+
+    it('renders loading skeleton when appointment data is loading and unpopulated', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [],
+        loading: true,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: null,
+        session: null,
+        peopleAhead: null,
+        loading: true,
+        error: null,
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <AppointmentDetailScreen
+            eventId="evt_unknown"
+            ticketId="appt_loading"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('data-testid="appointment-loading"');
+      expect(markup).toContain('aria-busy="true"');
+      expect(markup).not.toContain('CONFIRMED');
+      expect(markup).not.toContain('10:30 AM');
+    });
+
+    it('renders unavailable state when appointment data is missing or not found', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: null,
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: 'Ticket not found',
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <AppointmentDetailScreen
+            eventId="evt_unknown"
+            ticketId="appt_not_found"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('data-testid="appointment-unavailable"');
+      expect(markup).toContain('Appointment Unavailable');
+      expect(markup).toContain('This appointment could not be found');
+      expect(markup).not.toContain('Ticket not found');
+      expect(markup).toContain('Return to My Activity');
+      expect(markup).not.toContain('10:30 AM');
+      expect(markup).not.toContain('Cancel Appointment');
+    });
+
+    it('renders Time Unavailable when slot displayTime is missing without fabricating 10:30 AM', () => {
+      const apptNoTime: AppointmentTicketItem = {
+        ...baseAppointment,
+        id: 'appt_no_time',
+        apptData: {
+          slotId: 'slot_99',
+          startTime: '',
+          endTime: '',
+          displayTime: '',
+          date: '2026-11-20',
+          timezone: 'America/Chicago',
+        },
+      };
+
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [apptNoTime],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: {
+          id: 'appt_no_time',
+          status: 'BOOKED',
+          apptData: apptNoTime.apptData!,
+        },
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: null,
+        isLive: true,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <AppointmentDetailScreen
+            eventId="evt_careers"
+            ticketId="appt_no_time"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('Time Unavailable');
+      expect(markup).not.toContain('10:30 AM');
+    });
+
+    it('handles unknown appointment status safely without assuming BOOKED or showing cancel controls', () => {
+      const apptUnknown: AppointmentTicketItem = {
+        ...baseAppointment,
+        id: 'appt_unknown_status',
+        status: 'SOME_UNRECOGNIZED_STATUS',
+      };
+
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [apptUnknown],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: {
+          id: 'appt_unknown_status',
+          status: 'SOME_UNRECOGNIZED_STATUS',
+          apptData: apptUnknown.apptData!,
+        },
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: null,
+        isLive: true,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <AppointmentDetailScreen
+            eventId="evt_careers"
+            ticketId="appt_unknown_status"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('SOME_UNRECOGNIZED_STATUS');
+      expect(markup).not.toContain('CONFIRMED');
+      expect(markup).not.toContain('Cancel Appointment');
+    });
   });
 
   describe('Appointment Cancellation Workflow & Policy Rules', () => {
@@ -587,6 +766,153 @@ describe('Task 10.4.5 Stage 5 — Mobile Appointments & History Experience', () 
         reason: 'Conflict with laboratory exam',
       });
       expect(result.status).toBe('CANCELLED');
+    });
+
+    it('does not show Cancel Appointment button when appointment status is UNKNOWN', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [{ ...baseAppointment, status: 'UNKNOWN' }],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: {
+          id: 'appt_cancel_me',
+          status: 'UNKNOWN',
+          apptData: baseAppointment.apptData!,
+        },
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: null,
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <AppointmentDetailScreen
+            eventId="evt_advising"
+            ticketId="appt_cancel_me"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).not.toContain('Cancel Appointment');
+    });
+
+    describe('Cancellation and Unavailable Error Formatting Helpers', () => {
+      it('maps cancellation-policy rejection to friendly message and hides internal details', () => {
+        const error = new Error("Cancellation is not permitted for this event's appointments.");
+        const result = formatAppointmentCancelError(error);
+        expect(result).toBe("Cancellation is not permitted for this event's appointments.");
+      });
+
+      it('maps status conflicts to friendly message without leaking raw statuses or quotes', () => {
+        const errors = [
+          new Error("Cannot cancel appointment with terminal status 'COMPLETED'."),
+          new Error("Cannot cancel appointment with status 'NO_SHOW'. Only BOOKED appointments can be cancelled."),
+          new Error("Cannot cancel an appointment that has already been rescheduled."),
+          new Error("Cannot cancel an appointment that has already checked in."),
+        ];
+
+        for (const err of errors) {
+          const result = formatAppointmentCancelError(err);
+          expect(result).toBe(
+            'This appointment cannot be cancelled because its status has changed. Only active bookings can be cancelled.'
+          );
+          expect(result).not.toContain('COMPLETED');
+          expect(result).not.toContain('NO_SHOW');
+          expect(result).not.toContain('Cannot cancel appointment');
+        }
+      });
+
+      it('maps authorization failures to friendly message without leaking internal details', () => {
+        const errors = [
+          new Error('Not authorized to cancel this appointment'),
+          new Error('FORBIDDEN: User uid_123 cannot cancel ticket appt_456'),
+        ];
+
+        for (const err of errors) {
+          const result = formatAppointmentCancelError(err);
+          expect(result).toBe('You are not authorized to cancel this appointment.');
+          expect(result).not.toContain('FORBIDDEN');
+          expect(result).not.toContain('uid_123');
+          expect(result).not.toContain('appt_456');
+        }
+      });
+
+      it('maps network failures to friendly connection message without leaking transport internals', () => {
+        const errors = [
+          new Error('Failed to fetch: Network request failed'),
+          new Error('TypeError: fetch failed'),
+          new Error('net::ERR_CONNECTION_REFUSED at api.queueflow.com'),
+        ];
+
+        for (const err of errors) {
+          const result = formatAppointmentCancelError(err);
+          expect(result).toBe('Network connection error. Please verify your connection and try again.');
+          expect(result).not.toContain('api.queueflow.com');
+          expect(result).not.toContain('ERR_CONNECTION_REFUSED');
+          expect(result).not.toContain('Failed to fetch');
+        }
+      });
+
+      it('maps unexpected backend errors and stack traces to generic retry message without leaking internals', () => {
+        const unexpectedError = new Error(
+          'INTERNAL_SERVER_ERROR: Postgres query syntax error at pg-client.ts:89 in runTransaction'
+        );
+        const result = formatAppointmentCancelError(unexpectedError);
+        expect(result).toBe('Unable to cancel appointment. Please try again later.');
+        expect(result).not.toContain('Postgres');
+        expect(result).not.toContain('pg-client');
+        expect(result).not.toContain('INTERNAL_SERVER_ERROR');
+      });
+
+      it('maps non-Error rejection values safely to generic retry message without leaking raw objects', () => {
+        const nonErrorCases = [
+          'Raw string rejection: database lock timeout',
+          null,
+          undefined,
+          { status: 500, detail: 'Firebase auth token expired' },
+          500,
+        ];
+
+        for (const val of nonErrorCases) {
+          const result = formatAppointmentCancelError(val);
+          expect(result).toBe('Unable to cancel appointment. Please try again later.');
+          expect(result).not.toContain('database lock timeout');
+          expect(result).not.toContain('Firebase');
+        }
+      });
+
+      it('maps unavailable-state errors safely without exposing raw Firestore/internal messages', () => {
+        expect(formatAppointmentUnavailableError('Ticket not found')).toBe(
+          'This appointment could not be found. It may have been removed or cancelled.'
+        );
+        expect(formatAppointmentUnavailableError('Not authorized to view this ticket')).toBe(
+          'You do not have permission to view this appointment.'
+        );
+        expect(
+          formatAppointmentUnavailableError(
+            'FirebaseError: [code=permission-denied]: Missing or insufficient permissions'
+          )
+        ).toBe('You do not have permission to view this appointment.');
+        expect(formatAppointmentUnavailableError('Network connection timed out')).toBe(
+          'Unable to load appointment details due to a network connection issue. Please check your connection and try again.'
+        );
+        expect(formatAppointmentUnavailableError(null)).toBe(
+          'This appointment could not be found or you do not have permission to view it.'
+        );
+        expect(formatAppointmentUnavailableError('Firestore client is not configured')).toBe(
+          'This appointment could not be found or you do not have permission to view it.'
+        );
+      });
     });
   });
 
