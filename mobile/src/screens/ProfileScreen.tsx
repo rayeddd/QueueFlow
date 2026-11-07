@@ -3,6 +3,7 @@ import { User, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigation } from '../context/NavigationContext';
 import { PushNotificationCard } from '../components/PushNotificationCard';
+import { NotificationPreferencesCard } from '../components/NotificationPreferencesCard';
 
 export const ProfileScreen: FC = () => {
   const { user, isAnonymous, signOutUser, loading } = useAuth();
@@ -74,6 +75,9 @@ export const ProfileScreen: FC = () => {
         onNavigateToTab={selectTab}
         onOpenTicketDetail={openTicketDetail}
       />
+
+      {/* Server-Side Notification Category Preferences */}
+      <NotificationPreferencesCard />
     </div>
   );
 };
