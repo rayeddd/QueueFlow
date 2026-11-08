@@ -314,7 +314,8 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
       // Account Info Card
       expect(markup).toContain('Identity &amp; Settings');
       expect(markup).toContain('Jane Attendee');
-      expect(markup).toContain('usr_attendee_123');
+      expect(markup).toContain('Registered Member');
+      expect(markup).not.toContain('usr_attendee_123');
 
       // Native Push Card
       expect(markup).toContain('Native Android FCM Push');

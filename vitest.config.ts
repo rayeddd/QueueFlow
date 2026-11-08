@@ -14,6 +14,8 @@ export default defineConfig({
       '@capacitor/core': path.resolve(__dirname, './mobile/node_modules/@capacitor/core'),
       '@capacitor/app': path.resolve(__dirname, './mobile/node_modules/@capacitor/app'),
       '@capacitor/push-notifications': path.resolve(__dirname, './mobile/node_modules/@capacitor/push-notifications'),
+      'firebase/app': path.resolve(__dirname, './node_modules/firebase/app'),
+      'firebase/auth': path.resolve(__dirname, './node_modules/firebase/auth'),
       'firebase/firestore': path.resolve(__dirname, './node_modules/firebase/firestore'),
     },
   },

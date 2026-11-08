@@ -20,6 +20,12 @@ import {
 import { getMobileFirebaseClient } from '../lib/firebase';
 import { unregisterPushNotifications } from '../lib/notifications';
 
+export interface RegisterResult {
+  user: FirebaseUser;
+  linked: boolean;
+  displayNameWarning?: string;
+}
+
 export interface AuthContextValue {
   user: FirebaseUser | null;
   loading: boolean;
@@ -33,7 +39,7 @@ export interface AuthContextValue {
     email: string,
     password: string,
     displayName?: string
-  ) => Promise<{ user: FirebaseUser; linked: boolean }>;
+  ) => Promise<RegisterResult>;
   signOutUser: () => Promise<void>;
   getIdToken: (forceRefresh?: boolean) => Promise<string | null>;
   clearError: () => void;
@@ -176,7 +182,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       email: string,
       password: string,
       displayName?: string
-    ): Promise<{ user: FirebaseUser; linked: boolean }> => {
+    ): Promise<RegisterResult> => {
       setError(null);
       const { auth, isConfigured, configError } = getMobileFirebaseClient();
       if (!isConfigured || !auth) throw new Error(configError || 'Firebase not configured');
@@ -190,39 +196,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Identity Preservation: If currently anonymous, link credentials to retain the same UID
       if (currentUser && currentUser.isAnonymous) {
         const credential = EmailAuthProvider.credential(trimmedEmail, password);
+        let linkResult;
         try {
-          const linkResult = await linkWithCredential(currentUser, credential);
-          const linkedUser = linkResult.user;
-
-          if (displayName && displayName.trim()) {
-            await updateProfile(linkedUser, { displayName: displayName.trim() });
-          }
-
-          setUser(linkedUser);
-          return { user: linkedUser, linked: true };
+          linkResult = await linkWithCredential(currentUser, credential);
         } catch (err) {
           const msg = formatAuthError(err);
           setError(msg);
           throw new Error(msg);
         }
+
+        const linkedUser = linkResult.user;
+        setUser(linkedUser);
+
+        let displayNameWarning: string | undefined;
+        if (displayName && displayName.trim()) {
+          try {
+            await updateProfile(linkedUser, { displayName: displayName.trim() });
+          } catch (profileErr) {
+            console.warn('[QueueFlow Mobile] Profile display name update failed after linking:', profileErr);
+            displayNameWarning = 'Account saved, but your display name could not be updated right now.';
+          }
+        }
+
+        return { user: linkedUser, linked: true, displayNameWarning };
       }
 
       // Fresh registration if no active anonymous session
+      let cred;
       try {
-        const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
-        const newUser = cred.user;
-
-        if (displayName && displayName.trim()) {
-          await updateProfile(newUser, { displayName: displayName.trim() });
-        }
-
-        setUser(newUser);
-        return { user: newUser, linked: false };
+        cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
       } catch (err) {
         const msg = formatAuthError(err);
         setError(msg);
         throw new Error(msg);
       }
+
+      const newUser = cred.user;
+      setUser(newUser);
+
+      let displayNameWarning: string | undefined;
+      if (displayName && displayName.trim()) {
+        try {
+          await updateProfile(newUser, { displayName: displayName.trim() });
+        } catch (profileErr) {
+          console.warn('[QueueFlow Mobile] Profile display name update failed after registration:', profileErr);
+          displayNameWarning = 'Account created, but your display name could not be updated right now.';
+        }
+      }
+
+      return { user: newUser, linked: false, displayNameWarning };
     },
     []
   );
