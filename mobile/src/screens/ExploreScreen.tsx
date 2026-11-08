@@ -1,95 +1,555 @@
-import type { FC } from 'react';
-import { Sparkles, Building2, Clock, Users } from 'lucide-react';
-import { BackendConnectivityCard } from '../components/BackendConnectivityCard';
+import { useState, useEffect, useMemo, useRef, useReducer, type FC } from 'react';
+import {
+  Search,
+  X,
+  Compass,
+  Users,
+  Calendar,
+  Sparkles,
+  AlertCircle,
+  RotateCcw,
+  Loader2,
+} from 'lucide-react';
+import {
+  fetchDiscoveryEvents,
+  deduplicateEvents,
+  isAppointmentEvent,
+  isLiveQueueEvent,
+  type DiscoveryEventItem,
+} from '../lib/api';
+import { EVENT_CATEGORIES } from '../lib/categories';
+import { EventCard } from '../components/events/EventCard';
+import { EventCardSkeleton } from '../components/events/EventCardSkeleton';
+import { ActiveTicketBanner } from '../components/events/ActiveTicketBanner';
 
-export const ExploreScreen: FC = () => {
+type ModeFilter = 'ALL' | 'WALK_IN' | 'APPOINTMENT';
+
+const PAGE_SIZE = 12;
+
+export interface DiscoveryState {
+  events: DiscoveryEventItem[];
+  nextCursor: string | null;
+  loading: boolean;
+  isLoadingMore: boolean;
+  error: string | null;
+  loadMoreError: string | null;
+}
+
+export const initialState: DiscoveryState = {
+  events: [],
+  nextCursor: null,
+  loading: true,
+  isLoadingMore: false,
+  error: null,
+  loadMoreError: null,
+};
+
+export type DiscoveryAction =
+  | { type: 'RESET_FOR_CATEGORY' }
+  | { type: 'INITIAL_SUCCESS'; payload: { events: DiscoveryEventItem[]; nextCursor: string | null } }
+  | { type: 'INITIAL_ERROR'; payload: { error: string } }
+  | { type: 'LOAD_MORE_START' }
+  | { type: 'LOAD_MORE_SUCCESS'; payload: { events: DiscoveryEventItem[]; nextCursor: string | null } }
+  | { type: 'LOAD_MORE_ERROR'; payload: { error: string } };
+
+export function discoveryReducer(state: DiscoveryState, action: DiscoveryAction): DiscoveryState {
+  switch (action.type) {
+    case 'RESET_FOR_CATEGORY':
+      return {
+        ...state,
+        loading: true,
+        isLoadingMore: false,
+        error: null,
+        loadMoreError: null,
+        events: [],
+        nextCursor: null,
+      };
+    case 'INITIAL_SUCCESS':
+      return {
+        ...state,
+        loading: false,
+        error: null,
+        events: action.payload.events,
+        nextCursor: action.payload.nextCursor,
+      };
+    case 'INITIAL_ERROR':
+      return {
+        ...state,
+        loading: false,
+        error: action.payload.error,
+      };
+    case 'LOAD_MORE_START':
+      return {
+        ...state,
+        isLoadingMore: true,
+        loadMoreError: null,
+      };
+    case 'LOAD_MORE_SUCCESS':
+      return {
+        ...state,
+        isLoadingMore: false,
+        loadMoreError: null,
+        events: deduplicateEvents(state.events, action.payload.events),
+        nextCursor: action.payload.nextCursor,
+      };
+    case 'LOAD_MORE_ERROR':
+      return {
+        ...state,
+        isLoadingMore: false,
+        loadMoreError: action.payload.error,
+      };
+    default:
+      return state;
+  }
+}
+
+export interface ExploreScreenProps {
+  initialStateOverride?: Partial<DiscoveryState>;
+  initialSearchQuery?: string;
+  initialCategory?: string;
+  initialMode?: ModeFilter;
+}
+
+export const ExploreScreen: FC<ExploreScreenProps> = ({
+  initialStateOverride,
+  initialSearchQuery = '',
+  initialCategory = '',
+  initialMode = 'ALL',
+}) => {
+  const [state, dispatch] = useReducer(discoveryReducer, {
+    ...initialState,
+    ...initialStateOverride,
+  });
+
+  // Filters
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
+  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
+  const [selectedMode, setSelectedMode] = useState<ModeFilter>(initialMode);
+  const [refreshIndex, setRefreshIndex] = useState(0);
+
+  // Concurrency & Stale request protection
+  const requestIdRef = useRef(0);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+
+  // Fetch initial page whenever category or refresh index changes
+  useEffect(() => {
+    if (initialStateOverride?.loading === false) {
+      return;
+    }
+    loadMoreAbortRef.current?.abort();
+    const abortController = new AbortController();
+    const currentRequestId = ++requestIdRef.current;
+
+    async function loadInitial() {
+      dispatch({ type: 'RESET_FOR_CATEGORY' });
+
+      try {
+        const result = await fetchDiscoveryEvents({
+          category: selectedCategory || undefined,
+          limit: PAGE_SIZE,
+          signal: abortController.signal,
+        });
+
+        if (currentRequestId === requestIdRef.current) {
+          dispatch({
+            type: 'INITIAL_SUCCESS',
+            payload: {
+              events: result.items,
+              nextCursor: result.nextCursor,
+            },
+          });
+        }
+      } catch (err: unknown) {
+        if (abortController.signal.aborted || currentRequestId !== requestIdRef.current) {
+          return;
+        }
+        dispatch({
+          type: 'INITIAL_ERROR',
+          payload: {
+            error: err instanceof Error ? err.message : 'Unable to load discovery events.',
+          },
+        });
+      }
+    }
+
+    loadInitial();
+
+    return () => {
+      abortController.abort();
+      loadMoreAbortRef.current?.abort();
+    };
+  }, [selectedCategory, refreshIndex]);
+
+  // Load next page of events using server cursor
+  const handleLoadMore = async () => {
+    if (!state.nextCursor || state.isLoadingMore || state.loading) {
+      return;
+    }
+
+    loadMoreAbortRef.current?.abort();
+    const abortController = new AbortController();
+    loadMoreAbortRef.current = abortController;
+
+    dispatch({ type: 'LOAD_MORE_START' });
+    const currentRequestId = requestIdRef.current;
+    const cursorToFetch = state.nextCursor;
+
+    try {
+      const result = await fetchDiscoveryEvents({
+        category: selectedCategory || undefined,
+        limit: PAGE_SIZE,
+        cursor: cursorToFetch,
+        signal: abortController.signal,
+      });
+
+      if (currentRequestId !== requestIdRef.current) {
+        return;
+      }
+
+      dispatch({
+        type: 'LOAD_MORE_SUCCESS',
+        payload: {
+          events: result.items,
+          nextCursor: result.nextCursor,
+        },
+      });
+    } catch (err: unknown) {
+      if (abortController.signal.aborted || currentRequestId !== requestIdRef.current) {
+        return;
+      }
+      dispatch({
+        type: 'LOAD_MORE_ERROR',
+        payload: {
+          error: err instanceof Error ? err.message : 'Failed to load more events.',
+        },
+      });
+    }
+  };
+
+  const handleRetry = () => {
+    setRefreshIndex((prev) => prev + 1);
+  };
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('');
+    setSelectedMode('ALL');
+  };
+
+  // Client-side text search and strict operating mode filtering
+  const filteredEvents = useMemo(() => {
+    return state.events.filter((ev) => {
+      // 1. Text Search across title, description, host, and place name
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const matchesTitle = ev.title.toLowerCase().includes(q);
+        const matchesDesc = ev.description?.toLowerCase().includes(q);
+        const matchesHost = ev.hostDisplayName?.toLowerCase().includes(q);
+        const matchesPlace = ev.location?.placeName?.toLowerCase().includes(q);
+        if (!matchesTitle && !matchesDesc && !matchesHost && !matchesPlace) {
+          return false;
+        }
+      }
+
+      // 2. Strict Operating Mode Filtering
+      // CRITICAL CONSTRAINT: An event is either LIVE_QUEUE or APPOINTMENT, never both.
+      const isAppt = isAppointmentEvent(ev);
+      const isWalk = isLiveQueueEvent(ev);
+
+      if (selectedMode === 'WALK_IN' && !isWalk) {
+        return false;
+      }
+      if (selectedMode === 'APPOINTMENT' && !isAppt) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [state.events, searchQuery, selectedMode]);
+
+  const renderLoadMoreSection = () => {
+    if (!state.nextCursor) return null;
+
+    return (
+      <div className="flex flex-col items-center justify-center pt-3 pb-4">
+        {state.loadMoreError && (
+          <div
+            role="alert"
+            data-testid="load-more-error"
+            className="flex items-center gap-2 text-xs text-red-300 bg-red-500/10 border border-red-500/20 px-4 py-2 rounded-xl mb-3 max-w-md text-center"
+          >
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{state.loadMoreError}</span>
+          </div>
+        )}
+        <button
+          type="button"
+          data-testid="load-more-button"
+          onClick={handleLoadMore}
+          disabled={state.isLoadingMore}
+          aria-label="Load more discovery events"
+          className="min-h-[44px] px-6 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/10 hover:bg-white/15 active:bg-white/20 text-white border border-white/15 transition-all shadow-sm flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        >
+          {state.isLoadingMore ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+              <span>Loading more events...</span>
+            </>
+          ) : (
+            <span>Load More Events</span>
+          )}
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
-      {/* Hero Brand Section */}
-      <section className="space-y-3">
-        <div className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 text-xs font-medium">
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>Next-Gen Queue Management</span>
+      {/* Hero Section */}
+      <section className="space-y-2 pt-1">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+          <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Intelligent Virtual Queues</span>
         </div>
 
-        <h2 className="text-2xl font-extrabold tracking-tight text-white leading-tight">
-          Find it. Book it. <br />
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-cyan-400 to-indigo-300">
-            Skip the wait.
+        <h1 className="text-2xl font-extrabold tracking-tight text-white leading-tight">
+          A queue should not feel like waiting.{' '}
+          <span className="bg-gradient-to-r from-cyan-400 via-teal-300 to-cyan-200 bg-clip-text text-transparent">
+            It should feel like progress.
           </span>
-        </h2>
+        </h1>
 
-        <p className="text-sm text-slate-400 leading-relaxed">
-          Welcome to QueueFlow on Android. Track your live queue position, receive real-time proximity alerts, and manage event entries without waiting in physical lines.
+        <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-xl">
+          Explore active walk-in queues and appointment-based services. Track your place in real-time without standing in line.
         </p>
       </section>
 
-      {/* Campus Services / Events Placeholder */}
-      <section className="space-y-3">
+      {/* Active Ticket Fast-Resume Banner */}
+      <ActiveTicketBanner />
+
+      {/* Discovery & Search Controls */}
+      <section aria-label="Discovery Filters" className="space-y-3.5">
+        {/* Search Input Bar */}
+        <div className="relative w-full">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+          <input
+            type="text"
+            id="mobile-event-search"
+            aria-label="Search events or services"
+            placeholder="Search by name, place, or host..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full min-h-[44px] bg-[#131127]/80 hover:bg-[#131127] border border-white/10 rounded-2xl pl-10 pr-10 py-2.5 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all shadow-inner"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white rounded-md transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Operating Mode Segmented Controls */}
+        <div className="flex p-1 bg-[#131127]/80 border border-white/10 rounded-2xl w-full">
+          <button
+            type="button"
+            data-testid="mode-filter-all"
+            onClick={() => setSelectedMode('ALL')}
+            className={`flex-1 min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+              selectedMode === 'ALL'
+                ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/40'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5 shrink-0" />
+            <span>All Modes</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mode-filter-walkin"
+            onClick={() => setSelectedMode('WALK_IN')}
+            className={`flex-1 min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+              selectedMode === 'WALK_IN'
+                ? 'bg-cyan-500 text-cyan-950 shadow-md shadow-cyan-950/40 font-bold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span>Walk-in</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mode-filter-appointment"
+            onClick={() => setSelectedMode('APPOINTMENT')}
+            className={`flex-1 min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+              selectedMode === 'APPOINTMENT'
+                ? 'bg-indigo-600 text-indigo-50 shadow-md shadow-indigo-950/40 font-bold'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Calendar className="w-3.5 h-3.5 shrink-0" />
+            <span>Appointments</span>
+          </button>
+        </div>
+
+        {/* Category Horizontal Scroll Pills */}
+        <div
+          className="flex items-center gap-2 overflow-x-auto pb-1 pt-0.5 no-scrollbar touch-pan-x"
+          role="tablist"
+          aria-label="Category Filters"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={selectedCategory === ''}
+            data-testid="category-filter-all"
+            onClick={() => setSelectedCategory('')}
+            className={`shrink-0 min-h-[44px] px-4 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+              selectedCategory === ''
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-sm shadow-cyan-950/20'
+                : 'bg-[#131127]/60 text-slate-400 border-white/5 hover:border-white/10 hover:text-slate-200'
+            }`}
+          >
+            All Categories
+          </button>
+
+          {EVENT_CATEGORIES.map((cat) => (
+            <button
+              key={cat.value}
+              type="button"
+              role="tab"
+              aria-selected={selectedCategory === cat.value}
+              data-testid={`category-filter-${cat.value.toLowerCase()}`}
+              onClick={() => setSelectedCategory(cat.value)}
+              className={`shrink-0 min-h-[44px] px-4 py-1.5 rounded-full text-xs font-semibold border transition-all ${
+                selectedCategory === cat.value
+                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-sm shadow-cyan-950/20'
+                  : 'bg-[#131127]/60 text-slate-400 border-white/5 hover:border-white/10 hover:text-slate-200'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Discovery Results Section */}
+      <section aria-label="Discovery Results" className="space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-200">Campus Services</h3>
-          <span className="text-[11px] text-slate-500">Live Preview</span>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <span>Explore Places &amp; Queues</span>
+            {!state.loading && !state.error && (
+              <span className="text-xs font-normal text-slate-400">
+                ({filteredEvents.length})
+              </span>
+            )}
+          </h2>
+
+          {(searchQuery || selectedCategory || selectedMode !== 'ALL') && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              aria-label="Reset all discovery filters"
+              className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-medium transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset filters</span>
+            </button>
+          )}
         </div>
 
-        <div className="space-y-2.5">
-          <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-start space-x-3">
-            <div className="w-10 h-10 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center shrink-0 mt-0.5">
-              <Building2 className="w-5 h-5 text-indigo-400" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-slate-100 truncate">Academic Advising</h4>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Open
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">Drop-in course planning & degree evaluations</p>
-              <div className="flex items-center space-x-3 mt-2 text-[11px] text-slate-500">
-                <span className="flex items-center space-x-1">
-                  <Clock className="w-3 h-3 text-slate-400" />
-                  <span>~12 min wait</span>
-                </span>
-                <span className="flex items-center space-x-1">
-                  <Users className="w-3 h-3 text-slate-400" />
-                  <span>4 waiting</span>
-                </span>
-              </div>
-            </div>
+        {/* State 1: Initial Loading Skeletons */}
+        {state.loading ? (
+          <div className="space-y-4" data-testid="discovery-loading-skeletons">
+            <EventCardSkeleton />
+            <EventCardSkeleton />
+            <EventCardSkeleton />
           </div>
-
-          <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-start space-x-3">
-            <div className="w-10 h-10 rounded-lg bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0 mt-0.5">
-              <Building2 className="w-5 h-5 text-cyan-400" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-bold text-slate-100 truncate">Financial Aid Desk</h4>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Open
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 mt-0.5">Scholarships, grants, and billing questions</p>
-              <div className="flex items-center space-x-3 mt-2 text-[11px] text-slate-500">
-                <span className="flex items-center space-x-1">
-                  <Clock className="w-3 h-3 text-slate-400" />
-                  <span>~5 min wait</span>
-                </span>
-                <span className="flex items-center space-x-1">
-                  <Users className="w-3 h-3 text-slate-400" />
-                  <span>1 waiting</span>
-                </span>
-              </div>
-            </div>
+        ) : state.error ? (
+          /* State 2: Initial Fetch Error */
+          <div
+            data-testid="discovery-error-state"
+            className="flex flex-col items-center justify-center py-12 px-4 text-center rounded-2xl bg-red-500/5 border border-red-500/20"
+          >
+            <AlertCircle className="w-10 h-10 text-red-400 mb-3" />
+            <h3 className="text-sm font-bold text-red-200 mb-1">Unable to Load Events</h3>
+            <p className="text-xs text-red-300/70 max-w-sm mb-4 leading-relaxed">{state.error}</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-red-500/20 hover:bg-red-500/30 text-red-200 border border-red-500/30 transition-all flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Try Again</span>
+            </button>
           </div>
-        </div>
-
-        <p className="text-[11px] text-slate-500 text-center italic pt-1">
-          Join queue and event discovery will be connected to live backend data in future phases.
-        </p>
+        ) : state.events.length === 0 ? (
+          /* State 3: Empty Catalogue (Server returned 0 events) */
+          <div
+            data-testid="discovery-empty-catalogue"
+            className="flex flex-col items-center justify-center py-14 px-4 text-center rounded-2xl bg-[#131127]/40 border border-dashed border-white/10"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-3">
+              <Compass className="w-6 h-6 text-cyan-400" />
+            </div>
+            <h3 className="text-sm font-bold text-white mb-1">No Active Queues Found</h3>
+            <p className="text-xs text-slate-400 max-w-sm mb-4 leading-relaxed">
+              No active services were found in this category. Check back soon or browse another category.
+            </p>
+            {selectedCategory && (
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('')}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-white transition-all cursor-pointer"
+              >
+                View All Categories
+              </button>
+            )}
+          </div>
+        ) : filteredEvents.length === 0 ? (
+          /* State 4: Filter Empty (Events loaded, but client filter matched 0) */
+          <div className="space-y-4">
+            <div
+              data-testid="discovery-empty-filter"
+              className="flex flex-col items-center justify-center py-14 px-4 text-center rounded-2xl bg-[#131127]/40 border border-dashed border-white/10"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-3">
+                <Search className="w-6 h-6 text-cyan-400" />
+              </div>
+              <h3 className="text-sm font-bold text-white mb-1">
+                {state.nextCursor ? 'No Matches in Loaded Events' : 'No Matching Queues Found'}
+              </h3>
+              <p className="text-xs text-slate-400 max-w-sm mb-4 leading-relaxed">
+                {state.nextCursor
+                  ? 'No matching events found in the items loaded so far. Load more events or adjust your filters.'
+                  : 'No active services match your current filters. Try searching with a different term or clearing your filters.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-white transition-all cursor-pointer"
+              >
+                Clear All Filters
+              </button>
+            </div>
+            {renderLoadMoreSection()}
+          </div>
+        ) : (
+          /* State 5: Populated Event Feed */
+          <div className="space-y-4" data-testid="discovery-events-list">
+            {filteredEvents.map((event) => (
+              <EventCard key={event.id} event={event} />
+            ))}
+            {renderLoadMoreSection()}
+          </div>
+        )}
       </section>
-
-      {/* Live Backend & Auth Connectivity Section */}
-      <BackendConnectivityCard />
     </div>
   );
 };

@@ -546,13 +546,17 @@ describe('Task 10.4.5 Stage 3: Mobile Navigation Shell & View Routing', () => {
       expect(markup).toContain('min-h-[48px]');
     });
 
-    it('ExploreScreen renders hero branding and campus services preview', () => {
-      const markup = renderToStaticMarkup(<ExploreScreen />);
+    it('ExploreScreen renders hero branding and discovery search controls', () => {
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="explore">
+          <ExploreScreen />
+        </NavigationProvider>
+      );
 
-      expect(markup).toContain('Find it. Book it.');
-      expect(markup).toContain('Skip the wait.');
-      expect(markup).toContain('Campus Services');
-      expect(markup).toContain('Academic Advising');
+      expect(markup).toContain('Intelligent Virtual Queues');
+      expect(markup).toContain('A queue should not feel like waiting.');
+      expect(markup).toContain('It should feel like progress.');
+      expect(markup).toContain('Search by name, place, or host...');
     });
 
     it('MyActivityScreen renders segmented controls for Active, Appts, and History', () => {

@@ -16,6 +16,48 @@ export interface PublicEventItem {
   hostDisplayName?: string;
 }
 
+export interface DiscoveryEventItem {
+  id: string;
+  hostDisplayName: string;
+  title: string;
+  description: string;
+  category: string;
+  coverImageUrl: string | null;
+  youtubeVideoUrl?: string | null;
+  status: string;
+  supportedModes: string[];
+  location: {
+    placeName?: string;
+    address?: string;
+    lat?: number;
+    lng?: number;
+  } | null;
+  schedule: {
+    type?: string;
+    timezone?: string;
+    rules?: unknown[];
+    exceptions?: unknown[];
+  } | null;
+  ratingMetrics: {
+    average: number;
+    count: number;
+  } | null;
+  createdAt: string | null;
+}
+
+export interface DiscoveryEventsResult {
+  items: DiscoveryEventItem[];
+  nextCursor: string | null;
+  count: number;
+}
+
+export interface FetchDiscoveryEventsOptions {
+  category?: string;
+  limit?: number;
+  cursor?: string | null;
+  signal?: AbortSignal;
+}
+
 export interface ActiveTicketItem {
   id: string;
   eventId: string;
@@ -257,19 +299,89 @@ export const trpc = createMobileTrpcClient();
  * Directly exercises CORS and real Firestore connectivity from mobile WebView/browser.
  */
 export async function fetchActiveEvents(limit = 5): Promise<{ items: PublicEventItem[]; count: number }> {
+  const result = await fetchDiscoveryEvents({ limit });
+  return {
+    items: result.items,
+    count: result.count,
+  };
+}
+
+/**
+ * Authoritatively checks whether an event operates in APPOINTMENT mode.
+ * System invariant: An event is either LIVE_QUEUE or APPOINTMENT, never both.
+ */
+export function isAppointmentEvent(event: { supportedModes?: string[] }): boolean {
+  return (
+    Array.isArray(event.supportedModes) &&
+    event.supportedModes.includes('APPOINTMENT') &&
+    !event.supportedModes.includes('LIVE_QUEUE')
+  );
+}
+
+/**
+ * Authoritatively checks whether an event operates in LIVE_QUEUE (walk-in) mode.
+ * System invariant: An event is either LIVE_QUEUE or APPOINTMENT, never both.
+ */
+export function isLiveQueueEvent(event: { supportedModes?: string[] }): boolean {
+  return (
+    Array.isArray(event.supportedModes) &&
+    event.supportedModes.includes('LIVE_QUEUE') &&
+    !event.supportedModes.includes('APPOINTMENT')
+  );
+}
+
+/**
+ * Deduplicates newly fetched events by event.id against existing items
+ * and within the incoming batch itself, preserving original ordering.
+ */
+export function deduplicateEvents(
+  existing: DiscoveryEventItem[],
+  incoming: DiscoveryEventItem[]
+): DiscoveryEventItem[] {
+  const seenIds = new Set(existing.map((e) => e.id));
+  const newUnique: DiscoveryEventItem[] = [];
+  for (const item of incoming) {
+    if (!seenIds.has(item.id)) {
+      seenIds.add(item.id);
+      newUnique.push(item);
+    }
+  }
+  return [...existing, ...newUnique];
+}
+
+/**
+ * Fetches public discovery events from GET /api/v1/events with pagination and category filtering.
+ * Parses and validates fields safely, preserving the nextCursor without fabricating values.
+ */
+export async function fetchDiscoveryEvents(
+  options: FetchDiscoveryEventsOptions = {}
+): Promise<DiscoveryEventsResult> {
   const { url, isConfigured, error } = getApiBaseUrl();
   if (!isConfigured) throw new Error(error || 'API origin not configured');
 
-  const endpoint = `${url}/api/v1/events?limit=${limit}`;
+  const { category, limit = 10, cursor, signal } = options;
+  const endpoint = new URL('/api/v1/events', url);
+  if (category && category.trim()) {
+    endpoint.searchParams.set('category', category.trim());
+  }
+  endpoint.searchParams.set('limit', String(Math.max(1, Math.min(50, limit))));
+  if (cursor && cursor.trim()) {
+    endpoint.searchParams.set('cursor', cursor.trim());
+  }
+
   let res: Response;
   try {
-    res = await fetch(endpoint, {
+    res = await fetch(endpoint.toString(), {
       method: 'GET',
       headers: {
         Accept: 'application/json',
       },
+      signal,
     });
   } catch (netErr: unknown) {
+    if (signal?.aborted) {
+      throw new DOMException('Request was aborted', 'AbortError');
+    }
     throw new Error(
       netErr instanceof Error
         ? `Network connection failed: ${netErr.message}`
@@ -285,13 +397,55 @@ export async function fetchActiveEvents(limit = 5): Promise<{ items: PublicEvent
   }
 
   if (!res.ok) {
-    const errorMsg = data?.error || `Failed to fetch active events: HTTP ${res.status}`;
+    const errorMsg = data?.error || `Failed to fetch discovery events: HTTP ${res.status}`;
     throw new Error(errorMsg);
   }
 
+  const rawList = Array.isArray(data?.data) ? data.data : [];
+  const items: DiscoveryEventItem[] = rawList.map((item: any) => ({
+    id: String(item.id || ''),
+    hostDisplayName: String(item.hostDisplayName || 'Unknown Host'),
+    title: String(item.title || ''),
+    description: String(item.description || ''),
+    category: String(item.category || ''),
+    coverImageUrl: typeof item.coverImageUrl === 'string' && item.coverImageUrl ? item.coverImageUrl : null,
+    youtubeVideoUrl: typeof item.youtubeVideoUrl === 'string' && item.youtubeVideoUrl ? item.youtubeVideoUrl : null,
+    status: String(item.status || 'INACTIVE'),
+    supportedModes: Array.isArray(item.supportedModes) ? item.supportedModes : [],
+    location: item.location && typeof item.location === 'object'
+      ? {
+          placeName: typeof item.location.placeName === 'string' ? item.location.placeName : undefined,
+          address: typeof item.location.address === 'string' ? item.location.address : undefined,
+          lat: typeof item.location.lat === 'number' ? item.location.lat : undefined,
+          lng: typeof item.location.lng === 'number' ? item.location.lng : undefined,
+        }
+      : null,
+    schedule: item.schedule && typeof item.schedule === 'object'
+      ? {
+          type: typeof item.schedule.type === 'string' ? item.schedule.type : undefined,
+          timezone: typeof item.schedule.timezone === 'string' ? item.schedule.timezone : undefined,
+          rules: Array.isArray(item.schedule.rules) ? item.schedule.rules : undefined,
+          exceptions: Array.isArray(item.schedule.exceptions) ? item.schedule.exceptions : undefined,
+        }
+      : null,
+    ratingMetrics: item.ratingMetrics && typeof item.ratingMetrics === 'object'
+      ? {
+          average: Math.max(0, Number(item.ratingMetrics.average) || 0),
+          count: Math.max(0, Number(item.ratingMetrics.count) || 0),
+        }
+      : null,
+    createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
+  }));
+
+  const nextCursor =
+    typeof data?.metadata?.nextCursor === 'string' && data.metadata.nextCursor.trim()
+      ? data.metadata.nextCursor.trim()
+      : null;
+
   return {
-    items: data.data || [],
-    count: data.metadata?.count || (data.data ? data.data.length : 0),
+    items,
+    nextCursor,
+    count: typeof data?.metadata?.count === 'number' ? data.metadata.count : items.length,
   };
 }
 
