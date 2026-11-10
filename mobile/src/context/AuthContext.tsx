@@ -19,6 +19,7 @@ import {
 } from 'firebase/auth';
 import { getMobileFirebaseClient } from '../lib/firebase';
 import { unregisterPushNotifications } from '../lib/notifications';
+import { createAuthBridge, registerAuthBridge, cleanupAuthBridge } from './authBridge';
 
 export interface RegisterResult {
   user: FirebaseUser;
@@ -90,6 +91,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Initialize and track Firebase Auth state
   useEffect(() => {
     let isMounted = true;
+    let authObserverCompleted = false;
     const { auth, isConfigured, configError } = getMobileFirebaseClient();
 
     if (!isConfigured || !auth) {
@@ -100,10 +102,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    // Direct Firebase Auth runtime bridge for development/testing harnesses
+    const bridgeInstance = createAuthBridge(
+      () => isMounted,
+      () => authObserverCompleted,
+      () => auth.currentUser?.uid ?? null
+    );
+
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      registerAuthBridge(window, bridgeInstance);
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (!isMounted) return;
 
       if (currentUser) {
+        authObserverCompleted = true;
         setUser(currentUser);
         setLoading(false);
       } else {
@@ -111,12 +125,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           const cred = await firebaseSignInAnonymously(auth);
           if (isMounted) {
+            authObserverCompleted = true;
             setUser(cred.user);
             setLoading(false);
           }
         } catch (anonErr) {
           console.error('[QueueFlow Mobile] Failed to auto-provision anonymous user:', anonErr);
           if (isMounted) {
+            authObserverCompleted = true;
             setUser(null);
             setError(formatAuthError(anonErr));
             setLoading(false);
@@ -128,6 +144,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       isMounted = false;
       unsubscribe();
+      if (import.meta.env.DEV && typeof window !== 'undefined') {
+        cleanupAuthBridge(window, bridgeInstance);
+      }
     };
   }, []);
 
