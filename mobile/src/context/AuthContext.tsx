@@ -275,7 +275,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       try {
-        await unregisterPushNotifications();
+        const currentUid = auth.currentUser?.uid;
+        const unregRes = await unregisterPushNotifications({ expectedUid: currentUid });
+        if (!unregRes.success) {
+          console.warn('[QueueFlow Mobile] Failed to clean up push notifications on sign-out:', unregRes.error);
+        }
       } catch (pushErr) {
         console.warn('[QueueFlow Mobile] Failed to clean up push notifications on sign-out:', pushErr);
       }

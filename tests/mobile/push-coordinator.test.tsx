@@ -12,6 +12,7 @@ import {
   setRetainedColdStartAction,
   parseNotificationData,
   requestAndRegisterPushNotifications,
+  cancelPushRegistration,
   resetPushRegistrationState,
 } from '../../mobile/src/lib/notifications';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
@@ -168,6 +169,19 @@ let mockAuthUser = {
 
 vi.mock('../../mobile/src/context/AuthContext', () => ({
   useAuth: vi.fn(() => mockAuthUser),
+}));
+
+vi.mock('../../mobile/src/lib/firebase', () => ({
+  getMobileFirebaseClient: vi.fn(() => ({
+    app: {},
+    auth: {
+      get currentUser() {
+        return mockAuthUser.user;
+      },
+    },
+    firestore: {},
+    isConfigured: true,
+  })),
 }));
 
 // Helper observer component to extract live navigation state
@@ -943,12 +957,18 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
 
       vi.mocked(PushNotifications.removeAllListeners).mockClear();
 
+      let regPromise: Promise<unknown>;
       await act(async () => {
-        await requestAndRegisterPushNotifications();
+        regPromise = requestAndRegisterPushNotifications({ timeoutMs: 50 });
       });
 
       // Crucial: Android device registration must never wipe global listeners
       expect(PushNotifications.removeAllListeners).not.toHaveBeenCalled();
+
+      await act(async () => {
+        cancelPushRegistration();
+        await regPromise.catch(() => {});
+      });
 
       harness.unmount();
     });
@@ -962,8 +982,9 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
         await Promise.resolve();
       });
 
+      let regPromise: Promise<unknown>;
       await act(async () => {
-        await requestAndRegisterPushNotifications();
+        regPromise = requestAndRegisterPushNotifications({ timeoutMs: 50 });
         await new Promise((r) => setTimeout(r, 10));
       });
 
@@ -975,21 +996,39 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       expect(nativeListeners['registration']?.length).toBe(1);
       expect(nativeListeners['registrationError']?.length).toBe(1);
 
+      await act(async () => {
+        cancelPushRegistration();
+        await regPromise.catch(() => {});
+      });
+
       harness.unmount();
     });
 
     it('coordinator listeners remain active and operational after registration flow completes', async () => {
       vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'prompt' });
       vi.mocked(PushNotifications.requestPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+        success: true,
+        tokenHash: 'fcm_hash_post_reg',
+      });
 
       const harness = renderCoordinator();
       await act(async () => {
         await Promise.resolve();
       });
 
+      let regPromise: Promise<unknown>;
       await act(async () => {
-        await requestAndRegisterPushNotifications();
+        regPromise = requestAndRegisterPushNotifications();
         await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const regListener = nativeListeners['registration']?.[0]?.callback;
+      expect(regListener).toBeDefined();
+
+      await act(async () => {
+        await regListener({ value: 'fcm_token_post_reg' });
+        await regPromise;
       });
 
       // Trigger a notification tap action post-registration
@@ -1033,8 +1072,9 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       });
 
       const onTokenRegistered = vi.fn();
+      let regPromise: Promise<unknown>;
       await act(async () => {
-        await requestAndRegisterPushNotifications({ onTokenRegistered });
+        regPromise = requestAndRegisterPushNotifications({ onTokenRegistered });
         await new Promise((r) => setTimeout(r, 10));
       });
 
@@ -1044,12 +1084,15 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
 
       await act(async () => {
         await regListener({ value: 'fcm_token_verified_999' });
+        await regPromise;
       });
 
       expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledWith({
         token: 'fcm_token_verified_999',
         platform: 'android',
         categories: undefined,
+        expectedUid: 'usr_attendee_123',
+        previousToken: undefined,
       });
       expect(onTokenRegistered).toHaveBeenCalledWith('fcm_hash_audit_success');
 
@@ -1069,8 +1112,9 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       });
 
       const onError = vi.fn();
+      let regPromise: Promise<unknown>;
       await act(async () => {
-        await requestAndRegisterPushNotifications({ onError });
+        regPromise = requestAndRegisterPushNotifications({ onError });
         await new Promise((r) => setTimeout(r, 10));
       });
 
@@ -1078,8 +1122,9 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       const regErrListener = nativeListeners['registrationError']?.[0]?.callback;
       expect(regErrListener).toBeDefined();
 
-      act(() => {
-        regErrListener({ error: 'SERVICE_NOT_AVAILABLE' });
+      await act(async () => {
+        await regErrListener({ error: 'SERVICE_NOT_AVAILABLE' });
+        await regPromise;
       });
 
       expect(onError).toHaveBeenCalledWith('SERVICE_NOT_AVAILABLE');

@@ -207,10 +207,12 @@ export interface MobileTRPCClient {
         token: string;
         platform?: 'web' | 'android';
         categories?: Partial<NotificationCategories>;
+        expectedUid?: string;
+        previousToken?: string;
       }) => Promise<{ success: boolean; tokenHash: string }>;
     };
     unregisterDevice: {
-      mutate: (input: { token: string }) => Promise<{ success: boolean }>;
+      mutate: (input: { token: string; expectedUid?: string }) => Promise<{ success: boolean }>;
     };
     updatePreferences: {
       mutate: (input: {

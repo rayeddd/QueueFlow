@@ -14,6 +14,7 @@ import {
   checkPushPermissionStatus,
   requestAndRegisterPushNotifications,
   unregisterPushNotifications,
+  cancelPushRegistration,
   getRegisteredTokenHash,
 } from '../lib/notifications';
 
@@ -48,6 +49,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
     });
     return () => {
       mounted = false;
+      cancelPushRegistration();
     };
   }, []);
 
@@ -65,6 +67,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
         },
         onError: (err: string) => {
           setError(err);
+          setIsRegistered(false);
         },
       });
 
@@ -75,11 +78,15 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
           setTokenHash(result.registeredTokenHash);
         }
         setFeedback('Device successfully registered for FCM notifications.');
-      } else if (result.error) {
-        setError(result.error);
+      } else {
+        setIsRegistered(false);
+        if (result.error) {
+          setError(result.error);
+        }
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Push registration failed');
+      setIsRegistered(false);
     } finally {
       setLoading(false);
     }

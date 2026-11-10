@@ -9,6 +9,7 @@ import {
   type PermissionStatus,
 } from '@capacitor/push-notifications';
 import { trpc } from './api';
+import { getMobileFirebaseClient } from './firebase';
 
 export const QUEUEFLOW_NOTIFICATION_CHANNEL_ID = 'queueflow_alerts';
 
@@ -78,6 +79,21 @@ let listenersAttached = false;
 let registrationHandle: PluginListenerHandle | null = null;
 let registrationErrorHandle: PluginListenerHandle | null = null;
 let registrationListenersActive = false;
+let currentOperationId = 0;
+let activeRegistrationPromise: Promise<PushRegistrationStatus> | null = null;
+
+/**
+ * Retrieves the currently active Firebase Auth UID from the mobile SDK instance.
+ */
+export function getActiveAuthUid(): string | null {
+  try {
+    const { auth, isConfigured } = getMobileFirebaseClient();
+    if (!isConfigured || !auth) return null;
+    return auth.currentUser?.uid ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Checks whether the current runtime environment is native Android.
@@ -228,10 +244,51 @@ export interface RegisterPushOptions {
     announcements?: boolean;
     appointmentReminders?: boolean;
   };
+  expectedUid?: string;
+  timeoutMs?: number;
   onNotificationReceived?: (notification: PushNotificationSchema) => void;
   onNotificationActionPerformed?: (action: ParsedNotificationAction) => void;
   onError?: (error: string) => void;
   onTokenRegistered?: (tokenHash: string) => void;
+}
+
+interface PendingRegistrationSession {
+  opId: number;
+  expectedUid: string;
+  channelCreated: boolean;
+  categories?: {
+    queueProximity?: boolean;
+    announcements?: boolean;
+    appointmentReminders?: boolean;
+  };
+  onTokenRegistered?: (tokenHash: string) => void;
+  onError?: (error: string) => void;
+  resolve: (status: PushRegistrationStatus) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+let pendingRegistration: PendingRegistrationSession | null = null;
+
+/**
+ * Cancels any in-flight push registration operation and supersedes pending callbacks.
+ */
+export function cancelPushRegistration(): void {
+  currentOperationId++;
+  if (pendingRegistration) {
+    if (pendingRegistration.timer) {
+      clearTimeout(pendingRegistration.timer);
+    }
+    const pending = pendingRegistration;
+    pendingRegistration = null;
+    pending.resolve({
+      isSupported: true,
+      permission: 'granted',
+      channelCreated: pending.channelCreated,
+      isRegistered: false,
+      error: 'Push notification registration was cancelled.',
+    });
+  }
+  activeRegistrationPromise = null;
 }
 
 /**
@@ -245,27 +302,104 @@ export async function attachRegistrationListeners(
 
   try {
     registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
+      const activePending = pendingRegistration;
+      const opId = activePending?.opId;
+
+      // If no registration is in-flight and no existing device token is recorded, ignore late/orphan token
+      if (!activePending && !currentDeviceToken) {
+        return;
+      }
+
       try {
-        currentDeviceToken = token.value;
+        const activeUid = getActiveAuthUid();
+        const expectedUid = activePending?.expectedUid || options.expectedUid || activeUid;
+        if (expectedUid && activeUid && expectedUid !== activeUid) {
+          console.warn('[QueueFlow Push] Identity mismatch on registration callback; ignoring.');
+          if (activePending && activePending.opId === opId) {
+            if (activePending.timer) clearTimeout(activePending.timer);
+            pendingRegistration = null;
+            activePending.resolve({
+              isSupported: true,
+              permission: 'granted',
+              channelCreated: activePending.channelCreated,
+              isRegistered: false,
+              error: 'Authentication identity changed during push registration. Registration aborted.',
+            });
+          }
+          return;
+        }
+
+        const previousToken = currentDeviceToken ?? undefined;
         // Register device with backend authoritative tRPC endpoint
         const res = await trpc.notifications.registerDevice.mutate({
           token: token.value,
           platform: 'android',
-          categories: options.categories,
+          categories: activePending?.categories || options.categories,
+          expectedUid: expectedUid || undefined,
+          previousToken,
         });
 
+        if (opId !== undefined && opId !== currentOperationId) {
+          // Operation was cancelled or superseded
+          return;
+        }
+
+        currentDeviceToken = token.value;
         currentTokenHash = res.tokenHash;
+
+        activePending?.onTokenRegistered?.(res.tokenHash);
         options.onTokenRegistered?.(res.tokenHash);
+
+        if (activePending && activePending.opId === opId) {
+          if (activePending.timer) clearTimeout(activePending.timer);
+          pendingRegistration = null;
+          activePending.resolve({
+            isSupported: true,
+            permission: 'granted',
+            channelCreated: activePending.channelCreated,
+            isRegistered: true,
+            registeredTokenHash: res.tokenHash,
+          });
+        }
       } catch (regErr: unknown) {
         const msg = regErr instanceof Error ? regErr.message : 'Backend device registration failed';
         console.error('[QueueFlow Push] Backend registration failed:', msg);
+        activePending?.onError?.(msg);
         options.onError?.(msg);
+
+        if (activePending && activePending.opId === opId) {
+          if (activePending.timer) clearTimeout(activePending.timer);
+          pendingRegistration = null;
+          activePending.resolve({
+            isSupported: true,
+            permission: 'granted',
+            channelCreated: activePending.channelCreated,
+            isRegistered: false,
+            error: msg,
+          });
+        }
       }
     });
 
     registrationErrorHandle = await PushNotifications.addListener('registrationError', (error: RegistrationError) => {
       console.error('[QueueFlow Push] Native FCM registration failed:', error.error);
+      const activePending = pendingRegistration;
+      const opId = activePending?.opId;
+
+      activePending?.onError?.(error.error);
       options.onError?.(error.error);
+
+      if (activePending && activePending.opId === opId) {
+        if (activePending.timer) clearTimeout(activePending.timer);
+        pendingRegistration = null;
+        activePending.resolve({
+          isSupported: true,
+          permission: 'granted',
+          channelCreated: activePending.channelCreated,
+          isRegistered: false,
+          error: error.error || 'Native FCM registration failed.',
+        });
+      }
     });
 
     registrationListenersActive = true;
@@ -328,88 +462,186 @@ export async function initPushIfGranted(
 /**
  * Requests push permission upon explicit user action, configures notification channel,
  * listens for registration token, and registers the device with QueueFlow's backend.
+ *
+ * Remains pending until:
+ * 1. A native FCM token is received from Google Play Services.
+ * 2. Active Firebase identity is verified against captured identity.
+ * 3. Authoritative backend registration mutation completes.
+ *
+ * Never marks registration successful merely because PushNotifications.register() returned.
  */
-export async function requestAndRegisterPushNotifications(
+export function requestAndRegisterPushNotifications(
   options: RegisterPushOptions = {}
 ): Promise<PushRegistrationStatus> {
   if (!isNativeAndroid()) {
-    return {
+    return Promise.resolve({
       isSupported: false,
       permission: 'unsupported',
       channelCreated: false,
       isRegistered: false,
       error: 'Push notifications are only available in the native Android application.',
-    };
+    });
   }
 
-  try {
-    // 1. Request runtime permission (required on Android 13+ / API 33+)
-    let permStatus = await PushNotifications.checkPermissions();
-    if (permStatus.receive !== 'granted') {
-      permStatus = await PushNotifications.requestPermissions();
-    }
+  // Prevent duplicate concurrent registration attempts
+  if (activeRegistrationPromise) {
+    return activeRegistrationPromise;
+  }
 
-    if (permStatus.receive !== 'granted') {
+  const opId = ++currentOperationId;
+
+  const runRegistration = async (): Promise<PushRegistrationStatus> => {
+    try {
+      // 1. Capture and assert authenticated identity
+      const activeUid = getActiveAuthUid();
+      const expectedUid = options.expectedUid || activeUid;
+      if (!expectedUid || (activeUid && activeUid !== expectedUid)) {
+        return {
+          isSupported: true,
+          permission: 'unsupported',
+          channelCreated: false,
+          isRegistered: false,
+          error: 'User must be authenticated before registering for push notifications.',
+        };
+      }
+
+      // 2. Request runtime permission (required on Android 13+ / API 33+)
+      let permStatus = await PushNotifications.checkPermissions();
+      if (permStatus.receive !== 'granted') {
+        permStatus = await PushNotifications.requestPermissions();
+      }
+
+      if (permStatus.receive !== 'granted') {
+        return {
+          isSupported: true,
+          permission: permStatus.receive,
+          channelCreated: false,
+          isRegistered: false,
+          error: 'Push notification permission was denied.',
+        };
+      }
+
+      // 3. Ensure Android notification channel is configured
+      const channelCreated = await setupAndroidNotificationChannel();
+
+      // 4. Notify application coordinator that permission has been granted
+      notifyPushPermissionGranted();
+
+      // 5. Attach scoped FCM registration listeners (if not already active)
+      await attachRegistrationListeners(options);
+
+      // 6. Return a pending promise that resolves when the token callback + backend registration completes
+      return await new Promise<PushRegistrationStatus>((resolve) => {
+        const timeoutMs = options.timeoutMs ?? 10000;
+        let timer: ReturnType<typeof setTimeout> | null = null;
+
+        if (timeoutMs > 0) {
+          timer = setTimeout(() => {
+            if (pendingRegistration && pendingRegistration.opId === opId) {
+              pendingRegistration = null;
+              const err = 'Push notification registration timed out waiting for FCM token.';
+              options.onError?.(err);
+              resolve({
+                isSupported: true,
+                permission: 'granted',
+                channelCreated,
+                isRegistered: false,
+                error: err,
+              });
+            }
+          }, timeoutMs);
+        }
+
+        pendingRegistration = {
+          opId,
+          expectedUid,
+          channelCreated,
+          categories: options.categories,
+          onTokenRegistered: options.onTokenRegistered,
+          onError: options.onError,
+          resolve,
+          timer,
+        };
+
+        // Trigger native registration
+        PushNotifications.register().catch((err: unknown) => {
+          if (pendingRegistration && pendingRegistration.opId === opId) {
+            if (pendingRegistration.timer) clearTimeout(pendingRegistration.timer);
+            pendingRegistration = null;
+            const errorMsg = err instanceof Error ? err.message : 'Push notification initialization failed';
+            options.onError?.(errorMsg);
+            resolve({
+              isSupported: true,
+              permission: 'error',
+              channelCreated,
+              isRegistered: false,
+              error: errorMsg,
+            });
+          }
+        });
+      });
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : 'Push notification initialization failed';
+      options.onError?.(errorMsg);
       return {
         isSupported: true,
-        permission: permStatus.receive,
+        permission: 'error',
         channelCreated: false,
         isRegistered: false,
-        error: 'Push notification permission was denied.',
+        error: errorMsg,
       };
+    } finally {
+      if (opId === currentOperationId) {
+        activeRegistrationPromise = null;
+      }
     }
+  };
 
-    // 2. Ensure Android notification channel is configured
-    const channelCreated = await setupAndroidNotificationChannel();
-
-    // 3. Notify application coordinator that permission has been granted
-    notifyPushPermissionGranted();
-
-    // 4. Attach scoped FCM registration listeners (NEVER purges global listeners, avoids duplicate action listeners)
-    await attachRegistrationListeners(options);
-
-    // 5. Trigger native FCM registration
-    await PushNotifications.register();
-
-    return {
-      isSupported: true,
-      permission: permStatus.receive,
-      channelCreated,
-      isRegistered: true,
-      registeredTokenHash: currentTokenHash || undefined,
-    };
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : 'Push notification initialization failed';
-    options.onError?.(errorMsg);
-    return {
-      isSupported: true,
-      permission: 'error',
-      channelCreated: false,
-      isRegistered: false,
-      error: errorMsg,
-    };
-  }
+  activeRegistrationPromise = runRegistration();
+  return activeRegistrationPromise;
 }
 
 /**
  * Unregisters the current device installation from the backend and cleans up native listeners.
  * Used when signing out or when the user disables push notifications.
+ *
+ * Backend rejection or network error returns failure and preserves local token state for retry.
  */
-export async function unregisterPushNotifications(): Promise<{ success: boolean; error?: string }> {
+export async function unregisterPushNotifications(
+  options: { expectedUid?: string } = {}
+): Promise<{ success: boolean; error?: string }> {
   if (!isNativeAndroid()) {
     return { success: true };
   }
 
   try {
     if (currentDeviceToken) {
+      const activeUid = getActiveAuthUid();
+      const expectedUid = options.expectedUid || activeUid;
+      if (expectedUid && activeUid && expectedUid !== activeUid) {
+        return {
+          success: false,
+          error: 'Cannot unregister device: active identity does not match expected identity.',
+        };
+      }
+
       try {
-        await trpc.notifications.unregisterDevice.mutate({ token: currentDeviceToken });
-      } catch (backendErr) {
-        console.warn('[QueueFlow Push] Backend unregister error (proceeding with local cleanup):', backendErr);
+        await trpc.notifications.unregisterDevice.mutate({
+          token: currentDeviceToken,
+          expectedUid: expectedUid || undefined,
+        });
+      } catch (backendErr: unknown) {
+        const msg = backendErr instanceof Error ? backendErr.message : 'Backend unregistration failed';
+        console.warn('[QueueFlow Push] Backend unregister error:', msg);
+        // CRITICAL: Do NOT clear local token reference on backend failure so retry remains possible
+        return {
+          success: false,
+          error: msg,
+        };
       }
     }
 
-    // Explicit handle cleanup for registration listeners
+    // Backend deletion succeeded (or no token was registered): proceed with local cleanup
     if (registrationHandle) {
       try {
         await registrationHandle.remove();
@@ -447,6 +679,13 @@ export async function unregisterPushNotifications(): Promise<{ success: boolean;
 }
 
 /**
+ * Retrieves the current in-memory device token string (if active).
+ */
+export function getRegisteredDeviceToken(): string | null {
+  return currentDeviceToken;
+}
+
+/**
  * Retrieves the current in-memory token hash (if registered).
  */
 export function getRegisteredTokenHash(): string | null {
@@ -457,6 +696,7 @@ export function getRegisteredTokenHash(): string | null {
  * Resets internal registration tracking state for test isolation.
  */
 export function resetPushRegistrationState(): void {
+  cancelPushRegistration();
   registrationListenersActive = false;
   listenersAttached = false;
   registrationHandle = null;
