@@ -187,6 +187,30 @@ const updateEventInput = z
     appointmentConfig: appointmentConfigInput.optional(),
   });
 
+export interface PublicRatingMetrics {
+  average: number;
+  count: number;
+}
+
+function normalizePublicRatingMetrics(raw: unknown): PublicRatingMetrics {
+  if (!raw || typeof raw !== "object") {
+    return { average: 0, count: 0 };
+  }
+  const record = raw as Record<string, unknown>;
+  const count =
+    typeof record.count === "number" && Number.isFinite(record.count) && record.count > 0
+      ? Math.floor(record.count)
+      : 0;
+  const average =
+    count > 0 &&
+    typeof record.average === "number" &&
+    Number.isFinite(record.average) &&
+    record.average > 0
+      ? Math.round(record.average * 100) / 100
+      : 0;
+  return { average, count };
+}
+
 export const eventsRouter = router({
   /**
    * Creates an event owned by the authenticated user (roadmap 5.1 / architecture §3.2 `events.create`).
@@ -245,6 +269,11 @@ export const eventsRouter = router({
           allowRescheduling: apptConfig.allowRescheduling,
         },
         intakeSchema: sanitizedIntake,
+        ratingMetrics: {
+          average: 0,
+          count: 0,
+          totalScore: 0,
+        },
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -278,6 +307,11 @@ export const eventsRouter = router({
           defaultServiceTimeMins: 8,
         },
         intakeSchema: sanitizedIntake,
+        ratingMetrics: {
+          average: 0,
+          count: 0,
+          totalScore: 0,
+        },
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       });
@@ -322,8 +356,13 @@ export const eventsRouter = router({
           allowCancellation?: boolean;
           allowRescheduling?: boolean;
         }) ?? null,
-        createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : null,
-        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
+        ratingMetrics: normalizePublicRatingMetrics(data.ratingMetrics),
+        createdAt: (typeof data.createdAt?.toDate === "function"
+          ? data.createdAt.toDate().toISOString()
+          : null) as string | null,
+        updatedAt: (typeof data.updatedAt?.toDate === "function"
+          ? data.updatedAt.toDate().toISOString()
+          : null) as string | null,
       };
     });
 
@@ -388,8 +427,13 @@ export const eventsRouter = router({
           allowRescheduling?: boolean;
         }) ?? null,
         intakeSchema: Array.isArray(data.intakeSchema) ? data.intakeSchema : [],
-        createdAt: data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : null,
-        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : null,
+        ratingMetrics: normalizePublicRatingMetrics(data.ratingMetrics),
+        createdAt: (typeof data.createdAt?.toDate === "function"
+          ? data.createdAt.toDate().toISOString()
+          : null) as string | null,
+        updatedAt: (typeof data.updatedAt?.toDate === "function"
+          ? data.updatedAt.toDate().toISOString()
+          : null) as string | null,
       };
     }),
 

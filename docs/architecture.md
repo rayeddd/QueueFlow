@@ -71,7 +71,7 @@ Used in React client components strictly for **live read subscriptions** (`onSna
   /comments/{commentId}
   /announcements/{announcementId}
     /reactions/{userId}
-  /ratings/{ticketId}
+  /ratings/{userId}
 ```
 
 Client subscriptions read:
@@ -361,9 +361,10 @@ service cloud.firestore {
       }
 
       // --- RATINGS ---
-      match /ratings/{ticketId} {
-        allow read: if true;
-        allow write: if false; // Mutated via tRPC
+      // Stored at events/{eventId}/ratings/{userId} (1 rating per user/event, editable via authenticated tRPC).
+      // Client reads and writes are denied; public reviews are served via opaque tRPC output without PII.
+      match /ratings/{userId} {
+        allow read, write: if false;
       }
     }
   }

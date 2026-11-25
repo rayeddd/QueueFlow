@@ -15,11 +15,11 @@ QueueFlow distinguishes strictly between the **logical domain model** (represent
 * **User**: Represents a registered account (1 : N Events hosted, 1 : N Tickets participated).
 * **Event**: The reusable master listing for a service (1 : N Sessions, 1 : N Comments, 1 : N Announcements).
 * **Session**: A concrete occurrence of an Event on a specific date (1 : N Tickets).
-* **Ticket**: The unified participation entity for an attendee in a Session (1 : 1 Rating).
+* **Ticket**: The unified participation entity for an attendee in a Session.
 * **Comment**: A user's public question or statement on an Event.
 * **Announcement**: A host's broadcast message.
 * **Reaction**: A user's LIKE/DISLIKE on an announcement.
-* **Rating**: Post-completion feedback on a Ticket.
+* **Rating**: Post-completion feedback scoped 1 : 1 per `(Event, Attendee User)`.
 
 ## 3. Firestore Physical Hierarchy
 
@@ -33,7 +33,7 @@ QueueFlow distinguishes strictly between the **logical domain model** (represent
   /comments/{commentId}
   /announcements/{announcementId}
     /reactions/{userId}
-  /ratings/{ticketId}
+  /ratings/{userId}
 ```
 
 ## 4. Embedded Fields vs. Subcollections
@@ -136,11 +136,14 @@ To prevent N+1 query problems, tightly coupled value objects are embedded:
   * `createdAt`: timestamp
 * **`events/{eventId}/announcements/{announcementId}/reactions/{userId}`**
   * `type`: string (LIKE | DISLIKE)
-* **`events/{eventId}/ratings/{ticketId}`** (ID strictly = ticketId)
-  * `userId`: string
-  * `score`: number (1-5)
-  * `comment`: string (optional)
+* **`events/{eventId}/ratings/{userId}`** (One editable rating per attendee UID per event)
+  * `userId`: string (authenticated attendee UID)
+  * `eventId`: string
+  * `ticketId`: string (server-verified `COMPLETED` ticket reference; never exposed publicly)
+  * `score`: integer (1–5)
+  * `comment`: string | null (optional, max 500 chars)
   * `createdAt`: timestamp
+  * `updatedAt`: timestamp
 
 ## 6. Ticket State Machines
 
@@ -199,7 +202,7 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
   * `tickets` read: `request.auth.uid == attendee.userId` OR `request.auth.uid == hostUserId`.
 * **tRPC Validation:**
   * **Event Mutations:** Handled exclusively via tRPC $\rightarrow$ Firebase Admin SDK. Because the Admin SDK bypasses Firestore Rules, tRPC must explicitly perform host authorization before creating or modifying Event documents.
-  * **Ratings:** Server verifies user owns the ticket, ticket is `COMPLETED`, and rating doesn't already exist.
+  * **Ratings:** Server (`ratings.submit`) verifies caller is not the event host (`hostUserId !== callerUid`), holds an event-scoped `COMPLETED` ticket (`events/{eventId}/tickets`), writes/updates `events/{eventId}/ratings/{userId}` atomically, and updates `ratingMetrics`. Public `ratings.listReviews` responses strip `userId`, `email`, and `ticketId` and emit opaque non-identifying review IDs.
   * **Joining:** Server verifies session is `ACTIVE` and slot has capacity.
 
 ## 10. Query Patterns, Indexes, & Pagination
@@ -231,7 +234,7 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
 | **Comment** | Subcollection `comments` | **Weak Entity** |
 | **Announcement** | Subcollection `announcements` | **Weak Entity** |
 | **Reaction** | Subcollection `reactions` | **Many-to-Many Relationship** |
-| **Rating** | Subcollection `ratings` | **Weak Entity** (1:1 with Ticket)|
+| **Rating** | Subcollection `ratings/{userId}` | **Weak Entity** (1:1 per Event/Attendee) |
 
 ## 13. Requirements Coverage
 
@@ -243,7 +246,7 @@ A transaction transitions the Old Ticket to `RESCHEDULED` and sets `rescheduledT
 | **REQ-04 (Usernames)** | `usernames` transactional root collection. |
 | **REQ-05 (Verification)** | Firebase Auth + User profile fields. |
 | **REQ-06 (Forms)** | `intakeSchema` and `intakeResponses` snapshot array. |
-| **REQ-07 (Ratings)** | `ratings/{ticketId}` with strict tRPC validation. |
+| **REQ-07 (Ratings)** | `ratings/{userId}` with strict tRPC validation, host self-rating denial & opaque public review output. |
 | **REQ-08 (Pagination)** | Firestore `startAfter` cursors. |
 | **REQ-09 (Audio/Video)** | `events.youtubeVideoUrl` embedded field + UI chimes. |
 | **REQ-10 (Maps)** | `events.location` embedded coordinate map. |

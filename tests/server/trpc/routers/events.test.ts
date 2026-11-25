@@ -222,6 +222,11 @@ describe("eventsRouter.create", () => {
       defaultServiceTimeMins: 8,
     });
     expect(written.intakeSchema).toEqual([]);
+    expect(written.ratingMetrics).toEqual({
+      average: 0,
+      count: 0,
+      totalScore: 0,
+    });
     expect(written.createdAt).toBeDefined();
     expect(written.updatedAt).toBeDefined();
   });
@@ -311,6 +316,11 @@ describe("eventsRouter.create", () => {
     });
     expect(written.defaultQueueConfig).toBeUndefined();
     expect(written.intakeSchema).toEqual([]);
+    expect(written.ratingMetrics).toEqual({
+      average: 0,
+      count: 0,
+      totalScore: 0,
+    });
     expect(written.createdAt).toBeDefined();
     expect(written.updatedAt).toBeDefined();
   });
@@ -1062,6 +1072,33 @@ describe("eventsRouter.create", () => {
       expect(event.coverImageUrl).toBe(
         "https://firebasestorage.googleapis.com/v0/b/bucket.appspot.com/o/events%2Fhost-user-1%2Fbanner.jpg?alt=media"
       );
+      expect(event.ratingMetrics).toEqual({ average: 0, count: 0 });
+    });
+
+    it("returns normalized ratingMetrics on getForEdit without exposing totalScore", async () => {
+      mockGet.mockResolvedValueOnce({
+        exists: true,
+        id: "evt-rated-edit",
+        data: () => ({
+          hostUserId: "host-user-1",
+          title: "Rated Event",
+          supportedModes: ["LIVE_QUEUE"],
+          intakeSchema: [],
+          status: "ACTIVE",
+          location: { placeName: "Main Hall" },
+          timezone: "UTC",
+          ratingMetrics: {
+            average: 4.3333,
+            count: 3,
+            totalScore: 13,
+          },
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+      const event = await caller.events.getForEdit({ eventId: "evt-rated-edit" });
+      expect(event.ratingMetrics).toEqual({ average: 4.33, count: 3 });
+      expect((event.ratingMetrics as unknown as Record<string, unknown>).totalScore).toBeUndefined();
     });
   });
 

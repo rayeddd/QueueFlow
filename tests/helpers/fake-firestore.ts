@@ -75,26 +75,63 @@ function getField(data: DocData, field: string): unknown {
   }, data);
 }
 
+interface OrderByClause {
+  field: string;
+  direction: "asc" | "desc";
+}
+
 export class FakeQuery {
   constructor(
     readonly db: FakeFirestore,
     readonly collectionPath: string,
     readonly filters: Filter[] = [],
     readonly limitCount: number | null = null,
-    readonly orderByField: string | null = null,
-    readonly orderDirection: "asc" | "desc" = "asc"
+    readonly orderBys: OrderByClause[] = [],
+    readonly startAfterDoc: FakeDocSnapshot | null = null
   ) {}
 
   where(field: string, op: "==" | "in" | "<" | "<=" | ">" | ">=", value: unknown): FakeQuery {
-    return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount, this.orderByField, this.orderDirection);
+    return new FakeQuery(
+      this.db,
+      this.collectionPath,
+      [...this.filters, { field, op, value }],
+      this.limitCount,
+      this.orderBys,
+      this.startAfterDoc
+    );
   }
 
   orderBy(field: string, direction: "asc" | "desc" = "asc"): FakeQuery {
-    return new FakeQuery(this.db, this.collectionPath, this.filters, this.limitCount, field, direction);
+    return new FakeQuery(
+      this.db,
+      this.collectionPath,
+      this.filters,
+      this.limitCount,
+      [...this.orderBys, { field, direction }],
+      this.startAfterDoc
+    );
+  }
+
+  startAfter(doc: FakeDocSnapshot): FakeQuery {
+    return new FakeQuery(
+      this.db,
+      this.collectionPath,
+      this.filters,
+      this.limitCount,
+      this.orderBys,
+      doc
+    );
   }
 
   limit(n: number): FakeQuery {
-    return new FakeQuery(this.db, this.collectionPath, this.filters, n, this.orderByField, this.orderDirection);
+    return new FakeQuery(
+      this.db,
+      this.collectionPath,
+      this.filters,
+      n,
+      this.orderBys,
+      this.startAfterDoc
+    );
   }
 
   count(): { get: () => Promise<{ data: () => { count: number } }> } {
@@ -133,21 +170,31 @@ export class FakeQuery {
       }
     }
 
-    if (this.orderByField) {
-      const field = this.orderByField;
-      const factor = this.orderDirection === "desc" ? -1 : 1;
+    if (this.orderBys.length > 0) {
       docs.sort((a, b) => {
-        const valA = getField(a.data()!, field);
-        const valB = getField(b.data()!, field);
-        if (valA === valB) return 0;
-        if (valA === undefined) return 1;
-        if (valB === undefined) return -1;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        return (valA as any) < (valB as any) ? -factor : factor;
+        for (const { field, direction } of this.orderBys) {
+          const factor = direction === "desc" ? -1 : 1;
+          const valA = field === "__name__" ? a.id : getField(a.data()!, field);
+          const valB = field === "__name__" ? b.id : getField(b.data()!, field);
+          if (valA === valB) continue;
+          if (valA === undefined) return 1;
+          if (valB === undefined) return -1;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          return (valA as any) < (valB as any) ? -factor : factor;
+        }
+        return 0;
       });
     }
 
-    const sliced = this.limitCount !== null ? docs.slice(0, this.limitCount) : docs;
+    let ordered = docs;
+    if (this.startAfterDoc) {
+      const idx = ordered.findIndex((doc) => doc.id === this.startAfterDoc!.id);
+      if (idx !== -1) {
+        ordered = ordered.slice(idx + 1);
+      }
+    }
+
+    const sliced = this.limitCount !== null ? ordered.slice(0, this.limitCount) : ordered;
     return { empty: sliced.length === 0, docs: sliced };
   }
 }

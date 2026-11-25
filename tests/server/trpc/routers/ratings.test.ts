@@ -1,9 +1,14 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { randomBytes } from "node:crypto";
 import { appRouter } from "@/server/trpc/router";
+import { deriveRatingsCursorKey } from "@/server/trpc/routers/ratings";
 import { FakeFirestore } from "../../../helpers/fake-firestore";
 import type { AuthenticatedUser } from "@/server/auth/verify-id-token";
 
 let db: FakeFirestore;
+const ORIGINAL_RATINGS_CURSOR_SECRET = process.env.RATINGS_CURSOR_SECRET;
+const VALID_TEST_CURSOR_SECRET =
+  "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00";
 
 vi.mock("@/lib/firebase/admin", () => ({
   getFirebaseAdmin: () => ({
@@ -27,6 +32,7 @@ function createCaller(user: AuthenticatedUser | null) {
 
 describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
   beforeEach(() => {
+    process.env.RATINGS_CURSOR_SECRET = VALID_TEST_CURSOR_SECRET;
     db = new FakeFirestore();
 
     // 1. Seed base event
@@ -48,6 +54,16 @@ describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
       displayName: "Design Guild",
       username: "design_guild",
     });
+  });
+
+  afterEach(() => {
+    if (ORIGINAL_RATINGS_CURSOR_SECRET === undefined) {
+      delete process.env.RATINGS_CURSOR_SECRET;
+    } else {
+      process.env.RATINGS_CURSOR_SECRET = ORIGINAL_RATINGS_CURSOR_SECRET;
+    }
+    delete process.env.FIREBASE_ADMIN_PRIVATE_KEY;
+    delete process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
   });
 
   /* -------------------------------------------------------------------------- */
@@ -184,6 +200,43 @@ describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
         comment: "Outstanding presentation and session management!",
         createdAt: "2026-11-05T12:00:00.000Z",
         updatedAt: null,
+      });
+    });
+
+    it("returns canRate: false for event host even with a COMPLETED ticket", async () => {
+      db.seed(`events/${EVENT_ID}/tickets/t_host_comp`, {
+        status: "COMPLETED",
+        attendee: { userId: HOST_UID },
+      });
+
+      const hostCaller = createCaller({ uid: HOST_UID, isAnonymous: false });
+      const res = await hostCaller.ratings.getSummary({ eventId: EVENT_ID });
+
+      expect(res.canRate).toBe(false);
+      expect(res.eligibleTicketId).toBeNull();
+    });
+
+    it("scopes completed-ticket eligibility strictly to the requested eventId", async () => {
+      // REG_USER_UID completed a different event, NOT EVENT_ID
+      db.seed("events/evt_other_completed", {
+        title: "Other Event",
+        hostUserId: HOST_UID,
+        status: "ACTIVE",
+      });
+      db.seed(`events/evt_other_completed/tickets/t_other_done`, {
+        status: "COMPLETED",
+        attendee: { userId: REG_USER_UID },
+      });
+
+      const caller = createCaller({ uid: REG_USER_UID, isAnonymous: false });
+      const res = await caller.ratings.getSummary({ eventId: EVENT_ID });
+      expect(res.canRate).toBe(false);
+      expect(res.eligibleTicketId).toBeNull();
+
+      await expect(
+        caller.ratings.submit({ eventId: EVENT_ID, score: 5, comment: "Cross-event attempt" })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
       });
     });
   });
@@ -534,6 +587,158 @@ describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
       expect(metrics.totalScore).toBe(30);
       expect(metrics.average).toBe(3.0);
     });
+
+    it("handles simultaneous submissions from the same user atomically without duplicate count", async () => {
+      db.seed(`events/${EVENT_ID}/tickets/t_same_user`, {
+        status: "COMPLETED",
+        attendee: { userId: REG_USER_UID },
+      });
+
+      const caller = createCaller({ uid: REG_USER_UID, isAnonymous: false });
+      await Promise.all([
+        caller.ratings.submit({ eventId: EVENT_ID, score: 5, comment: "First concurrent" }),
+        caller.ratings.submit({ eventId: EVENT_ID, score: 2, comment: "Second concurrent" }),
+      ]);
+
+      const ratingSnap = await db.collection(`events/${EVENT_ID}/ratings`).doc(REG_USER_UID).get();
+      expect(ratingSnap.exists).toBe(true);
+      const finalScore = Number(ratingSnap.data()?.score);
+      expect([2, 5]).toContain(finalScore);
+
+      const eventSnap = await db.collection("events").doc(EVENT_ID).get();
+      expect(eventSnap.data()?.ratingMetrics).toEqual({
+        count: 1,
+        totalScore: finalScore,
+        average: finalScore,
+      });
+    });
+
+    it("rejects event host attempting to rate their own event even with a COMPLETED ticket", async () => {
+      db.seed(`events/${EVENT_ID}/tickets/t_host_self`, {
+        status: "COMPLETED",
+        attendee: { userId: HOST_UID },
+      });
+
+      const hostCaller = createCaller({ uid: HOST_UID, isAnonymous: false });
+      await expect(
+        hostCaller.ratings.submit({
+          eventId: EVENT_ID,
+          score: 5,
+          comment: "Self-boosting my own event",
+        })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "Event hosts cannot rate their own event.",
+      });
+
+      const hostRating = await db.collection(`events/${EVENT_ID}/ratings`).doc(HOST_UID).get();
+      expect(hostRating.exists).toBe(false);
+
+      const eventSnap = await db.collection("events").doc(EVENT_ID).get();
+      expect(eventSnap.data()?.ratingMetrics).toEqual({
+        average: 0,
+        count: 0,
+        totalScore: 0,
+      });
+    });
+
+    it("safely recovers missing totalScore on legacy events by recomputing from existing ratings", async () => {
+      // Legacy event stores average & count without totalScore
+      db.seed(`events/${EVENT_ID}`, {
+        hostUserId: HOST_UID,
+        ratingMetrics: {
+          average: 4,
+          count: 2,
+        },
+      });
+      db.seed(`events/${EVENT_ID}/ratings/legacy_user_a`, {
+        userId: "legacy_user_a",
+        score: 5,
+        comment: "Great!",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/${REG_USER_UID}`, {
+        userId: REG_USER_UID,
+        score: 3,
+        comment: "Initial",
+      });
+      db.seed(`events/${EVENT_ID}/tickets/t_reg_legacy`, {
+        status: "COMPLETED",
+        attendee: { userId: REG_USER_UID },
+      });
+
+      // REG_USER_UID updates from 3 -> 5; expected count=2, totalScore=10, average=5
+      const regCaller = createCaller({ uid: REG_USER_UID, isAnonymous: false });
+      const res = await regCaller.ratings.submit({
+        eventId: EVENT_ID,
+        score: 5,
+        comment: "Even better!",
+      });
+
+      expect(res.isUpdate).toBe(true);
+      expect(res.metrics).toEqual({
+        count: 2,
+        average: 5,
+      });
+
+      const eventSnap = await db.collection("events").doc(EVENT_ID).get();
+      expect(eventSnap.data()?.ratingMetrics).toEqual({
+        count: 2,
+        totalScore: 10,
+        average: 5,
+      });
+    });
+
+    it("recovers accurately when stored metrics are corrupted (count=0 or totalScore < oldScore) or missing", async () => {
+      db.seed(`events/${EVENT_ID}`, {
+        hostUserId: HOST_UID,
+        ratingMetrics: {
+          average: 0,
+          count: 0,
+          totalScore: 1,
+        },
+      });
+      db.seed(`events/${EVENT_ID}/ratings/other_attendee`, {
+        userId: "other_attendee",
+        score: 4,
+      });
+      db.seed(`events/${EVENT_ID}/ratings/${REG_USER_UID}`, {
+        userId: REG_USER_UID,
+        score: 5,
+      });
+      db.seed(`events/${EVENT_ID}/tickets/t_reg_corrupt`, {
+        status: "COMPLETED",
+        attendee: { userId: REG_USER_UID },
+      });
+
+      const regCaller = createCaller({ uid: REG_USER_UID, isAnonymous: false });
+      const res = await regCaller.ratings.submit({
+        eventId: EVENT_ID,
+        score: 2,
+      });
+
+      // True docs: other_attendee (4) + REG_USER_UID updated (2) = total 6, count 2, avg 3
+      expect(res.metrics).toEqual({
+        count: 2,
+        average: 3,
+      });
+
+      // Also verify event missing ratingMetrics entirely initializes cleanly
+      const legacyEventId = "evt_missing_metrics";
+      db.seed(`events/${legacyEventId}`, {
+        hostUserId: HOST_UID,
+        status: "ACTIVE",
+      });
+      db.seed(`events/${legacyEventId}/tickets/t_anon`, {
+        status: "COMPLETED",
+        attendee: { userId: ANON_UID },
+      });
+      const anonCaller = createCaller({ uid: ANON_UID, isAnonymous: true });
+      const initRes = await anonCaller.ratings.submit({
+        eventId: legacyEventId,
+        score: 4,
+      });
+      expect(initRes.metrics).toEqual({ count: 1, average: 4 });
+    });
   });
 
   /* -------------------------------------------------------------------------- */
@@ -549,24 +754,25 @@ describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
       });
     });
 
-    it("returns empty list if event has no ratings", async () => {
+    it("returns empty list and null cursor if event has no ratings", async () => {
       const publicCaller = createCaller(null);
       const res = await publicCaller.ratings.listReviews({ eventId: EVENT_ID });
 
       expect(res.reviews).toEqual([]);
+      expect(res.nextCursor).toBeNull();
     });
 
-    it("returns public reviews ordered by createdAt descending and omits attendee PII", async () => {
-      db.seed(`events/${EVENT_ID}/ratings/user_1`, {
-        userId: "user_1",
+    it("returns public reviews with opaque IDs and omits Firebase UID and attendee PII", async () => {
+      db.seed(`events/${EVENT_ID}/ratings/secret_uid_alpha`, {
+        userId: "secret_uid_alpha",
         score: 5,
         comment: "First review!",
         ticketId: "secret_ticket_1",
         attendeeEmail: "secret@example.com",
         createdAt: "2026-11-05T10:00:00.000Z",
       });
-      db.seed(`events/${EVENT_ID}/ratings/user_2`, {
-        userId: "user_2",
+      db.seed(`events/${EVENT_ID}/ratings/secret_uid_beta`, {
+        userId: "secret_uid_beta",
         score: 4,
         comment: "Second review!",
         ticketId: "secret_ticket_2",
@@ -577,17 +783,293 @@ describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
       const res = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 10 });
 
       expect(res.reviews).toHaveLength(2);
+      expect(res.nextCursor).toBeNull();
       expect(res.reviews[0].comment).toBe("Second review!");
       expect(res.reviews[0].score).toBe(4);
       expect(res.reviews[1].comment).toBe("First review!");
       expect(res.reviews[1].score).toBe(5);
 
-      // Verify NO private ticket IDs, user UIDs, or emails are in the response
+      // Verify opaque non-UID IDs and absence of private fields
       for (const rev of res.reviews) {
+        expect(rev.id).toMatch(/^rev_[a-f0-9]{16}$/);
+        expect(rev.id).not.toContain("secret_uid_alpha");
+        expect(rev.id).not.toContain("secret_uid_beta");
         expect((rev as unknown as Record<string, unknown>).ticketId).toBeUndefined();
         expect((rev as unknown as Record<string, unknown>).userId).toBeUndefined();
         expect((rev as unknown as Record<string, unknown>).attendeeEmail).toBeUndefined();
       }
+    });
+
+    it("paginates reviews deterministically using cursor without duplicates and hides UIDs in cursor", async () => {
+      db.seed(`events/${EVENT_ID}/ratings/uid_a`, {
+        score: 5,
+        comment: "Review A (oldest)",
+        createdAt: "2026-11-05T09:00:00.000Z",
+      });
+      // Deterministic __name__ desc tie-breaker when timestamps match
+      db.seed(`events/${EVENT_ID}/ratings/uid_b`, {
+        score: 4,
+        comment: "Review B (tie)",
+        createdAt: "2026-11-05T10:00:00.000Z",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/uid_c`, {
+        score: 3,
+        comment: "Review C (tie)",
+        createdAt: "2026-11-05T10:00:00.000Z",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/uid_d`, {
+        score: 5,
+        comment: "Review D (newest)",
+        createdAt: "2026-11-05T11:00:00.000Z",
+      });
+
+      const publicCaller = createCaller(null);
+
+      // Page 1 (limit 2)
+      const page1 = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 2 });
+      expect(page1.reviews.map((r) => r.comment)).toEqual(["Review D (newest)", "Review C (tie)"]);
+      expect(page1.nextCursor).toBeTruthy();
+      expect(page1.nextCursor).not.toContain("uid_c");
+
+      // Page 2 (limit 2)
+      const page2 = await publicCaller.ratings.listReviews({
+        eventId: EVENT_ID,
+        limit: 2,
+        cursor: page1.nextCursor!,
+      });
+      expect(page2.reviews.map((r) => r.comment)).toEqual(["Review B (tie)", "Review A (oldest)"]);
+      expect(page2.nextCursor).toBeNull();
+
+      // Ensure no duplicates across pages
+      const allIds = [...page1.reviews, ...page2.reviews].map((r) => r.id);
+      expect(new Set(allIds).size).toBe(4);
+    });
+
+    it("rejects malformed, tampered, or cross-event cursors with BAD_REQUEST", async () => {
+      db.seed(`events/${EVENT_ID}/ratings/uid_1`, {
+        score: 5,
+        comment: "First",
+        createdAt: "2026-11-05T10:00:00.000Z",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/uid_2`, {
+        score: 4,
+        comment: "Second",
+        createdAt: "2026-11-05T09:00:00.000Z",
+      });
+
+      const publicCaller = createCaller(null);
+      const page1 = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 1 });
+      expect(page1.nextCursor).toBeTruthy();
+
+      await expect(
+        publicCaller.ratings.listReviews({
+          eventId: EVENT_ID,
+          limit: 1,
+          cursor: "not-a-valid-cursor",
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Invalid reviews cursor.",
+      });
+
+      // Cross-event cursor rejection
+      const otherEventId = "evt_other_cursor_target";
+      db.seed(`events/${otherEventId}`, { status: "ACTIVE" });
+      await expect(
+        publicCaller.ratings.listReviews({
+          eventId: otherEventId,
+          limit: 1,
+          cursor: page1.nextCursor!,
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Invalid reviews cursor.",
+      });
+    });
+
+    it("rejects tampered GCM cursors and cursors whose snapshot lacks createdAt with BAD_REQUEST", async () => {
+      db.seed(`events/${EVENT_ID}/ratings/uid_1`, {
+        score: 5,
+        comment: "Newest",
+        createdAt: "2026-11-05T11:00:00.000Z",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/uid_2`, {
+        score: 4,
+        comment: "Older",
+        createdAt: "2026-11-05T10:00:00.000Z",
+      });
+
+      const publicCaller = createCaller(null);
+      const page1 = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 1 });
+      const cursor = page1.nextCursor!;
+
+      // Tamper last character of valid base64url ciphertext/tag
+      const tamperedChar = cursor.endsWith("A") ? "B" : "A";
+      const tamperedCursor = cursor.slice(0, -1) + tamperedChar;
+      await expect(
+        publicCaller.ratings.listReviews({
+          eventId: EVENT_ID,
+          limit: 1,
+          cursor: tamperedCursor,
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Invalid reviews cursor.",
+      });
+
+      // Simulate cursor doc missing createdAt (e.g. legacy malformed document)
+      db.seed(`events/${EVENT_ID}/ratings/uid_1`, {
+        score: 5,
+        comment: "Malformed without createdAt",
+      });
+      await expect(
+        publicCaller.ratings.listReviews({
+          eventId: EVENT_ID,
+          limit: 1,
+          cursor,
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Invalid reviews cursor.",
+      });
+    });
+  });
+
+  /* -------------------------------------------------------------------------- */
+  /* 4. Cursor Secret Key Security & Fail-Closed Configuration                  */
+  /* -------------------------------------------------------------------------- */
+  describe("Cursor Secret Configuration Security", () => {
+    it("derives a stable 32-byte key from valid hex, base64, base64url, and raw 32-byte secrets", () => {
+      const hexSecret = randomBytes(32).toString("hex");
+      const b64Secret = randomBytes(32).toString("base64");
+      const b64UrlSecret = randomBytes(32).toString("base64url");
+      const rawSecret = "K9!mP2$xR7#vQ4@nL8*zW5^tY3&jH6+c";
+
+      const k1 = deriveRatingsCursorKey(hexSecret);
+      const k2 = deriveRatingsCursorKey(hexSecret);
+      expect(k1).toBeInstanceOf(Buffer);
+      expect(k1.length).toBe(32);
+      expect(k1.equals(k2)).toBe(true);
+
+      expect(deriveRatingsCursorKey(b64Secret).length).toBe(32);
+      expect(deriveRatingsCursorKey(b64UrlSecret).length).toBe(32);
+      expect(deriveRatingsCursorKey(rawSecret).length).toBe(32);
+      expect(deriveRatingsCursorKey(hexSecret).equals(deriveRatingsCursorKey(b64Secret))).toBe(false);
+    });
+
+    it("fails closed on missing, short, low-entropy, or placeholder secrets without leaking them", () => {
+      const invalidSecrets: Array<string | undefined> = [
+        undefined,
+        "",
+        "   ",
+        "too-short-secret",
+        "0123456789abcdef0123456789abcdef", // 32 hex chars = only 16 bytes
+        "a".repeat(64), // low entropy
+        "00".repeat(32), // low entropy hex
+        "replace-with-32-byte-cryptographically-random-secret",
+      ];
+
+      for (const bad of invalidSecrets) {
+        let caught: unknown;
+        try {
+          deriveRatingsCursorKey(bad);
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Ratings pagination cursor secret is missing or invalid on the server.",
+        });
+        if (bad && bad.trim().length > 0) {
+          expect((caught as Error).message).not.toContain(bad.trim());
+        }
+      }
+    });
+
+    it("does not fall back to FIREBASE_ADMIN_PRIVATE_KEY or NEXT_PUBLIC_FIREBASE_PROJECT_ID when RATINGS_CURSOR_SECRET is absent", async () => {
+      delete process.env.RATINGS_CURSOR_SECRET;
+      process.env.FIREBASE_ADMIN_PRIVATE_KEY = "some-private-key-material-not-for-cursors";
+      process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID = "queueflow-public-project";
+
+      db.seed(`events/${EVENT_ID}/ratings/uid_1`, {
+        score: 5,
+        comment: "First",
+        createdAt: "2026-11-05T11:00:00.000Z",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/uid_2`, {
+        score: 4,
+        comment: "Second",
+        createdAt: "2026-11-05T10:00:00.000Z",
+      });
+
+      const publicCaller = createCaller(null);
+      await expect(
+        publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 1 })
+      ).rejects.toMatchObject({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Ratings pagination cursor secret is missing or invalid on the server.",
+      });
+    });
+
+    it("maintains cursor encryption/decryption stability across separate calls with the configured secret", async () => {
+      db.seed(`events/${EVENT_ID}/ratings/uid_1`, {
+        score: 5,
+        comment: "One",
+        createdAt: "2026-11-05T11:00:00.000Z",
+      });
+      db.seed(`events/${EVENT_ID}/ratings/uid_2`, {
+        score: 4,
+        comment: "Two",
+        createdAt: "2026-11-05T10:00:00.000Z",
+      });
+
+      const publicCaller = createCaller(null);
+      const firstFetch = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 1 });
+      const secondFetch = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 1 });
+
+      // Random IV produces distinct tokens per call, yet both decrypt identically with the same configured secret
+      expect(firstFetch.nextCursor).toBeTruthy();
+      expect(secondFetch.nextCursor).toBeTruthy();
+      expect(firstFetch.nextCursor).not.toBe(secondFetch.nextCursor);
+
+      const pageFromFirst = await publicCaller.ratings.listReviews({
+        eventId: EVENT_ID,
+        limit: 1,
+        cursor: firstFetch.nextCursor!,
+      });
+      const pageFromSecond = await publicCaller.ratings.listReviews({
+        eventId: EVENT_ID,
+        limit: 1,
+        cursor: secondFetch.nextCursor!,
+      });
+      expect(pageFromFirst.reviews.map((r) => r.comment)).toEqual(["Two"]);
+      expect(pageFromSecond.reviews.map((r) => r.comment)).toEqual(["Two"]);
+    });
+
+    it("defines the required COLLECTION composite index in firestore.indexes.json for event-scoped rating eligibility", async () => {
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const raw = fs.readFileSync(path.resolve(process.cwd(), "firestore.indexes.json"), "utf8");
+      const parsed = JSON.parse(raw) as {
+        indexes: Array<{
+          collectionGroup: string;
+          queryScope: string;
+          fields: Array<{ fieldPath: string; order: string }>;
+        }>;
+      };
+
+      const eligibilityIndex = parsed.indexes.find(
+        (idx) =>
+          idx.collectionGroup === "tickets" &&
+          idx.queryScope === "COLLECTION" &&
+          idx.fields.length === 2 &&
+          idx.fields[0]?.fieldPath === "attendee.userId" &&
+          idx.fields[0]?.order === "ASCENDING" &&
+          idx.fields[1]?.fieldPath === "status" &&
+          idx.fields[1]?.order === "ASCENDING"
+      );
+
+      expect(eligibilityIndex).toBeDefined();
     });
   });
 });

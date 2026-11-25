@@ -110,9 +110,13 @@ service cloud.firestore {
       }
 
       // --- RATINGS ---
-      match /ratings/{ticketId} {
-        allow read: if true;
-        allow write: if false; // Mutated via tRPC
+      // Stored at events/{eventId}/ratings/{userId} (1 rating per user/event, editable via authenticated tRPC).
+      // Client writes are denied; host self-rating is blocked server-side (ratings.submit / ratings.getSummary).
+      // Client reads are also denied because no client code reads this subcollection via the Firestore SDK
+      // (EventRatingSection subscribes only to events/{eventId} for aggregate ratingMetrics), raw docs contain
+      // userId and ticketId, and public reviews are served via opaque tRPC output (ratings.listReviews) without PII.
+      match /ratings/{userId} {
+        allow read, write: if false;
       }
     }
   }
