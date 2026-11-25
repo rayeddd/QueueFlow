@@ -249,17 +249,25 @@ export default function ActivityClient() {
             role="tab"
             aria-selected={activeTab === "active"}
             onClick={() => setActiveTab("active")}
-            className={`min-h-[44px] py-2 px-2 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all relative ${
+            className={`min-h-[44px] py-2 px-2 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors relative ${
               activeTab === "active"
-                ? "bg-cyan-500 text-cyan-950 shadow-md shadow-cyan-500/30 font-bold"
+                ? "text-cyan-950 font-bold"
                 : "text-slate-400 hover:text-white"
             }`}
           >
-            <Ticket className="w-4 h-4 shrink-0" />
-            <span>Active</span>
+            {activeTab === "active" && (
+              <motion.span
+                layoutId="activity-tab-pill"
+                transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                className="absolute inset-0 rounded-xl bg-cyan-500 shadow-md shadow-cyan-500/30"
+                aria-hidden="true"
+              />
+            )}
+            <Ticket className="w-4 h-4 shrink-0 relative z-10" />
+            <span className="relative z-10">Active</span>
             {activeTickets.length > 0 && (
               <span
-                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                className={`relative z-10 ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                   activeTab === "active" ? "bg-cyan-950 text-cyan-200" : "bg-cyan-500/20 text-cyan-300"
                 }`}
               >
@@ -272,17 +280,25 @@ export default function ActivityClient() {
             role="tab"
             aria-selected={activeTab === "appointments"}
             onClick={() => setActiveTab("appointments")}
-            className={`min-h-[44px] py-2 px-2 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all relative ${
+            className={`min-h-[44px] py-2 px-2 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors relative ${
               activeTab === "appointments"
-                ? "bg-cyan-500 text-cyan-950 shadow-md shadow-cyan-500/30 font-bold"
+                ? "text-cyan-950 font-bold"
                 : "text-slate-400 hover:text-white"
             }`}
           >
-            <Calendar className="w-4 h-4 shrink-0" />
-            <span>Appointments</span>
+            {activeTab === "appointments" && (
+              <motion.span
+                layoutId="activity-tab-pill"
+                transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                className="absolute inset-0 rounded-xl bg-cyan-500 shadow-md shadow-cyan-500/30"
+                aria-hidden="true"
+              />
+            )}
+            <Calendar className="w-4 h-4 shrink-0 relative z-10" />
+            <span className="relative z-10">Appointments</span>
             {appointments.length > 0 && (
               <span
-                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                className={`relative z-10 ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                   activeTab === "appointments" ? "bg-cyan-950 text-cyan-200" : "bg-indigo-500/20 text-indigo-300"
                 }`}
               >
@@ -295,17 +311,25 @@ export default function ActivityClient() {
             role="tab"
             aria-selected={activeTab === "history"}
             onClick={() => setActiveTab("history")}
-            className={`min-h-[44px] py-2 px-2 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all relative ${
+            className={`min-h-[44px] py-2 px-2 sm:px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors relative ${
               activeTab === "history"
-                ? "bg-cyan-500 text-cyan-950 shadow-md shadow-cyan-500/30 font-bold"
+                ? "text-cyan-950 font-bold"
                 : "text-slate-400 hover:text-white"
             }`}
           >
-            <History className="w-4 h-4 shrink-0" />
-            <span>History</span>
+            {activeTab === "history" && (
+              <motion.span
+                layoutId="activity-tab-pill"
+                transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                className="absolute inset-0 rounded-xl bg-cyan-500 shadow-md shadow-cyan-500/30"
+                aria-hidden="true"
+              />
+            )}
+            <History className="w-4 h-4 shrink-0 relative z-10" />
+            <span className="relative z-10">History</span>
             {historyTickets.length > 0 && (
               <span
-                className={`ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                className={`relative z-10 ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
                   activeTab === "history" ? "bg-cyan-950 text-cyan-200" : "bg-white/10 text-slate-300"
                 }`}
               >
@@ -353,10 +377,10 @@ export default function ActivityClient() {
           </div>
         )}
 
+        <AnimatePresence mode="wait">
         {/* Tab 1: Active Tickets */}
         {!isLoading && authReady && activeTab === "active" && (
-          <AnimatePresence mode="wait">
-            {activeTickets.length === 0 ? (
+          activeTickets.length === 0 ? (
               <motion.div
                 key="empty-active"
                 initial={{ opacity: 0, y: 10 }}
@@ -476,9 +500,7 @@ export default function ActivityClient() {
                   })}
                 </div>
               </motion.div>
-            )}
-          </AnimatePresence>
-        )}
+            ))}
 
         {/* Tab 2: Upcoming Appointments */}
         {!isLoading && authReady && activeTab === "appointments" && (
@@ -487,6 +509,8 @@ export default function ActivityClient() {
               key="tab-appointments-empty"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22 }}
               className="flex flex-col items-center justify-center p-8 sm:p-12 text-center rounded-3xl bg-[#131127]/50 border border-white/5 shadow-xl max-w-lg mx-auto w-full my-4"
             >
               <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4 shadow-lg shadow-indigo-950/40">
@@ -509,8 +533,10 @@ export default function ActivityClient() {
           ) : (
             <motion.div
               key="tab-appointments-list"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22 }}
               className="flex flex-col gap-4"
             >
               <div className="flex items-center justify-between text-xs text-slate-400 px-1">
@@ -622,8 +648,10 @@ export default function ActivityClient() {
         {!isLoading && authReady && activeTab === "history" && (
           <motion.div
             key="tab-history"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.22 }}
             className="flex flex-col gap-4"
           >
             {historyTickets.length === 0 ? (
@@ -702,6 +730,7 @@ export default function ActivityClient() {
             )}
           </motion.div>
         )}
+          </AnimatePresence>
       </main>
 
       {/* Global Bottom Navigation */}

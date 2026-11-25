@@ -2,6 +2,8 @@
 
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { QF_FAST, TAP_SCALE, tabPanelVariants } from "@/lib/motion/presets";
 import {
   ChevronLeft,
   ChevronRight,
@@ -78,6 +80,7 @@ export function AppointmentSlotPicker({
   initialDateId,
   initialSlotId,
 }: AppointmentSlotPickerProps) {
+  const prefersReducedMotion = useReducedMotion();
   const timezone = schedule?.timezone || "UTC";
 
   // Event local reference time
@@ -512,43 +515,52 @@ export function AppointmentSlotPicker({
             </div>
 
             {/* Day Cells Grid */}
-            <div className="grid grid-cols-7 gap-1">
-              {Array.from({ length: calendarDays.startingDayOfWeek }).map((_, i) => (
-                <div key={`empty-${i}`} className="min-h-[44px] min-w-[44px]" />
-              ))}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={`${viewYear}-${viewMonth}`}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? undefined : { opacity: 0, y: -6 }}
+                transition={QF_FAST}
+                className="grid grid-cols-7 gap-1"
+              >
+                {Array.from({ length: calendarDays.startingDayOfWeek }).map((_, i) => (
+                  <div key={`empty-${i}`} className="min-h-[44px] min-w-[44px]" />
+                ))}
 
-              {calendarDays.days.map(({ dateId, dayNum, isToday, eligibility }) => {
-                const isSelected = selectedDateId === dateId;
-                const isEligible = eligibility.eligible;
+                {calendarDays.days.map(({ dateId, dayNum, isToday, eligibility }) => {
+                  const isSelected = selectedDateId === dateId;
+                  const isEligible = eligibility.eligible;
 
-                return (
-                  <button
-                    key={dateId}
-                    type="button"
-                    disabled={!isEligible}
-                    onClick={() => handleDateSelect(dateId)}
-                    aria-label={`${formatDateDisplay(dateId)}${isToday ? " (Today)" : ""}${!isEligible ? ` - ${eligibility.reason}` : ""}`}
-                    aria-pressed={isSelected}
-                    className={`min-h-[44px] min-w-[44px] p-1 rounded-xl text-sm font-semibold transition-all relative flex flex-col items-center justify-center ${
-                      isSelected
-                        ? "bg-cyan-500 text-cyan-950 font-extrabold shadow-[0_0_12px_rgba(6,182,212,0.5)] z-10 scale-105"
-                        : isEligible
-                        ? "text-white bg-white/5 hover:bg-cyan-500/15 hover:border-cyan-500/40 border border-white/5 active:scale-95"
-                        : "text-slate-600 bg-transparent opacity-40 cursor-not-allowed"
-                    }`}
-                  >
-                    <span>{dayNum}</span>
-                    {isToday && (
-                      <span
-                        className={`w-1 h-1 rounded-full absolute bottom-1.5 ${
-                          isSelected ? "bg-cyan-950" : "bg-cyan-400"
-                        }`}
-                      />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+                  return (
+                    <button
+                      key={dateId}
+                      type="button"
+                      disabled={!isEligible}
+                      onClick={() => handleDateSelect(dateId)}
+                      aria-label={`${formatDateDisplay(dateId)}${isToday ? " (Today)" : ""}${!isEligible ? ` - ${eligibility.reason}` : ""}`}
+                      aria-pressed={isSelected}
+                      className={`min-h-[44px] min-w-[44px] p-1 rounded-xl text-sm font-semibold transition-all relative flex flex-col items-center justify-center ${
+                        isSelected
+                          ? "bg-cyan-500 text-cyan-950 font-extrabold shadow-[0_0_12px_rgba(6,182,212,0.5)] z-10 scale-105"
+                          : isEligible
+                          ? "text-white bg-white/5 hover:bg-cyan-500/15 hover:border-cyan-500/40 border border-white/5 active:scale-95"
+                          : "text-slate-600 bg-transparent opacity-40 cursor-not-allowed"
+                      }`}
+                    >
+                      <span>{dayNum}</span>
+                      {isToday && (
+                        <span
+                          className={`w-1 h-1 rounded-full absolute bottom-1.5 ${
+                            isSelected ? "bg-cyan-950" : "bg-cyan-400"
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </motion.div>
+            </AnimatePresence>
 
             {/* Calendar Legend / Info */}
             <div className="pt-3 border-t border-white/5 flex flex-wrap items-center justify-between text-[11px] text-slate-400 gap-2">
@@ -574,81 +586,91 @@ export function AppointmentSlotPicker({
           </div>
 
           {/* 2. Time Slots Section */}
-          {selectedDateId && (
-            <div className="p-4 sm:p-5 rounded-3xl bg-[#131127]/90 border border-white/10 shadow-2xl backdrop-blur-xl flex flex-col gap-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-cyan-400 shrink-0" />
-                  <div>
-                    <h3 className="font-bold text-base sm:text-lg text-white">
-                      Available Slots
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                      {formatDateDisplay(selectedDateId)}
-                    </p>
+          <AnimatePresence mode="wait">
+            {selectedDateId && (
+              <motion.div
+                key={`slots-${selectedDateId}`}
+                variants={tabPanelVariants}
+                initial={prefersReducedMotion ? false : "hidden"}
+                animate="visible"
+                exit={prefersReducedMotion ? undefined : "exit"}
+                className="p-4 sm:p-5 rounded-3xl bg-[#131127]/90 border border-white/10 shadow-2xl backdrop-blur-xl flex flex-col gap-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-cyan-400 shrink-0" />
+                    <div>
+                      <h3 className="font-bold text-base sm:text-lg text-white">
+                        Available Slots
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        {formatDateDisplay(selectedDateId)}
+                      </p>
+                    </div>
                   </div>
+
+                  {defaultApptConfig?.slotDurationMins && (
+                    <span className="text-xs text-slate-400 px-2 py-0.5 rounded-full bg-white/5 border border-white/10 self-start sm:self-auto">
+                      {defaultApptConfig.slotDurationMins} min slots
+                    </span>
+                  )}
                 </div>
 
-                {defaultApptConfig?.slotDurationMins && (
-                  <span className="text-xs text-slate-400 px-2 py-0.5 rounded-full bg-white/5 border border-white/10 self-start sm:self-auto">
-                    {defaultApptConfig.slotDurationMins} min slots
-                  </span>
-                )}
-              </div>
+                {selectedDateSlotsResult ? (
+                  !selectedDateSlotsResult.hasConfiguredSlots ? (
+                    <div className="p-6 rounded-2xl bg-white/[0.02] border border-dashed border-white/10 text-center flex flex-col items-center justify-center gap-2">
+                      <AlertCircle className="w-8 h-8 text-slate-500 mb-1" />
+                      <p className="text-sm font-semibold text-slate-300">
+                        No Available Slots
+                      </p>
+                      <p className="text-xs text-slate-400 max-w-sm">
+                        {selectedDateSlotsResult.message || "There are no appointment slots configured for this date."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {selectedDateSlotsResult.slots.map((slot) => {
+                        const isSelected = selectedSlot?.slotId === slot.slotId;
+                        const isAvailable = slot.status === "AVAILABLE";
+                        const isPast = slot.status === "PAST";
 
-              {selectedDateSlotsResult ? (
-                !selectedDateSlotsResult.hasConfiguredSlots ? (
-                  <div className="p-6 rounded-2xl bg-white/[0.02] border border-dashed border-white/10 text-center flex flex-col items-center justify-center gap-2">
-                    <AlertCircle className="w-8 h-8 text-slate-500 mb-1" />
-                    <p className="text-sm font-semibold text-slate-300">
-                      No Available Slots
-                    </p>
-                    <p className="text-xs text-slate-400 max-w-sm">
-                      {selectedDateSlotsResult.message || "There are no appointment slots configured for this date."}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {selectedDateSlotsResult.slots.map((slot) => {
-                      const isSelected = selectedSlot?.slotId === slot.slotId;
-                      const isAvailable = slot.status === "AVAILABLE";
-                      const isPast = slot.status === "PAST";
-
-                      return (
-                        <button
-                          key={slot.slotId}
-                          type="button"
-                          disabled={!isAvailable}
-                          onClick={() => handleSlotSelect(slot)}
-                          aria-label={`${slot.displayTime} - ${slot.status}`}
-                          aria-pressed={isSelected}
-                          className={`min-h-[48px] p-3 rounded-2xl border text-xs sm:text-sm font-semibold transition-all flex flex-col items-center justify-center gap-0.5 relative ${
-                            isSelected
-                              ? "bg-cyan-500/20 text-cyan-200 border-cyan-400 ring-2 ring-cyan-400 shadow-md shadow-cyan-500/20"
-                              : isAvailable
-                              ? "bg-[#131127] text-white border-white/10 hover:border-cyan-500/40 hover:bg-cyan-500/10 active:scale-95 cursor-pointer"
-                              : "bg-white/[0.02] text-slate-600 border-white/5 cursor-not-allowed line-through"
-                          }`}
-                        >
-                          <span className="font-mono">{slot.displayTime}</span>
-                          {slot.localDisplayTime && isAvailable && (
-                            <span className="text-[10px] text-indigo-300 font-normal">
-                              {slot.crossesDateBoundary ? `${slot.localDateDisplayShort} · ${slot.localDisplayTime}` : `${slot.localDisplayTime} local`}
-                            </span>
-                          )}
-                          {isPast && (
-                            <span className="text-[10px] text-slate-500 no-underline">
-                              Passed
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )
-              ) : null}
-            </div>
-          )}
+                        return (
+                          <motion.button
+                            key={slot.slotId}
+                            type="button"
+                            disabled={!isAvailable}
+                            whileTap={isAvailable && !prefersReducedMotion ? TAP_SCALE : undefined}
+                            onClick={() => handleSlotSelect(slot)}
+                            aria-label={`${slot.displayTime} - ${slot.status}`}
+                            aria-pressed={isSelected}
+                            className={`min-h-[48px] p-3 rounded-2xl border text-xs sm:text-sm font-semibold transition-all flex flex-col items-center justify-center gap-0.5 relative ${
+                              isSelected
+                                ? "bg-cyan-500/20 text-cyan-200 border-cyan-400 ring-2 ring-cyan-400 shadow-md shadow-cyan-500/20"
+                                : isAvailable
+                                ? "bg-[#131127] text-white border-white/10 hover:border-cyan-500/40 hover:bg-cyan-500/10 cursor-pointer"
+                                : "bg-white/[0.02] text-slate-600 border-white/5 cursor-not-allowed line-through"
+                            }`}
+                          >
+                            <span className="font-mono">{slot.displayTime}</span>
+                            {slot.localDisplayTime && isAvailable && (
+                              <span className="text-[10px] text-indigo-300 font-normal">
+                                {slot.crossesDateBoundary ? `${slot.localDateDisplayShort} · ${slot.localDisplayTime}` : `${slot.localDisplayTime} local`}
+                              </span>
+                            )}
+                            {isPast && (
+                              <span className="text-[10px] text-slate-500 no-underline">
+                                Passed
+                              </span>
+                            )}
+                          </motion.button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : null}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* 3. Attendee Intake Form & Booking Action (Phase 8.2) */}
           {selectedDateId && selectedSlot && (

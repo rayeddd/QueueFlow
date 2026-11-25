@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { modalBackdropVariants, modalPanelVariants } from "@/lib/motion/presets";
 import {
   Volume2,
   VolumeX,
@@ -218,15 +219,26 @@ export function NotificationPreferences({
     setTimeout(() => setPreviewFeedback(null), 2500);
   };
 
+  React.useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
   return (
     <AnimatePresence>
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           {/* Backdrop */}
           <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            key="notif-prefs-backdrop"
+            variants={modalBackdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
             onClick={onClose}
             className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             aria-hidden="true"
@@ -234,13 +246,18 @@ export function NotificationPreferences({
 
           {/* Modal / Bottom Sheet Panel */}
           <motion.div
+            key="notif-prefs-panel"
             role="dialog"
             aria-modal="true"
             aria-labelledby="notification-preferences-title"
-            initial={{ y: "100%", opacity: 0.5 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: "100%", opacity: 0 }}
-            transition={{ type: "spring", damping: 25, stiffness: 300 }}
+            variants={modalPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") onClose();
+            }}
             className="relative w-full max-w-lg max-h-[90vh] bg-[#131127] border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col text-slate-100 selection:bg-cyan-500/30"
           >
             {/* Header */}

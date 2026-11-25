@@ -23,3 +23,15 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-bounce,
+  .animate-in {
+    animation: none !important;
+  }
+
+  .transition-transform {
+    transition-property: opacity, color, background-color, border-color !important;
+  }
+}

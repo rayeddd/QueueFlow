@@ -2,6 +2,8 @@
 
 import React, { useEffect, useState, useMemo, useRef, useReducer } from "react";
 import Link from "next/link";
+import { motion, AnimatePresence } from "framer-motion";
+import { QF_SPRING, tabPanelVariants } from "@/lib/motion/presets";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import {
   Search,
@@ -385,14 +387,22 @@ export default function EventsDiscovery() {
               type="button"
               data-testid="view-toggle-list"
               onClick={() => setViewMode("list")}
-              className={`flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+              className={`relative flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                 viewMode === "list"
-                  ? "bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/40"
+                  ? "text-white"
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <List className="w-4 h-4" />
-              <span>List</span>
+              {viewMode === "list" && (
+                <motion.span
+                  layoutId="events-view-pill"
+                  transition={QF_SPRING}
+                  className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 shadow-md shadow-cyan-950/40"
+                  aria-hidden="true"
+                />
+              )}
+              <List className="w-4 h-4 relative z-10" />
+              <span className="relative z-10">List</span>
             </button>
             <button
               role="tab"
@@ -400,14 +410,22 @@ export default function EventsDiscovery() {
               type="button"
               data-testid="view-toggle-map"
               onClick={() => setViewMode("map")}
-              className={`flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+              className={`relative flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                 viewMode === "map"
-                  ? "bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/40"
+                  ? "text-white"
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <Map className="w-4 h-4" />
-              <span>Map</span>
+              {viewMode === "map" && (
+                <motion.span
+                  layoutId="events-view-pill"
+                  transition={QF_SPRING}
+                  className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 shadow-md shadow-cyan-950/40"
+                  aria-hidden="true"
+                />
+              )}
+              <Map className="w-4 h-4 relative z-10" />
+              <span className="relative z-10">Map</span>
             </button>
           </div>
         </div>
@@ -467,13 +485,21 @@ export default function EventsDiscovery() {
               type="button"
               data-testid="mode-filter-all"
               onClick={() => setModeFilter("ALL")}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+              className={`relative min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
                 modeFilter === "ALL"
-                  ? "bg-white/15 text-white"
+                  ? "text-white"
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              All Modes
+              {modeFilter === "ALL" && (
+                <motion.span
+                  layoutId="events-mode-pill"
+                  transition={QF_SPRING}
+                  className="absolute inset-0 rounded-xl bg-white/15"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="relative z-10">All Modes</span>
             </button>
             <button
               role="tab"
@@ -481,14 +507,22 @@ export default function EventsDiscovery() {
               type="button"
               data-testid="mode-filter-live-queue"
               onClick={() => setModeFilter("LIVE_QUEUE")}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+              className={`relative min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 ${
                 modeFilter === "LIVE_QUEUE"
-                  ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                  ? "text-cyan-300"
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <Users className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Live Queues</span>
+              {modeFilter === "LIVE_QUEUE" && (
+                <motion.span
+                  layoutId="events-mode-pill"
+                  transition={QF_SPRING}
+                  className="absolute inset-0 rounded-xl bg-cyan-500/20 border border-cyan-500/30"
+                  aria-hidden="true"
+                />
+              )}
+              <Users className="w-3.5 h-3.5 text-cyan-400 relative z-10" />
+              <span className="relative z-10">Live Queues</span>
             </button>
             <button
               role="tab"
@@ -496,27 +530,50 @@ export default function EventsDiscovery() {
               type="button"
               data-testid="mode-filter-appointment"
               onClick={() => setModeFilter("APPOINTMENT")}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 ${
+              className={`relative min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 ${
                 modeFilter === "APPOINTMENT"
-                  ? "bg-indigo-500/20 text-indigo-300 border border-indigo-500/30"
+                  ? "text-indigo-300"
                   : "text-slate-400 hover:text-white"
               }`}
             >
-              <Calendar className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Appointments</span>
+              {modeFilter === "APPOINTMENT" && (
+                <motion.span
+                  layoutId="events-mode-pill"
+                  transition={QF_SPRING}
+                  className="absolute inset-0 rounded-xl bg-indigo-500/20 border border-indigo-500/30"
+                  aria-hidden="true"
+                />
+              )}
+              <Calendar className="w-3.5 h-3.5 text-indigo-400 relative z-10" />
+              <span className="relative z-10">Appointments</span>
             </button>
           </div>
         </div>
 
         {/* Content Body: Loading, Error, Map View, or List Grid */}
+        <AnimatePresence mode="wait">
         {state.loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+          <motion.div
+            key="events-loading"
+            variants={tabPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6"
+          >
             <EventCardSkeleton />
             <EventCardSkeleton />
             <EventCardSkeleton />
-          </div>
+          </motion.div>
         ) : state.error ? (
-          <div className="flex flex-col items-center justify-center py-16 px-4 text-center bg-red-500/5 border border-red-500/20 rounded-3xl">
+          <motion.div
+            key="events-error"
+            variants={tabPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="flex flex-col items-center justify-center py-16 px-4 text-center bg-red-500/5 border border-red-500/20 rounded-3xl"
+          >
             <AlertCircle className="w-10 h-10 text-red-400 mb-3" />
             <h3 className="text-base font-bold text-red-200 mb-1">Failed to load events</h3>
             <p className="text-xs text-red-300/70 max-w-sm mb-4 leading-relaxed">{state.error}</p>
@@ -529,9 +586,16 @@ export default function EventsDiscovery() {
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Try Again</span>
             </button>
-          </div>
+          </motion.div>
         ) : viewMode === "map" ? (
-          <div className="flex flex-col gap-6">
+          <motion.div
+            key="events-map"
+            variants={tabPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="flex flex-col gap-6"
+          >
             <DiscoveryMap
               events={filteredEvents}
               onSwitchToList={() => setViewMode("list")}
@@ -546,9 +610,16 @@ export default function EventsDiscovery() {
               </div>
             )}
             {renderLoadMoreSection()}
-          </div>
+          </motion.div>
         ) : filteredEvents.length === 0 ? (
-          <div className="flex flex-col gap-6">
+          <motion.div
+            key="events-empty"
+            variants={tabPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="flex flex-col gap-6"
+          >
             <div className="flex flex-col items-center justify-center py-20 px-4 text-center border border-dashed border-white/10 rounded-3xl bg-[#131127]/40">
               <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-3">
                 <Search className="w-7 h-7 text-indigo-400" />
@@ -563,17 +634,25 @@ export default function EventsDiscovery() {
               </p>
             </div>
             {renderLoadMoreSection()}
-          </div>
+          </motion.div>
         ) : (
-          <div className="flex flex-col gap-8">
+          <motion.div
+            key="events-list"
+            variants={tabPanelVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="flex flex-col gap-8"
+          >
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
               {filteredEvents.map((event) => (
                 <EventCard key={event.id} event={event} />
               ))}
             </div>
             {renderLoadMoreSection()}
-          </div>
+          </motion.div>
         )}
+        </AnimatePresence>
       </main>
 
       <BottomNav />

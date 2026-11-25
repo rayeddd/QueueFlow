@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ChevronLeft, Users, Calendar, AlertCircle, Loader2, Ticket, Star } from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { BottomNav } from "@/components/navigation/BottomNav";
 import { getFirebaseClient } from "@/lib/firebase/client";
@@ -50,6 +51,7 @@ interface Event {
 }
 
 export default function EventDetailsClient() {
+  const prefersReducedMotion = useReducedMotion();
   const params = useParams<{ eventId: string }>();
   const eventId = params?.eventId;
   const [event, setEvent] = useState<Event | null>(null);
@@ -164,7 +166,12 @@ export default function EventDetailsClient() {
             </Link>
           </div>
         ) : (
-          <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 flex flex-col gap-8">
+          <motion.div
+            variants={pageSectionVariants}
+            initial={prefersReducedMotion ? false : "hidden"}
+            animate="visible"
+            className="flex flex-col gap-8"
+          >
             {/* Header & Image */}
             <div className="w-full h-64 md:h-80 bg-slate-800 rounded-3xl overflow-hidden relative border border-white/10">
               {event.coverImageUrl ? (
@@ -355,7 +362,7 @@ export default function EventDetailsClient() {
                   />
                 </section>
               )}
-          </div>
+          </motion.div>
         )}
       </main>
 

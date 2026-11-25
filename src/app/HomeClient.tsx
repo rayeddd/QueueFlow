@@ -14,7 +14,8 @@ import {
   Sparkles,
   ArrowRight
 } from "lucide-react";
-import { AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
+import { QF_SPRING, pageSectionVariants } from "@/lib/motion/presets";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { AiChatEntryBar } from "@/components/ai/AiChatEntryBar";
 import { EventCard, type EventData } from "@/components/events/EventCard";
@@ -169,40 +170,52 @@ export default function HomeClient() {
       {/* Main Content Area */}
       <main className="relative z-10 flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-8 flex flex-col gap-6 sm:gap-8 pb-28 md:pb-12">
         {/* Active Ticket Fast-Resume Banner (if guest has an active ticket) */}
-        {activeTicket && (
-          <section
-            aria-label="Active Ticket Status"
-            className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/40 via-[#131127]/90 to-indigo-950/40 border border-cyan-500/30 shadow-lg shadow-cyan-950/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0">
-                <TicketIcon className="w-5 h-5 text-cyan-400" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
-                    Live Ticket in Progress
-                  </span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-                </div>
-                <p className="text-sm font-medium text-white">
-                  Ticket <span className="font-mono font-bold text-cyan-300">{activeTicket.displayToken}</span> is currently active in queue.
-                </p>
-              </div>
-            </div>
-
-            <Link
-              href={`/ticket/${activeTicket.eventId}/${activeTicket.ticketId}`}
-              className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-cyan-500 hover:bg-cyan-400 text-cyan-950 transition-all flex items-center justify-center gap-1.5 shadow-md shrink-0"
+        <AnimatePresence>
+          {activeTicket && (
+            <motion.section
+              key="home-active-ticket"
+              variants={pageSectionVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              aria-label="Active Ticket Status"
+              className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/40 via-[#131127]/90 to-indigo-950/40 border border-cyan-500/30 shadow-lg shadow-cyan-950/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
             >
-              <span>View Ticket</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          </section>
-        )}
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0">
+                  <TicketIcon className="w-5 h-5 text-cyan-400" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-cyan-400">
+                      Live Ticket in Progress
+                    </span>
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                  </div>
+                  <p className="text-sm font-medium text-white">
+                    Ticket <span className="font-mono font-bold text-cyan-300">{activeTicket.displayToken}</span> is currently active in queue.
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                href={`/ticket/${activeTicket.eventId}/${activeTicket.ticketId}`}
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-cyan-500 hover:bg-cyan-400 text-cyan-950 transition-all active:scale-[0.98] flex items-center justify-center gap-1.5 shadow-md shrink-0"
+              >
+                <span>View Ticket</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </motion.section>
+          )}
+        </AnimatePresence>
 
         {/* Hero Section */}
-        <section className="text-center sm:text-left flex flex-col gap-2 pt-1 sm:pt-2">
+        <motion.section
+          variants={pageSectionVariants}
+          initial="hidden"
+          animate="visible"
+          className="text-center sm:text-left flex flex-col gap-2 pt-1 sm:pt-2"
+        >
           <div className="inline-flex items-center gap-1.5 self-center sm:self-start px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 mb-1">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
             <span>Intelligent Virtual Queues</span>
@@ -218,7 +231,7 @@ export default function HomeClient() {
           <p className="text-xs sm:text-base text-slate-400 max-w-xl">
             Explore active walk-in queues and appointment-based services. Track your place in real-time without standing in line.
           </p>
-        </section>
+        </motion.section>
 
         {/* Home AI Assistant Entry Bar */}
         <section aria-label="AI Assistant Search">
@@ -257,40 +270,64 @@ export default function HomeClient() {
               <button
                 type="button"
                 onClick={() => setSelectedMode("ALL")}
-                className={`flex-1 sm:flex-initial min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                className={`relative flex-1 sm:flex-initial min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
                   selectedMode === "ALL"
-                    ? "bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/40"
+                    ? "text-white"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                <Compass className="w-3.5 h-3.5" />
-                <span>All Modes</span>
+                {selectedMode === "ALL" && (
+                  <motion.span
+                    layoutId="home-mode-pill"
+                    transition={QF_SPRING}
+                    className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 shadow-md shadow-cyan-950/40"
+                    aria-hidden="true"
+                  />
+                )}
+                <Compass className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">All Modes</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setSelectedMode("WALK_IN")}
-                className={`flex-1 sm:flex-initial min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                className={`relative flex-1 sm:flex-initial min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
                   selectedMode === "WALK_IN"
-                    ? "bg-cyan-500 text-cyan-950 shadow-md shadow-cyan-950/40"
+                    ? "text-cyan-950"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                <Users className="w-3.5 h-3.5" />
-                <span>Walk-in Queues</span>
+                {selectedMode === "WALK_IN" && (
+                  <motion.span
+                    layoutId="home-mode-pill"
+                    transition={QF_SPRING}
+                    className="absolute inset-0 rounded-xl bg-cyan-500 shadow-md shadow-cyan-950/40"
+                    aria-hidden="true"
+                  />
+                )}
+                <Users className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Walk-in Queues</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setSelectedMode("APPOINTMENT")}
-                className={`flex-1 sm:flex-initial min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                className={`relative flex-1 sm:flex-initial min-h-[44px] px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 ${
                   selectedMode === "APPOINTMENT"
-                    ? "bg-indigo-600 text-indigo-50 shadow-md shadow-indigo-950/40"
+                    ? "text-indigo-50"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" />
-                <span>Appointments</span>
+                {selectedMode === "APPOINTMENT" && (
+                  <motion.span
+                    layoutId="home-mode-pill"
+                    transition={QF_SPRING}
+                    className="absolute inset-0 rounded-xl bg-indigo-600 shadow-md shadow-indigo-950/40"
+                    aria-hidden="true"
+                  />
+                )}
+                <Calendar className="w-3.5 h-3.5 relative z-10" />
+                <span className="relative z-10">Appointments</span>
               </button>
             </div>
           </div>

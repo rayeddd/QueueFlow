@@ -30,7 +30,9 @@ import {
   Square,
 } from "lucide-react";
 import Link from "next/link";
+import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+import { modalBackdropVariants, modalPanelVariants } from "@/lib/motion/presets";
 import {
   formatDateDisplay,
   getEventLocalTime,

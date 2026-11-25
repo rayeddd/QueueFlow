@@ -3,8 +3,9 @@
 import React from "react";
 import Link from "next/link";
 import { Users, Calendar, MapPin, Clock, ChevronRight, User, Star } from "lucide-react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
+import { QF_MEDIUM } from "@/lib/motion/presets";
 
 export interface EventData {
   id: string;
@@ -41,6 +42,8 @@ interface EventCardProps {
 }
 
 export function EventCard({ event }: EventCardProps) {
+  const prefersReducedMotion = useReducedMotion();
+
   // CRITICAL CONSTRAINT: An event is either WALK-IN or APPOINTMENT, NEVER both.
   const isAppointment =
     Array.isArray(event.supportedModes) &&
@@ -55,10 +58,11 @@ export function EventCard({ event }: EventCardProps) {
 
   return (
     <motion.article
-      initial={{ opacity: 0, y: 12 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.25 }}
-      className="group relative flex flex-col rounded-2xl sm:rounded-3xl bg-[#131127]/80 hover:bg-[#131127] border border-white/10 hover:border-cyan-500/30 overflow-hidden shadow-xl transition-all duration-300"
+      whileHover={prefersReducedMotion ? undefined : { y: -3 }}
+      transition={QF_MEDIUM}
+      className="group relative flex flex-col rounded-2xl sm:rounded-3xl bg-[#131127]/80 hover:bg-[#131127] border border-white/10 hover:border-cyan-500/30 overflow-hidden shadow-xl transition-colors duration-300"
     >
       {/* Clickable Card Header / Image Area */}
       <Link

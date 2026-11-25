@@ -3,8 +3,27 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import { Compass, Ticket, Layers, User } from "lucide-react";
+import { QF_SPRING } from "@/lib/motion/presets";
 import { getLatestActiveTicketPointer, type ActiveTicketPointer } from "@/lib/tickets/storage";
+
+const ACTIVE_DOT_CLASS =
+  "absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]";
+
+function NavActiveDot({ supportsMotion }: { supportsMotion: boolean }) {
+  if (!supportsMotion) {
+    return <span className={ACTIVE_DOT_CLASS} aria-hidden="true" />;
+  }
+  return (
+    <motion.span
+      layoutId="bottom-nav-active-dot"
+      transition={QF_SPRING}
+      className={ACTIVE_DOT_CLASS}
+      aria-hidden="true"
+    />
+  );
+}
 
 export function BottomNav({
   initialActiveTicket,
@@ -27,6 +46,8 @@ export function BottomNav({
   const isActivity = pathname === "/activity" || Boolean(pathname?.startsWith("/ticket"));
   const isHost = Boolean(pathname?.startsWith("/host"));
   const isProfile = pathname === "/profile";
+  const supportsMotion =
+    typeof window === "undefined" || typeof window.addEventListener === "function";
 
   return (
     <nav
@@ -46,9 +67,7 @@ export function BottomNav({
         >
           <div className="relative">
             <Compass className="w-5 h-5 transition-transform active:scale-90" />
-            {isDiscover && (
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
-            )}
+            {isDiscover && <NavActiveDot supportsMotion={supportsMotion} />}
           </div>
           <span>Discover</span>
         </Link>
@@ -70,9 +89,7 @@ export function BottomNav({
                 {activeTicket.displayToken}
               </span>
             )}
-            {isActivity && (
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
-            )}
+            {isActivity && <NavActiveDot supportsMotion={supportsMotion} />}
           </div>
           <span>Activity</span>
         </Link>
@@ -89,9 +106,7 @@ export function BottomNav({
         >
           <div className="relative">
             <Layers className="w-5 h-5 transition-transform active:scale-90" />
-            {isHost && (
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
-            )}
+            {isHost && <NavActiveDot supportsMotion={supportsMotion} />}
           </div>
           <span>Host Hub</span>
         </Link>
@@ -108,9 +123,7 @@ export function BottomNav({
         >
           <div className="relative">
             <User className="w-5 h-5 transition-transform active:scale-90" />
-            {isProfile && (
-              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(6,182,212,0.8)]" />
-            )}
+            {isProfile && <NavActiveDot supportsMotion={supportsMotion} />}
           </div>
           <span>Profile</span>
         </Link>
