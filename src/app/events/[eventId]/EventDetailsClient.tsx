@@ -13,9 +13,11 @@ import { trpc } from "@/lib/trpc/client";
 import { saveActiveTicketPointer, clearActiveTicketPointer } from "@/lib/tickets/storage";
 import { AppointmentSlotPicker } from "@/components/appointments/AppointmentSlotPicker";
 import { EventVenueMap } from "@/components/events/EventVenueMap";
+import { EventVideoEmbed } from "@/components/events/EventVideoEmbed";
 import { EventComments } from "@/components/events/EventComments";
 import { EventAnnouncements } from "@/components/events/EventAnnouncements";
 import { EventRatingSection } from "@/components/events/EventRatingSection";
+import { pageSectionVariants } from "@/lib/motion/presets";
 import type { EventSchedule, DefaultApptConfig } from "@/lib/appointments/schedule";
 import type { IntakeQuestion } from "@/lib/events/intake";
 
@@ -26,6 +28,7 @@ interface Event {
   description: string;
   category: string;
   coverImageUrl?: string;
+  youtubeVideoUrl?: string | null;
   status: string;
   supportedModes: string[];
   location?: {
@@ -237,6 +240,9 @@ export default function EventDetailsClient() {
                     </div>
                   )}
                 </div>
+
+                {/* Event Video Embed */}
+                <EventVideoEmbed url={event.youtubeVideoUrl} title={event.title} />
 
                 {/* Venue Map & Location Section (Phase 6.2 Stage 4) */}
                 {event.location && (

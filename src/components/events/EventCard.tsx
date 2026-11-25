@@ -14,6 +14,7 @@ export interface EventData {
   description: string;
   category: string;
   coverImageUrl?: string | null;
+  youtubeVideoUrl?: string | null;
   status: string;
   supportedModes: string[];
   location?: {

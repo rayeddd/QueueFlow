@@ -218,6 +218,49 @@ describe('GET /api/v1/events/[eventId]', () => {
     });
     expect(json.data.location.lat).toBeUndefined();
     expect(json.data.location.lng).toBeUndefined();
+    expect(json.data.youtubeVideoUrl).toBeNull();
+  });
+
+  it('should normalize valid youtubeVideoUrl and sanitize invalid URLs to null', async () => {
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'active_with_video',
+      data: () => ({
+        title: 'Event With Video',
+        status: 'ACTIVE',
+        category: 'CLINIC',
+        hostDisplayName: 'Clinic Host',
+        youtubeVideoUrl: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
+        createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+      }),
+    });
+
+    const validRes = await GET(createRequest('/api/v1/events/active_with_video'), {
+      params: Promise.resolve({ eventId: 'active_with_video' }),
+    });
+    expect(validRes.status).toBe(200);
+    const validJson = await validRes.json();
+    expect(validJson.data.youtubeVideoUrl).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'active_bad_video',
+      data: () => ({
+        title: 'Legacy Invalid Video',
+        status: 'ACTIVE',
+        category: 'CLINIC',
+        hostDisplayName: 'Clinic Host',
+        youtubeVideoUrl: 'https://evil.com/watch?v=dQw4w9WgXcQ',
+        createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+      }),
+    });
+
+    const badRes = await GET(createRequest('/api/v1/events/active_bad_video'), {
+      params: Promise.resolve({ eventId: 'active_bad_video' }),
+    });
+    expect(badRes.status).toBe(200);
+    const badJson = await badRes.json();
+    expect(badJson.data.youtubeVideoUrl).toBeNull();
   });
 
   it('should return 500 on server errors', async () => {

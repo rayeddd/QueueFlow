@@ -5,6 +5,7 @@ import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { EVENT_CATEGORY_VALUES } from "@/lib/events/categories";
 import { isHostStorageUrl } from "@/lib/events/image-validation";
+import { youtubeVideoUrlSchema } from "@/lib/events/youtube";
 import {
   intakeSchemaValidator,
   sanitizeIntakeSchema,
@@ -111,6 +112,7 @@ const createEventInput = z
       .max(1000)
       .nullable()
       .optional(),
+    youtubeVideoUrl: youtubeVideoUrlSchema.optional(),
     mode: z.enum(["LIVE_QUEUE", "APPOINTMENT"]).default("LIVE_QUEUE"),
     appointmentConfig: appointmentConfigInput.optional(),
     intakeSchema: intakeSchemaValidator.optional().default([]),
@@ -175,6 +177,7 @@ const updateEventInput = z
       .max(1000)
       .nullable()
       .optional(),
+    youtubeVideoUrl: youtubeVideoUrlSchema.optional(),
     defaultServiceTimeMins: z
       .number()
       .int("Service time must be an integer")
@@ -214,6 +217,7 @@ export const eventsRouter = router({
         description: input.description,
         category: input.category,
         coverImageUrl: input.coverImageUrl ?? null,
+        youtubeVideoUrl: input.youtubeVideoUrl ?? null,
         status: "ACTIVE",
         supportedModes: ["APPOINTMENT"],
         location: {
@@ -252,6 +256,7 @@ export const eventsRouter = router({
         description: input.description,
         category: input.category,
         coverImageUrl: input.coverImageUrl ?? null,
+        youtubeVideoUrl: input.youtubeVideoUrl ?? null,
         status: "ACTIVE",
         supportedModes: ["LIVE_QUEUE"],
         location: {
@@ -303,6 +308,7 @@ export const eventsRouter = router({
         category: (data.category as string) ?? "OTHER",
         status: (data.status as string) ?? "ACTIVE",
         coverImageUrl: (data.coverImageUrl as string) ?? null,
+        youtubeVideoUrl: (data.youtubeVideoUrl as string) ?? null,
         location: (data.location as { placeName?: string; address?: string; lat?: number; lng?: number }) ?? { placeName: "Unspecified" },
         supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
         defaultQueueConfig: (data.defaultQueueConfig as { tokenPrefix?: string; defaultServiceTimeMins?: number }) ?? {
@@ -361,6 +367,7 @@ export const eventsRouter = router({
         category: (data.category as string) ?? "OTHER",
         status: (data.status as string) ?? "ACTIVE",
         coverImageUrl: (data.coverImageUrl as string) ?? null,
+        youtubeVideoUrl: (data.youtubeVideoUrl as string) ?? null,
         supportedModes: (data.supportedModes as string[]) ?? ["LIVE_QUEUE"],
         location: (data.location as { placeName?: string; address?: string; lat?: number; lng?: number }) ?? {
           placeName: "",
@@ -454,6 +461,9 @@ export const eventsRouter = router({
 
       if (input.coverImageUrl !== undefined) {
         updateData.coverImageUrl = input.coverImageUrl ?? null;
+      }
+      if (input.youtubeVideoUrl !== undefined) {
+        updateData.youtubeVideoUrl = input.youtubeVideoUrl ?? null;
       }
 
       if (isAppointmentMode && input.appointmentConfig) {

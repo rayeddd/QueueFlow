@@ -288,6 +288,40 @@ describe('GET /api/v1/events', () => {
     });
     expect(json.data[0].location.lat).toBeUndefined();
     expect(json.data[0].location.lng).toBeUndefined();
+    expect(json.data[0].youtubeVideoUrl).toBeNull();
+  });
+
+  it('should normalize valid youtubeVideoUrl and sanitize malformed values to null', async () => {
+    mockGet.mockResolvedValueOnce({
+      docs: [
+        {
+          id: 'ev_with_video',
+          data: () => ({
+            title: 'Clinic Showcase',
+            status: 'ACTIVE',
+            youtubeVideoUrl: 'https://youtu.be/dQw4w9WgXcQ?si=test',
+            createdAt: { toDate: () => new Date('2026-10-10T10:00:00Z') },
+          }),
+        },
+        {
+          id: 'ev_bad_video',
+          data: () => ({
+            title: 'Legacy Invalid Video',
+            status: 'ACTIVE',
+            youtubeVideoUrl: 'javascript:alert(1)',
+            createdAt: { toDate: () => new Date('2026-10-09T10:00:00Z') },
+          }),
+        },
+      ],
+    });
+
+    const req = createRequest('/api/v1/events');
+    const res = await GET(req);
+    expect(res.status).toBe(200);
+
+    const json = await res.json();
+    expect(json.data[0].youtubeVideoUrl).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(json.data[1].youtubeVideoUrl).toBeNull();
   });
 
   it('should handle server errors gracefully', async () => {

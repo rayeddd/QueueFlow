@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
+import { getYouTubeWatchUrl } from "@/lib/events/youtube";
 
 export async function GET(
   req: NextRequest,
@@ -41,7 +42,7 @@ export async function GET(
       description: data.description || "",
       category: data.category || "",
       coverImageUrl: data.coverImageUrl || null,
-      youtubeVideoUrl: data.youtubeVideoUrl || null,
+      youtubeVideoUrl: getYouTubeWatchUrl(data.youtubeVideoUrl),
       status: data.status,
       supportedModes: Array.isArray(data.supportedModes) ? data.supportedModes : [],
       location: data.location || null,

@@ -137,6 +137,8 @@ describe("CreateEventClient Component & Mode Selection (Phase 8 Host Integration
     expect(html).toContain("Event Operating Mode");
     expect(html).toContain("Sequential Queue");
     expect(html).toContain("Scheduled Appointments");
+    expect(html).toContain("Event video");
+    expect(html).toContain("(optional)");
 
     // Default selection: LIVE_QUEUE is checked
     expect(html).toContain('aria-checked="true"');

@@ -1378,5 +1378,116 @@ describe("eventsRouter.create", () => {
         })
       );
     });
+
+    it("stores normalized youtubeVideoUrl on update and allows clearing to null", async () => {
+      mockGet.mockResolvedValue({
+        exists: true,
+        id: "evt-123",
+        data: () => ({
+          hostUserId: "host-user-1",
+          title: "Existing Event",
+          supportedModes: ["LIVE_QUEUE"],
+          intakeSchema: [],
+        }),
+      });
+
+      const caller = createCaller("host-user-1");
+
+      await caller.events.update({
+        eventId: "evt-123",
+        title: "Existing Event",
+        description: "Updated description",
+        category: "CLINIC",
+        location: { placeName: "Updated Place" },
+        timezone: "UTC",
+        youtubeVideoUrl: "https://youtu.be/dQw4w9WgXcQ?si=share123",
+      });
+
+      expect(mockUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          youtubeVideoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        })
+      );
+
+      await caller.events.update({
+        eventId: "evt-123",
+        title: "Existing Event",
+        description: "Updated description",
+        category: "CLINIC",
+        location: { placeName: "Updated Place" },
+        timezone: "UTC",
+        youtubeVideoUrl: "",
+      });
+
+      expect(mockUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          youtubeVideoUrl: null,
+        })
+      );
+    });
+
+    it("rejects invalid youtubeVideoUrl on create and update", async () => {
+      const caller = createCaller("host-user-1");
+
+      await expect(
+        caller.events.create({
+          hostDisplayName: "Downtown Clinic",
+          title: "Walk-in Consultations",
+          description: "General walk-in consultations.",
+          category: "CLINIC" as const,
+          location: { placeName: "Main Street Clinic" },
+          timezone: "UTC",
+          youtubeVideoUrl: "https://vimeo.com/123456",
+        })
+      ).rejects.toThrow();
+
+      await expect(
+        caller.events.update({
+          eventId: "evt-123",
+          title: "Existing Event",
+          description: "Updated description",
+          category: "CLINIC",
+          location: { placeName: "Updated Place" },
+          timezone: "UTC",
+          youtubeVideoUrl: "javascript:alert(1)",
+        })
+      ).rejects.toThrow();
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it("normalizes valid youtubeVideoUrl and persists null when omitted on create", async () => {
+      const caller = createCaller("host-user-1");
+
+      await caller.events.create({
+        hostDisplayName: "Downtown Clinic",
+        title: "Walk-in with Video",
+        description: "Walk-in consultations.",
+        category: "CLINIC" as const,
+        location: { placeName: "Main Street Clinic" },
+        timezone: "UTC",
+        youtubeVideoUrl: "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+      });
+
+      expect(mockSet).toHaveBeenCalledWith(
+        expect.objectContaining({
+          youtubeVideoUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        })
+      );
+
+      await caller.events.create({
+        hostDisplayName: "Downtown Clinic",
+        title: "Walk-in without Video",
+        description: "Walk-in consultations.",
+        category: "CLINIC" as const,
+        location: { placeName: "Main Street Clinic" },
+        timezone: "UTC",
+      });
+
+      expect(mockSet).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          youtubeVideoUrl: null,
+        })
+      );
+    });
   });
 });

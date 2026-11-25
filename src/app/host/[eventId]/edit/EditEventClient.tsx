@@ -26,6 +26,9 @@ import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
 import { EVENT_CATEGORIES, type EventCategory } from "@/lib/events/categories";
 import { LocationPickerMap, type Coordinates } from "@/components/maps/LocationPickerMap";
 import { EventImageUploader } from "@/components/events/EventImageUploader";
+import { EventVideoField } from "@/components/events/EventVideoField";
+import { parseYouTubeUrl } from "@/lib/events/youtube";
+import { feedbackVariants } from "@/lib/motion/presets";
 import { deleteEventImage } from "@/lib/storage/event-images";
 
 export const COMMON_TIMEZONES = [
@@ -62,6 +65,7 @@ export interface EditableEventData {
   description: string;
   category: string;
   coverImageUrl?: string | null;
+  youtubeVideoUrl?: string | null;
   status: string;
   supportedModes: string[];
   location: { placeName?: string; address?: string; lat?: number; lng?: number };
@@ -110,6 +114,9 @@ export function EditEventContent({
   );
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(
     initialEventData?.coverImageUrl ?? null
+  );
+  const [youtubeVideoUrl, setYoutubeVideoUrl] = useState<string>(
+    initialEventData?.youtubeVideoUrl ?? ""
   );
   const initialCoverImageUrlRef = useRef<string | null>(
     initialEventData?.coverImageUrl ?? null
@@ -194,6 +201,7 @@ export function EditEventContent({
         setDescription(data.description);
         setCategory((data.category as EventCategory) || "OTHER");
         setCoverImageUrl(data.coverImageUrl ?? null);
+        setYoutubeVideoUrl(data.youtubeVideoUrl ?? "");
         initialCoverImageUrlRef.current = data.coverImageUrl ?? null;
         setPlaceName(data.location?.placeName || "");
         setAddress(data.location?.address || "");
@@ -256,11 +264,17 @@ export function EditEventContent({
   }, [eventId, initialEventData]);
 
   // Validation
+  const parsedVideo = useMemo(
+    () => parseYouTubeUrl(youtubeVideoUrl),
+    [youtubeVideoUrl]
+  );
+
   const validationError = useMemo(() => {
     if (!title.trim()) return "Event title is required.";
     if (title.trim().length > 120) return "Event title cannot exceed 120 characters.";
     if (!description.trim()) return "Event description is required.";
     if (description.trim().length > 2000) return "Description cannot exceed 2000 characters.";
+    if (!parsedVideo.valid) return parsedVideo.error || "Invalid YouTube video URL.";
     if (!placeName.trim()) return "Venue / Place name is required.";
     if (isAppointmentMode) {
       if (operatingDays.length === 0) return "Please select at least one operating day.";
@@ -276,6 +290,7 @@ export function EditEventContent({
   }, [
     title,
     description,
+    parsedVideo,
     placeName,
     isAppointmentMode,
     operatingDays,
@@ -301,6 +316,7 @@ export function EditEventContent({
         description: description.trim(),
         category,
         coverImageUrl: coverImageUrl ?? null,
+        youtubeVideoUrl: parsedVideo.watchUrl ?? null,
         location: {
           placeName: placeName.trim(),
           ...(address.trim() ? { address: address.trim() } : {}),
@@ -549,6 +565,12 @@ export function EditEventContent({
                 onImageRemoved={handleImageRemoved}
               />
             </div>
+
+            <EventVideoField
+              value={youtubeVideoUrl}
+              onChange={setYoutubeVideoUrl}
+              disabled={isSubmitting}
+            />
 
             {/* Description */}
             <div className="flex flex-col gap-2">
@@ -858,11 +880,20 @@ export function EditEventContent({
             </Link>
 
             <div className="w-full sm:w-auto flex flex-col sm:flex-row items-center gap-3">
-              {validationError && (
-                <span className="text-xs text-amber-400 font-medium text-center sm:text-right">
-                  {validationError}
-                </span>
-              )}
+              <AnimatePresence mode="wait">
+                {validationError && (
+                  <motion.span
+                    key={validationError}
+                    variants={feedbackVariants}
+                    initial="hidden"
+                    animate="visible"
+                    exit="exit"
+                    className="text-xs text-amber-400 font-medium text-center sm:text-right"
+                  >
+                    {validationError}
+                  </motion.span>
+                )}
+              </AnimatePresence>
               <button
                 type="submit"
                 disabled={isSubmitting || !!validationError}

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
   Loader2,
@@ -49,6 +49,9 @@ import {
 } from "@/lib/events/intake";
 import { LocationPickerMap, type Coordinates } from "@/components/maps/LocationPickerMap";
 import { EventImageUploader } from "@/components/events/EventImageUploader";
+import { EventVideoField } from "@/components/events/EventVideoField";
+import { feedbackVariants, TAP_SCALE } from "@/lib/motion/presets";
+import { parseYouTubeUrl } from "@/lib/events/youtube";
 import { deleteEventImage } from "@/lib/storage/event-images";
 
 /**
@@ -303,6 +306,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<string>(EVENT_CATEGORIES[0].value);
   const [coverImageUrl, setCoverImageUrl] = useState<string | null>(null);
+  const [youtubeVideoUrl, setYoutubeVideoUrl] = useState<string>("");
   const [placeName, setPlaceName] = useState("");
   const [address, setAddress] = useState("");
   const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
@@ -449,7 +453,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
       timezone &&
       isIntakeValid;
 
-    if (!baseValid) return false;
+    if (!baseValid || !parseYouTubeUrl(youtubeVideoUrl).valid) return false;
 
     if (mode === "APPOINTMENT") {
       return (
@@ -474,11 +478,18 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
     capacityPerSlot,
     advanceBookingDays,
     isIntakeValid,
+    youtubeVideoUrl,
   ]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
+
+    const parsedVideo = parseYouTubeUrl(youtubeVideoUrl);
+    if (!parsedVideo.valid) {
+      setError(parsedVideo.error || "Invalid YouTube video URL.");
+      return;
+    }
 
     if (questions.length > 0) {
       const invalid = questions.find((q) => validateIntakeQuestion(q) !== null);
@@ -491,6 +502,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
     setIsSubmitting(true);
     setError(null);
 
+    const parsedVideoUrl = parsedVideo.watchUrl;
     const sanitizedIntake = questions.length > 0 ? sanitizeIntakeSchema(questions) : [];
 
     try {
@@ -520,6 +532,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
               },
               intakeSchema: sanitizedIntake,
               ...(coverImageUrl ? { coverImageUrl } : {}),
+              ...(parsedVideoUrl ? { youtubeVideoUrl: parsedVideoUrl } : {}),
             }
           : {
               hostDisplayName: hostDisplayName.trim(),
@@ -535,6 +548,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
               mode: "LIVE_QUEUE" as const,
               intakeSchema: sanitizedIntake,
               ...(coverImageUrl ? { coverImageUrl } : {}),
+              ...(parsedVideoUrl ? { youtubeVideoUrl: parsedVideoUrl } : {}),
             };
 
       const result = await trpc.events.create.mutate(payload);
@@ -579,14 +593,21 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
             </p>
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl text-sm text-rose-400"
-            >
-              {error}
-            </div>
-          )}
+          <AnimatePresence mode="wait">
+            {error && (
+              <motion.div
+                key="create-event-error"
+                role="alert"
+                variants={feedbackVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                className="mb-6 p-4 bg-rose-500/10 border border-rose-500/20 rounded-xl text-sm text-rose-400"
+              >
+                {error}
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div className="space-y-2">
@@ -690,6 +711,12 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
                 }}
               />
             </div>
+
+            <EventVideoField
+              value={youtubeVideoUrl}
+              onChange={setYoutubeVideoUrl}
+              disabled={isSubmitting}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               <div className="space-y-2">
@@ -1341,9 +1368,10 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
               )}
             </div>
 
-            <button
+            <motion.button
               type="submit"
               disabled={!canSubmit}
+              whileTap={!isSubmitting && canSubmit ? TAP_SCALE : undefined}
               className="w-full py-4 mt-4 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 border-0 rounded-xl text-base font-bold text-white transition-all shadow-lg shadow-cyan-900/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {isSubmitting ? (
@@ -1357,7 +1385,7 @@ export function CreateEventContent({ initialHostDisplayName = "" }: CreateEventC
                   Create Event
                 </>
               )}
-            </button>
+            </motion.button>
           </form>
         </motion.div>
       </div>

@@ -327,5 +327,34 @@ describe("QueueFlow Task 5.1: Event Editing Flow", () => {
       expect(html).toContain('href="/host/evt-101"');
       expect(html).toContain("Cancel &amp; Return to Dashboard");
     });
+
+    it("renders existing youtubeVideoUrl with privacy-enhanced preview and rejects invalid video URLs", () => {
+      const htmlWithVideo = renderToStaticMarkup(
+        <EditEventContent
+          eventId="evt-101"
+          initialEventData={{
+            ...sampleLiveQueueEvent,
+            youtubeVideoUrl: "https://youtu.be/dQw4w9WgXcQ",
+          }}
+        />
+      );
+
+      expect(htmlWithVideo).toContain("Event video");
+      expect(htmlWithVideo).toContain('value="https://youtu.be/dQw4w9WgXcQ"');
+      expect(htmlWithVideo).toContain("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0");
+
+      const htmlWithInvalidVideo = renderToStaticMarkup(
+        <EditEventContent
+          eventId="evt-101"
+          initialEventData={{
+            ...sampleLiveQueueEvent,
+            youtubeVideoUrl: "https://vimeo.com/123456",
+          }}
+        />
+      );
+
+      expect(htmlWithInvalidVideo).toContain('data-testid="youtube-url-error"');
+      expect(htmlWithInvalidVideo).toContain("disabled");
+    });
   });
 });
