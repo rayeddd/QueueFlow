@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import type { PluginListenerHandle } from '@capacitor/core';
 import type { PushNotificationSchema } from '@capacitor/push-notifications';
+import { Bell, Calendar, Radio, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigation } from '../context/NavigationContext';
 import {
@@ -11,25 +12,93 @@ import {
   addPushNotificationReceivedListener,
   onPushPermissionGranted,
   getAndClearRetainedColdStartAction,
+  parseNotificationData,
+  type PushNotificationPayloadData,
   type ParsedNotificationAction,
 } from '../lib/notifications';
+
+export interface ForegroundBannerState {
+  id: string;
+  title: string;
+  body: string;
+  type?: string;
+  data: PushNotificationPayloadData;
+  receivedAt: number;
+}
 
 export interface PushNotificationCoordinatorProps {
   onNotificationReceivedForTest?: (notification: PushNotificationSchema) => void;
   onActionDispatchedForTest?: (action: ParsedNotificationAction) => void;
+  onBannerShownForTest?: (banner: ForegroundBannerState) => void;
+  onBannerDismissedForTest?: () => void;
+  bannerAutoDismissMs?: number;
+}
+
+/**
+ * Derives a human-friendly fallback title based on notification type when raw title is missing.
+ */
+export function resolveBannerTitle(
+  rawTitle: string | undefined,
+  data: PushNotificationPayloadData
+): string {
+  if (typeof rawTitle === 'string' && rawTitle.trim()) {
+    return rawTitle.trim();
+  }
+  const type = (data.type || '').toUpperCase();
+  switch (type) {
+    case 'CALLED':
+      return "It's Your Turn!";
+    case 'NEXT':
+      return "You're Up Next!";
+    case 'CLOSER':
+      return 'Queue Update';
+    case 'ANNOUNCEMENT':
+      return 'Announcement';
+    case 'APPOINTMENT':
+      return 'Appointment Update';
+    default:
+      return 'QueueFlow Notification';
+  }
+}
+
+/**
+ * Derives a safe fallback body when raw notification body is missing.
+ */
+export function resolveBannerBody(rawBody: string | undefined): string {
+  if (typeof rawBody === 'string' && rawBody.trim()) {
+    return rawBody.trim();
+  }
+  return 'You have a new update in QueueFlow.';
+}
+
+function renderBannerIcon(type?: string) {
+  const normalized = (type || '').toUpperCase();
+  if (normalized === 'APPOINTMENT') {
+    return <Calendar className="w-5 h-5 text-indigo-400" aria-hidden="true" />;
+  }
+  if (normalized === 'ANNOUNCEMENT') {
+    return <Radio className="w-5 h-5 text-purple-400" aria-hidden="true" />;
+  }
+  if (normalized === 'CALLED') {
+    return <Bell className="w-5 h-5 text-amber-400 animate-pulse" aria-hidden="true" />;
+  }
+  return <Bell className="w-5 h-5 text-cyan-400" aria-hidden="true" />;
 }
 
 /**
  * Root-level coordinator that manages native Android push notification listeners,
  * cold-start/background tap event consumption, payload normalization, auth synchronization,
- * and deep-link navigation.
+ * in-app foreground notification feedback, and deep-link navigation.
  */
 export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorProps> = ({
   onNotificationReceivedForTest,
   onActionDispatchedForTest,
+  onBannerShownForTest,
+  onBannerDismissedForTest,
+  bannerAutoDismissMs = 6000,
 }) => {
   const { user, loading: authLoading } = useAuth();
-  const { openTicketDetail, selectTab } = useNavigation();
+  const { openTicketDetail, openAppointmentDetail, selectTab } = useNavigation();
 
   const listenerHandlesRef = useRef<PluginListenerHandle[]>([]);
   const isAttachingRef = useRef<boolean>(false);
@@ -37,6 +106,29 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
   const pendingActionRef = useRef<ParsedNotificationAction | null>(null);
   const lastActionRef = useRef<{ key: string; timestamp: number } | null>(null);
   const prevUidRef = useRef<string | undefined>(user?.uid);
+
+  // In-app foreground banner state and timer
+  const [activeBanner, setActiveBanner] = useState<ForegroundBannerState | null>(null);
+  const autoDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dismissBanner = useCallback(() => {
+    if (autoDismissTimerRef.current) {
+      clearTimeout(autoDismissTimerRef.current);
+      autoDismissTimerRef.current = null;
+    }
+    setActiveBanner(null);
+    onBannerDismissedForTest?.();
+  }, [onBannerDismissedForTest]);
+
+  // Ensure timer cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (autoDismissTimerRef.current) {
+        clearTimeout(autoDismissTimerRef.current);
+        autoDismissTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Pure action dispatcher with strict validation and 1.5s rapid-tap debounce
   const dispatchAction = useCallback(
@@ -72,6 +164,17 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
         return;
       }
 
+      // Route appointment alerts to appointment detail view
+      if (type === 'APPOINTMENT') {
+        if (eventId && ticketId) {
+          openAppointmentDetail(eventId, ticketId);
+          return;
+        }
+        // Fallback if missing required appointment ticket or event ID
+        selectTab('activity');
+        return;
+      }
+
       // Route announcements to attendee activity tab (mobile has no EventDetailScreen)
       if (type === 'ANNOUNCEMENT') {
         if (eventId && announcementId) {
@@ -85,7 +188,7 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
       // Safe fallback for malformed or unknown notification types
       selectTab('activity');
     },
-    [openTicketDetail, selectTab, onActionDispatchedForTest]
+    [openTicketDetail, openAppointmentDetail, selectTab, onActionDispatchedForTest]
   );
 
   // Action callback passed to Capacitor pushNotificationActionPerformed
@@ -106,13 +209,66 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
     [authLoading, user, dispatchAction]
   );
 
-  // Foreground notification received handler (never navigates)
+  // Foreground notification received handler (presents banner without forcing navigation)
   const handleNotificationReceived = useCallback(
     (notification: PushNotificationSchema) => {
       onNotificationReceivedForTest?.(notification);
+
+      const payloadData = parseNotificationData(notification);
+      const title = resolveBannerTitle(notification.title, payloadData);
+      const body = resolveBannerBody(notification.body);
+      const bannerId =
+        notification.id || `banner_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const banner: ForegroundBannerState = {
+        id: bannerId,
+        title,
+        body,
+        type: payloadData.type,
+        data: payloadData,
+        receivedAt: Date.now(),
+      };
+
+      // Clear existing auto-dismiss timer before showing replacement banner
+      if (autoDismissTimerRef.current) {
+        clearTimeout(autoDismissTimerRef.current);
+        autoDismissTimerRef.current = null;
+      }
+
+      setActiveBanner(banner);
+      onBannerShownForTest?.(banner);
+
+      const autoDismissMs = bannerAutoDismissMs ?? 6000;
+      if (autoDismissMs > 0) {
+        autoDismissTimerRef.current = setTimeout(() => {
+          setActiveBanner(null);
+          onBannerDismissedForTest?.();
+        }, autoDismissMs);
+      }
     },
-    [onNotificationReceivedForTest]
+    [
+      onNotificationReceivedForTest,
+      onBannerShownForTest,
+      onBannerDismissedForTest,
+      bannerAutoDismissMs,
+    ]
   );
+
+  // Banner tap navigates using validated routing logic
+  const handleBannerClick = useCallback(() => {
+    if (!activeBanner) return;
+    const banner = activeBanner;
+    dismissBanner();
+
+    const action: ParsedNotificationAction = {
+      actionId: 'foreground-banner-tap',
+      title: banner.title,
+      body: banner.body,
+      data: banner.data,
+      targetInternalUrl: banner.data.url,
+    };
+    handleActionPerformed(action);
+  }, [activeBanner, dismissBanner, handleActionPerformed]);
 
   // Keep latest action handler references accessible to persistent listeners
   const handleActionRef = useRef(handleActionPerformed);
@@ -233,5 +389,62 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
     };
   }, []);
 
-  return null;
+  if (!activeBanner) {
+    return null;
+  }
+
+  const isUrgent = activeBanner.type === 'CALLED';
+
+  return (
+    <div
+      className="fixed top-0 inset-x-0 z-50 p-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] flex justify-center pointer-events-none"
+      data-testid="foreground-banner-container"
+    >
+      <aside
+        role={isUrgent ? 'alert' : 'status'}
+        aria-live={isUrgent ? 'assertive' : 'polite'}
+        aria-label={`Notification: ${activeBanner.title}`}
+        data-testid="foreground-notification-banner"
+        className="pointer-events-auto max-w-md w-full rounded-2xl bg-[#131127]/95 backdrop-blur-xl border border-cyan-500/40 shadow-xl shadow-cyan-950/40 p-3.5 flex items-center justify-between gap-3 text-left transition-all"
+      >
+        <button
+          type="button"
+          onClick={handleBannerClick}
+          data-testid="foreground-banner-action-button"
+          className="flex-1 flex items-center gap-3 min-w-0 bg-transparent border-0 p-0 text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded-xl"
+          aria-label={`Open update: ${activeBanner.title}`}
+        >
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0">
+            {renderBannerIcon(activeBanner.type)}
+          </div>
+          <div className="flex-1 min-w-0">
+            <p
+              className="text-xs font-bold text-white truncate"
+              data-testid="foreground-banner-title"
+            >
+              {activeBanner.title}
+            </p>
+            <p
+              className="text-xs text-slate-300 line-clamp-2 mt-0.5 leading-snug"
+              data-testid="foreground-banner-body"
+            >
+              {activeBanner.body}
+            </p>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            dismissBanner();
+          }}
+          aria-label="Dismiss notification"
+          data-testid="dismiss-foreground-banner"
+          className="w-10 h-10 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 active:bg-white/20 transition-colors flex items-center justify-center shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 cursor-pointer min-h-[44px] min-w-[44px]"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </aside>
+    </div>
+  );
 };

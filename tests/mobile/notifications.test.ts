@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   isNativeAndroid,
+  isPushPluginAvailable,
   setupAndroidNotificationChannel,
   checkPushPermissionStatus,
   parseNotificationData,
+  addPushNotificationActionListener,
+  addPushNotificationReceivedListener,
   requestAndRegisterPushNotifications,
   unregisterPushNotifications,
   cancelPushRegistration,
@@ -11,6 +14,9 @@ import {
   getRegisteredDeviceToken,
   getRegisteredTokenHash,
   initPushIfGranted,
+  subscribeToPushState,
+  getPushRuntimeSnapshot,
+  sanitizePushErrorMessage,
   QUEUEFLOW_NOTIFICATION_CHANNEL_ID,
 } from '../../mobile/src/lib/notifications';
 import { Capacitor } from '@capacitor/core';
@@ -34,6 +40,7 @@ vi.mock('@capacitor/core', () => ({
   Capacitor: {
     isNativePlatform: vi.fn(),
     getPlatform: vi.fn(),
+    isPluginAvailable: vi.fn().mockReturnValue(true),
   },
 }));
 
@@ -101,6 +108,7 @@ describe('Mobile Push Notifications Module', () => {
     mockCurrentUid = 'test_attendee_uid_123';
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Capacitor.getPlatform).mockReturnValue('android');
+    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
     (PushNotifications as unknown as { __clearListeners: () => void }).__clearListeners();
   });
 
@@ -120,21 +128,28 @@ describe('Mobile Push Notifications Module', () => {
   });
 
   describe('setupAndroidNotificationChannel', () => {
-    it('creates dedicated queueflow_alerts high importance channel on Android', async () => {
+    it('creates dedicated queueflow_alerts_v2 high importance channel with system default sound on Android', async () => {
       vi.mocked(PushNotifications.createChannel).mockResolvedValueOnce();
+
+      expect(QUEUEFLOW_NOTIFICATION_CHANNEL_ID).toBe('queueflow_alerts_v2');
 
       const created = await setupAndroidNotificationChannel();
       expect(created).toBe(true);
       expect(PushNotifications.createChannel).toHaveBeenCalledWith({
-        id: QUEUEFLOW_NOTIFICATION_CHANNEL_ID,
+        id: 'queueflow_alerts_v2',
         name: 'QueueFlow Alerts',
         description: 'Real-time queue proximity alerts and host announcements',
         importance: 4,
         visibility: 1,
-        sound: 'default',
         vibration: true,
         lights: true,
       });
+
+      // Confirm no nonexistent custom sound resource is configured so Android applies system default sound
+      const channelCall = vi.mocked(PushNotifications.createChannel).mock.calls[0][0];
+      expect(channelCall.sound).toBeUndefined();
+      expect(channelCall.importance).toBe(4);
+      expect(channelCall.vibration).toBe(true);
     });
 
     it('gracefully skips channel creation when not running on native Android', async () => {
@@ -607,6 +622,121 @@ describe('Mobile Push Notifications Module', () => {
       const initialized = await initPushIfGranted();
       expect(initialized).toBe(false);
       expect(PushNotifications.addListener).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Stage 3E.13B.6B — Notification Fallbacks, Plugin Availability & State Sync', () => {
+    it('isPushPluginAvailable reflects Capacitor.isPluginAvailable on native Android and fails safely on error', () => {
+      expect(isPushPluginAvailable()).toBe(true);
+
+      vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(false);
+      expect(isPushPluginAvailable()).toBe(false);
+
+      vi.mocked(Capacitor.isPluginAvailable).mockImplementation(() => {
+        throw new Error('bridge error');
+      });
+      expect(isPushPluginAvailable()).toBe(false);
+
+      vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+      expect(isPushPluginAvailable()).toBe(false);
+    });
+
+    it('returns safe fallback values without invoking PushNotifications methods when plugin is unavailable', async () => {
+      vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(false);
+
+      expect(await setupAndroidNotificationChannel()).toBe(false);
+      expect(await checkPushPermissionStatus()).toBe('plugin-unavailable');
+      expect(await addPushNotificationActionListener(vi.fn())).toBeNull();
+      expect(await addPushNotificationReceivedListener(vi.fn())).toBeNull();
+      expect(await initPushIfGranted()).toBe(false);
+
+      const regResult = await requestAndRegisterPushNotifications();
+      expect(regResult).toEqual({
+        isSupported: false,
+        permission: 'plugin-unavailable',
+        channelCreated: false,
+        isRegistered: false,
+        error: 'Push notification plugin is unavailable on this device build.',
+      });
+
+      expect(PushNotifications.createChannel).not.toHaveBeenCalled();
+      expect(PushNotifications.checkPermissions).not.toHaveBeenCalled();
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(PushNotifications.addListener).not.toHaveBeenCalled();
+      expect(PushNotifications.register).not.toHaveBeenCalled();
+    });
+
+    it('catches native checkPermissions exceptions cleanly without unhandled rejections', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockRejectedValueOnce(
+        new Error('PushNotifications plugin is not implemented')
+      );
+      expect(await checkPushPermissionStatus()).toBe('plugin-unavailable');
+
+      vi.mocked(PushNotifications.checkPermissions).mockRejectedValueOnce(
+        new Error('Binder transaction failed')
+      );
+      expect(await checkPushPermissionStatus()).toBe('error');
+    });
+
+    it('classifies missing authentication as auth-required rather than unsupported platform', async () => {
+      mockCurrentUid = null;
+      const res = await requestAndRegisterPushNotifications();
+      expect(res.isSupported).toBe(true);
+      expect(res.permission).toBe('auth-required');
+      expect(res.isRegistered).toBe(false);
+      expect(getPushRuntimeSnapshot().permission).toBe('auth-required');
+    });
+
+    it('broadcasts push state changes across permission denial, registration, and unregistration', async () => {
+      const updates: Array<{ permission: string; isRegistered: boolean }> = [];
+      const unsubscribe = subscribeToPushState((snapshot) => {
+        updates.push({ permission: snapshot.permission, isRegistered: snapshot.isRegistered });
+      });
+
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValueOnce({ receive: 'prompt' });
+      vi.mocked(PushNotifications.requestPermissions).mockResolvedValueOnce({ receive: 'denied' });
+      const deniedRes = await requestAndRegisterPushNotifications();
+      expect(deniedRes.permission).toBe('denied');
+      expect(deniedRes.isRegistered).toBe(false);
+
+      // Next grant & complete backend registration
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValueOnce({ receive: 'granted' });
+      vi.mocked(PushNotifications.createChannel).mockResolvedValueOnce();
+      vi.mocked(PushNotifications.register).mockResolvedValueOnce();
+      vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+        success: true,
+        tokenHash: 'hash_sync_123',
+      });
+
+      const regPromise = requestAndRegisterPushNotifications();
+      await new Promise((r) => setTimeout(r, 10));
+      (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+        'registration',
+        { value: 'fcm_tok_sync' }
+      );
+      const grantedRes = await regPromise;
+      expect(grantedRes.isRegistered).toBe(true);
+
+      vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({ success: true });
+      vi.mocked(PushNotifications.unregister).mockResolvedValueOnce();
+      await unregisterPushNotifications();
+
+      unsubscribe();
+
+      expect(updates).toContainEqual({ permission: 'denied', isRegistered: false });
+      expect(updates).toContainEqual({ permission: 'granted', isRegistered: true });
+      expect(updates[updates.length - 1]).toEqual({ permission: 'granted', isRegistered: false });
+    });
+
+    it('sanitizes multiline stack traces and unimplemented plugin errors', () => {
+      expect(sanitizePushErrorMessage(new Error('Plugin is not available on web'))).toBe(
+        'Push notification plugin is unavailable on this device build.'
+      );
+      expect(
+        sanitizePushErrorMessage(new Error('Error: internal\n    at Object.fn (/app/secret.ts:12:4)'), 'Fallback error')
+      ).toBe('Fallback error');
+      expect(sanitizePushErrorMessage(new Error('SERVICE_NOT_AVAILABLE'))).toBe('SERVICE_NOT_AVAILABLE');
     });
   });
 });

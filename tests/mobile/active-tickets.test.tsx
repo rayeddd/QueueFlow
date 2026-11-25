@@ -1,9 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MyActivityScreen } from '../../mobile/src/screens/MyActivityScreen';
-import { TicketDetailScreen } from '../../mobile/src/screens/TicketDetailScreen';
-import { NavigationProvider } from '../../mobile/src/context/NavigationContext';
+import {
+  TicketDetailScreen,
+  formatTicketUnavailableError,
+} from '../../mobile/src/screens/TicketDetailScreen';
+import { NavigationProvider, useNavigation } from '../../mobile/src/context/NavigationContext';
 import * as useMyTicketsModule from '../../mobile/src/hooks/useMyTickets';
 import * as useLiveTicketModule from '../../mobile/src/hooks/useLiveTicket';
 import { type ActiveTicketItem, type HistoryTicketItem } from '../../mobile/src/lib/api';
@@ -735,6 +739,380 @@ describe('Task 10.4.5 Stage 4 — Live Queue Ticket Tracking UI', () => {
         ticketId: 'tkt_target',
       });
       expect(result.status).toBe('CANCELLED');
+    });
+  });
+
+  describe('TicketDetailScreen Loading & Unavailable State Handling (Stage 3E.13B.3C)', () => {
+    let root: ReturnType<typeof createRoot> | null = null;
+
+    afterEach(async () => {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+        root = null;
+      }
+    });
+
+    it('preserves loading skeleton without fabricated token, WAITING status, position, or cancel button', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [],
+        loading: true,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: null,
+        session: null,
+        peopleAhead: null,
+        loading: true,
+        error: null,
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <TicketDetailScreen
+            eventId="evt_missing"
+            ticketId="tkt_loading_1"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('data-testid="ticket-loading"');
+      expect(markup).toContain('aria-busy="true"');
+      expect(markup).not.toContain('#...');
+      expect(markup).not.toContain('WAITING');
+      expect(markup).not.toContain('Estimated Queue Position');
+      expect(markup).not.toContain('Cancel Queue Ticket');
+      expect(markup).not.toContain('data-testid="ticket-unavailable"');
+    });
+
+    it('renders unavailable state for a missing ticket without fabricated token, WAITING status, or cancel action', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: null,
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: 'Ticket not found',
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <TicketDetailScreen
+            eventId="evt_adv"
+            ticketId="tkt_deleted_1"
+            originatingTab="activity"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('data-testid="ticket-unavailable"');
+      expect(markup).toContain('role="alert"');
+      expect(markup).toContain('Ticket Unavailable');
+      expect(markup).toContain('This ticket could not be found.');
+      expect(markup).toContain('Return to My Activity');
+      expect(markup).not.toContain('#...');
+      expect(markup).not.toContain('WAITING');
+      expect(markup).not.toContain('Estimated Queue Position');
+      expect(markup).not.toContain('Cancel Queue Ticket');
+    });
+
+    it('renders unavailable state when user is not authorized even if stale cache exists', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [
+          {
+            id: 'tkt_other_user',
+            eventId: 'evt_adv',
+            eventTitle: 'Private Event',
+            eventCategory: 'Clinic',
+            status: 'WAITING',
+            displayToken: '#A-99',
+            tokenSequence: 99,
+            sessionId: 'sess_1',
+            type: 'QUEUE',
+            createdAt: '2026-11-07T10:00:00.000Z',
+          },
+        ],
+        historyTickets: [],
+        appointments: [],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: null,
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: 'Not authorized to view this ticket',
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="explore">
+          <TicketDetailScreen
+            eventId="evt_adv"
+            ticketId="tkt_other_user"
+            originatingTab="explore"
+          />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('data-testid="ticket-unavailable"');
+      expect(markup).toContain('You do not have permission to view this ticket.');
+      expect(markup).not.toContain('#A-99');
+      expect(markup).not.toContain('Private Event');
+      expect(markup).not.toContain('WAITING');
+      expect(markup).not.toContain('Cancel Queue Ticket');
+    });
+
+    it('navigates safely back to My Activity when clicking Return to My Activity from unavailable state', async () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [],
+        historyTickets: [],
+        appointments: [],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: null,
+        session: null,
+        peopleAhead: null,
+        loading: false,
+        error: 'Ticket not found',
+        isLive: false,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      let navState: ReturnType<typeof useNavigation> | null = null;
+      const Harness = () => {
+        const nav = useNavigation();
+        navState = nav;
+        React.useEffect(() => {
+          nav.openTicketDetail('evt_missing', 'tkt_missing');
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, []);
+
+        return nav.activeDetail?.type === 'ticket' ? (
+          <TicketDetailScreen
+            eventId={nav.activeDetail.eventId}
+            ticketId={nav.activeDetail.ticketId}
+            originatingTab={nav.activeDetail.originatingTab}
+          />
+        ) : (
+          <div data-testid="active-tab-display">{nav.activeTab}</div>
+        );
+      };
+
+      class MockNode {}
+      class MockElement extends MockNode {}
+      class MockHTMLElement extends MockElement {}
+      class MockHTMLIFrameElement extends MockHTMLElement {}
+      interface MockDomNode {
+        nodeType: number;
+        nodeName: string;
+        tagName?: string;
+        nodeValue?: string;
+        textContent?: string;
+        ownerDocument?: unknown;
+        parentNode: MockDomNode | null;
+        parentElement: MockDomNode | null;
+        style?: Record<string, unknown>;
+        childNodes?: MockDomNode[];
+        __eventListeners?: Record<string, Array<(e: Record<string, unknown>) => void>>;
+        addEventListener?: (event: string, handler: (e: Record<string, unknown>) => void) => void;
+        removeEventListener?: (event: string, handler: (e: Record<string, unknown>) => void) => void;
+        dispatchEvent?: (ev: Record<string, unknown>) => boolean;
+        click?: () => void;
+        appendChild?: (child: MockDomNode) => MockDomNode;
+        removeChild?: (child: MockDomNode) => MockDomNode;
+        insertBefore?: (child: MockDomNode) => MockDomNode;
+        setAttribute?: (name: string, value: string) => void;
+        removeAttribute?: (name: string) => void;
+        getAttribute?: (name: string) => string | null;
+      }
+
+      const createMockEl = (tag: string, doc: unknown): MockDomNode => {
+        const attrs: Record<string, string> = {};
+        const children: MockDomNode[] = [];
+        const listeners: Record<string, Array<(e: Record<string, unknown>) => void>> = {};
+        const el: MockDomNode = {
+          nodeType: 1,
+          nodeName: tag.toUpperCase(),
+          tagName: tag.toUpperCase(),
+          ownerDocument: doc,
+          parentNode: null,
+          parentElement: null,
+          style: {},
+          childNodes: children,
+          __eventListeners: listeners,
+          addEventListener: (event, handler) => {
+            if (!listeners[event]) listeners[event] = [];
+            listeners[event].push(handler);
+          },
+          removeEventListener: (event, handler) => {
+            if (listeners[event]) listeners[event] = listeners[event].filter((h) => h !== handler);
+          },
+          dispatchEvent: (ev) => {
+            if (!ev.target) ev.target = el;
+            let stopped = false;
+            ev.stopPropagation = () => {
+              stopped = true;
+            };
+            let curr: MockDomNode | null = el;
+            while (curr && !stopped) {
+              ev.currentTarget = curr;
+              for (const h of curr.__eventListeners?.[String(ev.type)] || []) {
+                h(ev);
+                if (stopped) break;
+              }
+              curr = curr.parentNode;
+            }
+            return true;
+          },
+          click: () => el.dispatchEvent?.({ type: 'click', bubbles: true, cancelable: true }),
+          appendChild: (child) => {
+            child.parentNode = el;
+            child.parentElement = el;
+            children.push(child);
+            return child;
+          },
+          removeChild: (child) => {
+            const idx = children.indexOf(child);
+            if (idx !== -1) children.splice(idx, 1);
+            child.parentNode = null;
+            child.parentElement = null;
+            return child;
+          },
+          insertBefore: (child) => {
+            child.parentNode = el;
+            child.parentElement = el;
+            children.push(child);
+            return child;
+          },
+          setAttribute: (name, value) => {
+            attrs[name] = String(value);
+          },
+          removeAttribute: (name) => {
+            delete attrs[name];
+          },
+          getAttribute: (name) => attrs[name] ?? null,
+        };
+        return el;
+      };
+
+      const mockDoc: Record<string, unknown> = {
+        nodeType: 9,
+        nodeName: '#document',
+        defaultView: globalThis,
+        activeElement: null,
+        createElement: (tag: string) => createMockEl(tag, mockDoc),
+        createElementNS: (_ns: string, tag: string) => createMockEl(tag, mockDoc),
+        createTextNode: (text: string): MockDomNode => ({
+          nodeType: 3,
+          nodeName: '#text',
+          nodeValue: text,
+          parentNode: null,
+          parentElement: null,
+        }),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+
+      const getNodeText = (node: MockDomNode): string => {
+        if (node.nodeType === 3) return node.nodeValue || '';
+        const childText = (node.childNodes || []).map(getNodeText).join('');
+        return childText || (node.textContent ?? '');
+      };
+
+      const findNode = (node: MockDomNode, pred: (n: MockDomNode) => boolean): MockDomNode | null => {
+        if (pred(node)) return node;
+        for (const child of node.childNodes || []) {
+          const hit = findNode(child, pred);
+          if (hit) return hit;
+        }
+        return null;
+      };
+
+      const globalScope = globalThis as unknown as Record<string, unknown>;
+      globalScope.Node = MockNode;
+      globalScope.Element = MockElement;
+      globalScope.HTMLElement = MockHTMLElement;
+      globalScope.HTMLIFrameElement = MockHTMLIFrameElement;
+      globalScope.window = globalThis;
+      globalScope.document = mockDoc;
+      globalScope.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const container = createMockEl('DIV', mockDoc);
+      root = createRoot(container as unknown as HTMLElement);
+
+      await act(async () => {
+        root!.render(
+          <NavigationProvider initialTab="explore">
+            <Harness />
+          </NavigationProvider>
+        );
+      });
+
+      expect(navState!.activeDetail?.type).toBe('ticket');
+      const returnButton = findNode(
+        container,
+        (n) => n.tagName === 'BUTTON' && getNodeText(n).includes('Return to My Activity')
+      );
+      expect(returnButton).toBeTruthy();
+
+      await act(async () => {
+        returnButton!.click?.();
+      });
+
+      expect(navState!.activeDetail).toBeNull();
+      expect(navState!.activeTab).toBe('activity');
+      const tabDisplay = findNode(
+        container,
+        (n) => n.getAttribute?.('data-testid') === 'active-tab-display'
+      );
+      expect(tabDisplay ? getNodeText(tabDisplay) : null).toBe('activity');
+    });
+
+    it('sanitizes unexpected Firestore/internal errors without leaking sensitive details', () => {
+      const leakedError =
+        'FirebaseError: permission-denied on projects/queueflow-6e2cb/databases/(default)/documents/events/evt1/tickets/tkt1 uid=secretUid';
+      const permFormatted = formatTicketUnavailableError(leakedError);
+      expect(permFormatted).toBe('You do not have permission to view this ticket.');
+      expect(permFormatted).not.toContain('secretUid');
+      expect(permFormatted).not.toContain('queueflow-6e2cb');
+
+      const genericFormatted = formatTicketUnavailableError('TypeError: cannot read properties of undefined (uid=abc)');
+      expect(genericFormatted).toBe(
+        'This ticket could not be found or you do not have permission to view it.'
+      );
+      expect(genericFormatted).not.toContain('TypeError');
+      expect(genericFormatted).not.toContain('abc');
     });
   });
 });

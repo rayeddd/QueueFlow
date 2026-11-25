@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React, { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PushNotificationCoordinator, type PushNotificationCoordinatorProps } from '../../mobile/src/components/PushNotificationCoordinator';
+import {
+  PushNotificationCoordinator,
+  resolveBannerTitle,
+  resolveBannerBody,
+  type PushNotificationCoordinatorProps,
+  type ForegroundBannerState,
+} from '../../mobile/src/components/PushNotificationCoordinator';
 import {
   NavigationProvider,
   useNavigation,
@@ -30,19 +36,40 @@ class MockElement extends MockNode {}
 class MockHTMLElement extends MockElement {}
 class MockHTMLIFrameElement extends MockHTMLElement {}
 
+interface MockEvent {
+  type: string;
+  target?: unknown;
+  currentTarget?: unknown;
+  bubbles?: boolean;
+  cancelable?: boolean;
+  stopPropagation?: () => void;
+  [key: string]: unknown;
+}
+
+type MockEventHandler = (e: MockEvent) => void;
+
 interface MockDomElement {
   nodeType: number;
   nodeName: string;
   tagName: string;
-  style: Record<string, unknown>;
   ownerDocument?: unknown;
+  parentNode: MockDomElement | null;
+  parentElement: MockDomElement | null;
+  style: Record<string, unknown>;
   childNodes: unknown[];
-  addEventListener: () => void;
-  removeEventListener: () => void;
+  attributes: Record<string, string>;
+  __eventListeners: Record<string, MockEventHandler[]>;
+  addEventListener: (event: string, handler: MockEventHandler) => void;
+  removeEventListener: (event: string, handler: MockEventHandler) => void;
+  dispatchEvent: (eventObj?: MockEvent) => boolean;
+  click: () => void;
   appendChild: (child: unknown) => unknown;
   removeChild: (child: unknown) => unknown;
+  insertBefore: (child: unknown) => unknown;
   setAttribute: (name: string, value: string) => void;
   removeAttribute: (name: string) => void;
+  getAttribute: (name: string) => string | null;
+  [key: string]: unknown;
 }
 
 const globalScope = globalThis as unknown as Record<string, unknown>;
@@ -51,43 +78,139 @@ globalScope.Element = MockElement;
 globalScope.HTMLElement = MockHTMLElement;
 globalScope.HTMLIFrameElement = MockHTMLIFrameElement;
 
+function createMockElement(tag: string): MockDomElement {
+  const attrs: Record<string, string> = {};
+  const children: unknown[] = [];
+  const eventListeners: Record<string, MockEventHandler[]> = {};
+  const el: MockDomElement = {
+    nodeType: 1,
+    nodeName: tag.toUpperCase(),
+    tagName: tag.toUpperCase(),
+    ownerDocument: null,
+    parentNode: null,
+    parentElement: null,
+    style: {},
+    childNodes: children,
+    attributes: attrs,
+    __eventListeners: eventListeners,
+    addEventListener: (event: string, handler: MockEventHandler) => {
+      if (!eventListeners[event]) eventListeners[event] = [];
+      eventListeners[event].push(handler);
+    },
+    removeEventListener: (event: string, handler: MockEventHandler) => {
+      if (eventListeners[event]) {
+        eventListeners[event] = eventListeners[event].filter((h) => h !== handler);
+      }
+    },
+    dispatchEvent: (eventObj?: MockEvent) => {
+      const ev: MockEvent = eventObj || { type: 'click' };
+      if (!ev.target) ev.target = el;
+      let curr: MockDomElement | null = el;
+      let stopped = false;
+      ev.stopPropagation = () => {
+        stopped = true;
+      };
+      while (curr && !stopped) {
+        ev.currentTarget = curr;
+        const handlers = curr.__eventListeners?.[ev.type] || [];
+        for (const h of handlers) {
+          h(ev);
+          if (stopped) break;
+        }
+        const inlineHandler = curr[`on${ev.type}`];
+        if (!stopped && typeof inlineHandler === 'function') {
+          (inlineHandler as MockEventHandler)(ev);
+        }
+        curr = curr.parentNode || curr.parentElement;
+      }
+      return true;
+    },
+    click: () => {
+      el.dispatchEvent({
+        type: 'click',
+        bubbles: true,
+        cancelable: true,
+      });
+    },
+    appendChild: (child: unknown) => {
+      if (child && typeof child === 'object') {
+        const elementChild = child as { parentNode?: unknown; parentElement?: unknown };
+        elementChild.parentNode = el;
+        elementChild.parentElement = el;
+      }
+      children.push(child);
+      return child;
+    },
+    removeChild: (child: unknown) => {
+      const idx = children.indexOf(child);
+      if (idx !== -1) children.splice(idx, 1);
+      if (child && typeof child === 'object') {
+        const elementChild = child as { parentNode?: unknown; parentElement?: unknown };
+        elementChild.parentNode = null;
+        elementChild.parentElement = null;
+      }
+      return child;
+    },
+    insertBefore: (child: unknown) => {
+      if (child && typeof child === 'object') {
+        const elementChild = child as { parentNode?: unknown; parentElement?: unknown };
+        elementChild.parentNode = el;
+        elementChild.parentElement = el;
+      }
+      children.push(child);
+      return child;
+    },
+    setAttribute: (name: string, value: string) => {
+      attrs[name] = String(value);
+    },
+    removeAttribute: (name: string) => {
+      delete attrs[name];
+    },
+    getAttribute: (name: string) => attrs[name] ?? null,
+  };
+  return el;
+}
+
+function findDescendantByTestId(node: unknown, testId: string): MockDomElement | null {
+  if (!node || typeof node !== 'object') return null;
+  const element = node as MockDomElement;
+  if (typeof element.getAttribute === 'function' && element.getAttribute('data-testid') === testId) {
+    return element;
+  }
+  if (Array.isArray(element.childNodes)) {
+    for (const child of element.childNodes) {
+      const found = findDescendantByTestId(child, testId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 const mockDoc = {
   nodeType: 9,
   nodeName: '#document',
   defaultView: globalThis,
   activeElement: null,
-  createElement: (tag: string): MockDomElement => ({
-    nodeType: 1,
-    nodeName: tag.toUpperCase(),
-    tagName: tag.toUpperCase(),
-    style: {},
-    childNodes: [],
-    appendChild: () => ({}),
-    removeChild: () => ({}),
-    setAttribute: () => {},
-    removeAttribute: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }),
+  createElement: (tag: string): MockDomElement => {
+    const el = createMockElement(tag);
+    el.ownerDocument = mockDoc;
+    return el;
+  },
+  createElementNS: (_ns: string, tag: string): MockDomElement => {
+    const el = createMockElement(tag);
+    el.ownerDocument = mockDoc;
+    return el;
+  },
   createTextNode: (text: string) => ({ nodeType: 3, nodeName: '#text', nodeValue: text }),
   addEventListener: () => {},
   removeEventListener: () => {},
 };
 
-const createMockContainer = (): MockDomElement => ({
-  nodeType: 1,
-  nodeName: 'DIV',
-  tagName: 'DIV',
-  ownerDocument: mockDoc,
-  style: {},
-  childNodes: [],
-  addEventListener: () => {},
-  removeEventListener: () => {},
-  appendChild: () => ({}),
-  removeChild: () => ({}),
-  setAttribute: () => {},
-  removeAttribute: () => {},
-});
+const createMockContainer = (): MockDomElement => {
+  const el = createMockElement('DIV');
+  el.ownerDocument = mockDoc;
+  return el;
+};
 
 globalScope.window = globalThis;
 globalScope.document = mockDoc;
@@ -258,7 +381,9 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
 
     return {
       root,
+      container,
       getNav: () => latestNav!,
+      findByTestId: (testId: string) => findDescendantByTestId(container, testId),
       unmount: () => {
         act(() => {
           root.unmount();
@@ -352,6 +477,79 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
 
       expect(nativeListeners['pushNotificationActionPerformed']?.length).toBe(1);
       expect(nativeListeners['pushNotificationReceived']?.length).toBe(1);
+
+      harness.unmount();
+    });
+
+    it('does not request permission, create channel, or attach listeners on startup when permission is denied', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'denied' });
+
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(PushNotifications.checkPermissions).toHaveBeenCalled();
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(PushNotifications.createChannel).not.toHaveBeenCalled();
+      expect(nativeListeners['pushNotificationActionPerformed']?.length ?? 0).toBe(0);
+      expect(nativeListeners['pushNotificationReceived']?.length ?? 0).toBe(0);
+
+      harness.unmount();
+    });
+
+    it('skips native channel creation and listeners cleanly on unsupported platform', async () => {
+      vi.mocked(Capacitor.isNativePlatform).mockReturnValue(false);
+      vi.mocked(PushNotifications.createChannel).mockClear();
+      vi.mocked(PushNotifications.checkPermissions).mockClear();
+
+      const harness = renderCoordinator();
+      try {
+        await act(async () => {
+          await Promise.resolve();
+        });
+
+        expect(PushNotifications.createChannel).not.toHaveBeenCalled();
+        expect(PushNotifications.checkPermissions).not.toHaveBeenCalled();
+        expect(nativeListeners['pushNotificationActionPerformed']?.length ?? 0).toBe(0);
+        expect(nativeListeners['pushNotificationReceived']?.length ?? 0).toBe(0);
+      } finally {
+        vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+        harness.unmount();
+      }
+    });
+
+    it('skips native push calls cleanly when PushNotifications plugin is unavailable on Android', async () => {
+      vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(false);
+      vi.mocked(PushNotifications.createChannel).mockClear();
+      vi.mocked(PushNotifications.checkPermissions).mockClear();
+
+      const harness = renderCoordinator();
+      try {
+        await act(async () => {
+          await Promise.resolve();
+        });
+
+        expect(PushNotifications.createChannel).not.toHaveBeenCalled();
+        expect(PushNotifications.checkPermissions).not.toHaveBeenCalled();
+        expect(nativeListeners['pushNotificationActionPerformed']?.length ?? 0).toBe(0);
+        expect(nativeListeners['pushNotificationReceived']?.length ?? 0).toBe(0);
+      } finally {
+        vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+        harness.unmount();
+      }
+    });
+
+    it('handles checkPermissions startup rejection cleanly without uncaught errors', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockRejectedValueOnce(new Error('Plugin not implemented'));
+
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(nativeListeners['pushNotificationActionPerformed']?.length ?? 0).toBe(0);
+      expect(nativeListeners['pushNotificationReceived']?.length ?? 0).toBe(0);
 
       harness.unmount();
     });
@@ -565,6 +763,209 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
     });
   });
 
+  describe('4B. Appointment Notification Action Routing (Stage 3E.2)', () => {
+    it('routes APPOINTMENT notification tap with ticketId to appointment detail view', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_1',
+            data: {
+              type: 'APPOINTMENT',
+              eventId: 'evt_clinic',
+              ticketId: 'appt_doc_101',
+              url: '/ticket/evt_clinic/appt_doc_101',
+            },
+          },
+        });
+      });
+
+      const nav = harness.getNav();
+      expect(nav.activeDetail).toEqual({
+        type: 'appointment',
+        eventId: 'evt_clinic',
+        ticketId: 'appt_doc_101',
+        originatingTab: 'explore',
+      });
+
+      harness.unmount();
+    });
+
+    it('falls back safely to My Activity when appointment notification contains arbitrary fields but lacks ticketId', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_2',
+            data: {
+              type: 'APPOINTMENT',
+              eventId: 'evt_career_fair',
+              appointmentId: 'appt_slot_202', // Arbitrary field without ticketId must not route
+            },
+          },
+        });
+      });
+
+      const nav = harness.getNav();
+      expect(nav.activeTab).toBe('activity');
+      expect(nav.activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+
+    it('falls back safely to My Activity when appointment notification is missing eventId', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_err_1',
+            data: {
+              type: 'APPOINTMENT',
+              ticketId: 'appt_missing_evt',
+            },
+          },
+        });
+      });
+
+      const nav = harness.getNav();
+      expect(nav.activeTab).toBe('activity');
+      expect(nav.activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+
+    it('falls back safely to My Activity when appointment notification is missing ticketId', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_err_2',
+            data: {
+              type: 'APPOINTMENT',
+              eventId: 'evt_health_center',
+            },
+          },
+        });
+      });
+
+      const nav = harness.getNav();
+      expect(nav.activeTab).toBe('activity');
+      expect(nav.activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+
+    it('buffers appointment action received during auth loading and navigates upon resolution', async () => {
+      mockAuthUser.loading = true;
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_deferred',
+            data: {
+              type: 'APPOINTMENT',
+              eventId: 'evt_consult',
+              ticketId: 'appt_c_303',
+            },
+          },
+        });
+      });
+
+      // Still loading auth: no navigation yet
+      expect(harness.getNav().activeDetail).toBeNull();
+
+      // Resolve auth
+      mockAuthUser.loading = false;
+      harness.rerender();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(harness.getNav().activeDetail).toEqual({
+        type: 'appointment',
+        eventId: 'evt_consult',
+        ticketId: 'appt_c_303',
+        originatingTab: 'explore',
+      });
+
+      harness.unmount();
+    });
+
+    it('suppresses duplicate appointment taps within 1500ms', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // First tap
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_dup',
+            data: {
+              type: 'APPOINTMENT',
+              eventId: 'evt_advisor',
+              ticketId: 'appt_adv_404',
+            },
+          },
+        });
+      });
+
+      expect(harness.getNav().activeDetail?.ticketId).toBe('appt_adv_404');
+
+      // User navigates back to explore
+      act(() => {
+        harness.getNav().selectTab('explore');
+      });
+      expect(harness.getNav().activeDetail).toBeNull();
+
+      // Immediate repeated tap within 1500ms should be debounced and ignored
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_appt_dup',
+            data: {
+              type: 'APPOINTMENT',
+              eventId: 'evt_advisor',
+              ticketId: 'appt_adv_404',
+            },
+          },
+        });
+      });
+
+      expect(harness.getNav().activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+  });
+
   describe('5. Malformed and Unsupported Notification Payloads', () => {
     it('falls back safely to My Activity when queue notification is missing ticketId', async () => {
       const harness = renderCoordinator();
@@ -669,7 +1070,7 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
     });
   });
 
-  describe('6. Foreground Receipt Never Triggers Navigation', () => {
+  describe('6. Foreground Notification Presentation & In-App Banner Lifecycle (Stage 3E.2)', () => {
     it('does not alter navigation when a notification arrives in foreground (pushNotificationReceived)', async () => {
       const onReceivedSpy = vi.fn();
       const harness = renderCoordinator({ onNotificationReceivedForTest: onReceivedSpy });
@@ -701,6 +1102,369 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       const currentNav = harness.getNav();
       expect(currentNav.activeTab).toBe('explore');
       expect(currentNav.activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+
+    it('displays in-app banner upon foreground push receipt with validated title and body', async () => {
+      const onShownSpy = vi.fn();
+      const harness = renderCoordinator({ onBannerShownForTest: onShownSpy });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_fg_show',
+          title: 'Queue Alert',
+          body: 'You are now 1 person ahead in line.',
+          data: {
+            type: 'NEXT',
+            eventId: 'evt_campus',
+            ticketId: 'tkt_101',
+          },
+        });
+      });
+
+      expect(onShownSpy).toHaveBeenCalledTimes(1);
+      const bannerData: ForegroundBannerState = onShownSpy.mock.calls[0][0];
+      expect(bannerData.title).toBe('Queue Alert');
+      expect(bannerData.body).toBe('You are now 1 person ahead in line.');
+      expect(bannerData.type).toBe('NEXT');
+
+      const bannerEl = harness.findByTestId('foreground-notification-banner');
+      expect(bannerEl).not.toBeNull();
+
+      harness.unmount();
+    });
+
+    it('applies human-friendly fallback title and body when raw notification fields are missing', async () => {
+      // Unit assertion on pure fallback resolvers
+      expect(resolveBannerTitle(undefined, { type: 'CALLED' })).toBe("It's Your Turn!");
+      expect(resolveBannerTitle('', { type: 'NEXT' })).toBe("You're Up Next!");
+      expect(resolveBannerTitle('   ', { type: 'CLOSER' })).toBe('Queue Update');
+      expect(resolveBannerTitle(undefined, { type: 'ANNOUNCEMENT' })).toBe('Announcement');
+      expect(resolveBannerTitle(undefined, { type: 'APPOINTMENT' })).toBe('Appointment Update');
+      expect(resolveBannerTitle(undefined, { type: 'OTHER' })).toBe('QueueFlow Notification');
+
+      expect(resolveBannerBody(undefined)).toBe('You have a new update in QueueFlow.');
+      expect(resolveBannerBody('   ')).toBe('You have a new update in QueueFlow.');
+      expect(resolveBannerBody('Custom Body Message')).toBe('Custom Body Message');
+
+      // Integration in component
+      const onShownSpy = vi.fn();
+      const harness = renderCoordinator({ onBannerShownForTest: onShownSpy });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_fg_fallbacks',
+          // title and body intentionally omitted
+          data: {
+            type: 'CALLED',
+            eventId: 'evt_quick',
+            ticketId: 'tkt_quick_1',
+          },
+        });
+      });
+
+      expect(onShownSpy).toHaveBeenCalledTimes(1);
+      const bannerData = onShownSpy.mock.calls[0][0];
+      expect(bannerData.title).toBe("It's Your Turn!");
+      expect(bannerData.body).toBe('You have a new update in QueueFlow.');
+
+      harness.unmount();
+    });
+
+    it('dismisses banner immediately when dismiss button is clicked without navigating', async () => {
+      const onDismissedSpy = vi.fn();
+      const harness = renderCoordinator({ onBannerDismissedForTest: onDismissedSpy });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_dismiss_me',
+          title: 'Alert to Dismiss',
+          body: 'Dismiss body',
+          data: { type: 'CLOSER' },
+        });
+      });
+
+      expect(harness.findByTestId('foreground-notification-banner')).not.toBeNull();
+
+      // Click dismiss button
+      const dismissBtn = harness.findByTestId('dismiss-foreground-banner');
+      expect(dismissBtn).not.toBeNull();
+
+      act(() => {
+        dismissBtn?.click();
+      });
+
+      expect(onDismissedSpy).toHaveBeenCalledTimes(1);
+      expect(harness.findByTestId('foreground-notification-banner')).toBeNull();
+
+      // Navigation state remains untouched
+      expect(harness.getNav().activeTab).toBe('explore');
+      expect(harness.getNav().activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+
+    it('automatically dismisses banner after configured timeout interval', async () => {
+      vi.useFakeTimers();
+      const onDismissedSpy = vi.fn();
+      const harness = renderCoordinator({
+        bannerAutoDismissMs: 3000,
+        onBannerDismissedForTest: onDismissedSpy,
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_auto_dismiss',
+          title: 'Timed Notification',
+          body: 'Will disappear in 3s',
+          data: { type: 'NEXT' },
+        });
+      });
+
+      expect(harness.findByTestId('foreground-notification-banner')).not.toBeNull();
+
+      // Fast-forward 2500ms: still visible
+      act(() => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(onDismissedSpy).not.toHaveBeenCalled();
+      expect(harness.findByTestId('foreground-notification-banner')).not.toBeNull();
+
+      // Fast-forward remaining 501ms: dismissed
+      act(() => {
+        vi.advanceTimersByTime(501);
+      });
+      expect(onDismissedSpy).toHaveBeenCalledTimes(1);
+      expect(harness.findByTestId('foreground-notification-banner')).toBeNull();
+
+      harness.unmount();
+      vi.useRealTimers();
+    });
+
+    it('replaces active banner and resets auto-dismiss timer when repeated notifications arrive', async () => {
+      vi.useFakeTimers();
+      const onShownSpy = vi.fn();
+      const onDismissedSpy = vi.fn();
+      const harness = renderCoordinator({
+        bannerAutoDismissMs: 4000,
+        onBannerShownForTest: onShownSpy,
+        onBannerDismissedForTest: onDismissedSpy,
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // First notification
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_seq_1',
+          title: 'First Alert',
+          body: 'Message 1',
+          data: { type: 'CLOSER' },
+        });
+      });
+
+      expect(onShownSpy).toHaveBeenCalledTimes(1);
+      expect(onShownSpy.mock.calls[0][0].title).toBe('First Alert');
+
+      // Advance 2500ms
+      act(() => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(onDismissedSpy).not.toHaveBeenCalled();
+
+      // Second notification arrives before first timer finishes
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_seq_2',
+          title: 'Second Replacement Alert',
+          body: 'Message 2',
+          data: { type: 'CALLED' },
+        });
+      });
+
+      expect(onShownSpy).toHaveBeenCalledTimes(2);
+      expect(onShownSpy.mock.calls[1][0].title).toBe('Second Replacement Alert');
+
+      // Advance 2500ms (5000ms total, would have expired first banner, but second banner timer is 4000ms)
+      act(() => {
+        vi.advanceTimersByTime(2500);
+      });
+      expect(onDismissedSpy).not.toHaveBeenCalled();
+
+      // Advance remaining 1501ms: second banner dismisses
+      act(() => {
+        vi.advanceTimersByTime(1501);
+      });
+      expect(onDismissedSpy).toHaveBeenCalledTimes(1);
+      expect(harness.findByTestId('foreground-notification-banner')).toBeNull();
+
+      harness.unmount();
+      vi.useRealTimers();
+    });
+
+    it('cleans up auto-dismiss timer on coordinator unmount', async () => {
+      vi.useFakeTimers();
+      const onDismissedSpy = vi.fn();
+      const harness = renderCoordinator({
+        bannerAutoDismissMs: 5000,
+        onBannerDismissedForTest: onDismissedSpy,
+      });
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_unmount_timer',
+          title: 'Unmount test',
+          body: 'Message',
+          data: { type: 'NEXT' },
+        });
+      });
+
+      expect(harness.findByTestId('foreground-notification-banner')).not.toBeNull();
+
+      // Unmount before timer finishes
+      harness.unmount();
+
+      // Advance timers after unmount: should execute cleanly without error or memory leak
+      act(() => {
+        vi.advanceTimersByTime(6000);
+      });
+
+      expect(onDismissedSpy).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('tapping foreground banner navigates to valid ticket detail and dismisses banner', async () => {
+      const onDismissedSpy = vi.fn();
+      const harness = renderCoordinator({ onBannerDismissedForTest: onDismissedSpy });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_fg_tap_ticket',
+          title: 'Your Turn is Now!',
+          body: 'Please step up to counter 4',
+          data: {
+            type: 'CALLED',
+            eventId: 'evt_metro',
+            ticketId: 'tkt_metro_42',
+            url: '/ticket/evt_metro/tkt_metro_42',
+          },
+        });
+      });
+
+      const actionBtn = harness.findByTestId('foreground-banner-action-button');
+      expect(actionBtn).not.toBeNull();
+
+      act(() => {
+        actionBtn?.click();
+      });
+
+      expect(onDismissedSpy).toHaveBeenCalledTimes(1);
+      expect(harness.findByTestId('foreground-notification-banner')).toBeNull();
+
+      const nav = harness.getNav();
+      expect(nav.activeDetail).toEqual({
+        type: 'ticket',
+        eventId: 'evt_metro',
+        ticketId: 'tkt_metro_42',
+        originatingTab: 'explore',
+      });
+
+      harness.unmount();
+    });
+
+    it('tapping foreground banner for appointment routes to appointment detail and dismisses banner', async () => {
+      const onDismissedSpy = vi.fn();
+      const harness = renderCoordinator({ onBannerDismissedForTest: onDismissedSpy });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_fg_tap_appt',
+          title: 'Appointment Reminder',
+          body: 'Your appointment is starting soon',
+          data: {
+            type: 'APPOINTMENT',
+            eventId: 'evt_wellness',
+            ticketId: 'appt_dent_99',
+          },
+        });
+      });
+
+      const actionBtn = harness.findByTestId('foreground-banner-action-button');
+      expect(actionBtn).not.toBeNull();
+
+      act(() => {
+        actionBtn?.click();
+      });
+
+      expect(onDismissedSpy).toHaveBeenCalledTimes(1);
+      expect(harness.findByTestId('foreground-notification-banner')).toBeNull();
+
+      const nav = harness.getNav();
+      expect(nav.activeDetail).toEqual({
+        type: 'appointment',
+        eventId: 'evt_wellness',
+        ticketId: 'appt_dent_99',
+        originatingTab: 'explore',
+      });
+
+      harness.unmount();
+    });
+
+    it('tapping foreground banner with missing parameters falls back safely to activity tab', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_fg_tap_malformed',
+          title: 'Incomplete Alert',
+          body: 'Missing IDs',
+          data: {
+            type: 'CALLED',
+            eventId: 'evt_only',
+            // ticketId missing
+          },
+        });
+      });
+
+      const actionBtn = harness.findByTestId('foreground-banner-action-button');
+      expect(actionBtn).not.toBeNull();
+
+      act(() => {
+        actionBtn?.click();
+      });
+
+      const nav = harness.getNav();
+      expect(nav.activeTab).toBe('activity');
+      expect(nav.activeDetail).toBeNull();
 
       harness.unmount();
     });

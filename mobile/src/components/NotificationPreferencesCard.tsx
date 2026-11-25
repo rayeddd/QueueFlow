@@ -20,8 +20,11 @@ import {
 } from '../hooks/useNotificationPreferences';
 import {
   isNativeAndroid,
+  isPushPluginAvailable,
   checkPushPermissionStatus,
   getRegisteredTokenHash,
+  subscribeToPushState,
+  QUEUEFLOW_NOTIFICATION_CHANNEL_ID,
 } from '../lib/notifications';
 import { useAuth } from '../context/AuthContext';
 
@@ -76,12 +79,15 @@ export const NotificationPreferencesCard: React.FC<NotificationPreferencesCardPr
     useNotificationPreferences();
 
   const isAndroid = isNativeAndroid();
+  const pluginAvailable = typeof isPushPluginAvailable === 'function' ? isPushPluginAvailable() : isAndroid;
 
   const [deviceRegistered, setDeviceRegistered] = useState<boolean>(() => {
-    return Boolean(getRegisteredTokenHash());
+    return Boolean(isAndroid && pluginAvailable && getRegisteredTokenHash());
   });
   const [permissionStatus, setPermissionStatus] = useState<string>(() => {
-    return !isAndroid ? 'unsupported' : 'checking';
+    if (!isAndroid) return 'unsupported';
+    if (!pluginAvailable) return 'plugin-unavailable';
+    return 'checking';
   });
   const [showChannelHelp, setShowChannelHelp] = useState<boolean>(initialShowChannelHelp);
   const [successToast, setSuccessToast] = useState<string | null>(null);
@@ -108,17 +114,34 @@ export const NotificationPreferencesCard: React.FC<NotificationPreferencesCardPr
     }
   }, [error, isUpdating]);
 
-  // Check device registration and permission status
+  // Check device registration, permission status, and subscribe to live push state changes
   useEffect(() => {
     let mounted = true;
-    checkPushPermissionStatus().then((perm) => {
-      if (!mounted) return;
-      setPermissionStatus(perm);
-      const hash = getRegisteredTokenHash();
-      setDeviceRegistered(Boolean(hash && perm === 'granted'));
-    });
+    const unsubscribe =
+      typeof subscribeToPushState === 'function'
+        ? subscribeToPushState((snapshot) => {
+            if (!mounted) return;
+            setPermissionStatus(snapshot.permission);
+            setDeviceRegistered(snapshot.isRegistered);
+          })
+        : () => {};
+
+    checkPushPermissionStatus()
+      .then((perm) => {
+        if (!mounted) return;
+        setPermissionStatus(perm);
+        const hash = getRegisteredTokenHash();
+        setDeviceRegistered(Boolean(hash && perm === 'granted'));
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setPermissionStatus('error');
+        setDeviceRegistered(false);
+      });
+
     return () => {
       mounted = false;
+      unsubscribe();
     };
   }, []);
 
@@ -195,15 +218,19 @@ export const NotificationPreferencesCard: React.FC<NotificationPreferencesCardPr
             <div className="font-semibold text-amber-300">
               {permissionStatus === 'denied'
                 ? 'Notifications blocked by system settings'
-                : !isAndroid
+                : !isAndroid || permissionStatus === 'unsupported'
                 ? 'Web Preview: Push notifications inactive'
+                : permissionStatus === 'plugin-unavailable' || !pluginAvailable
+                ? 'Push notifications unavailable'
                 : 'Device delivery currently inactive'}
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
               {permissionStatus === 'denied'
                 ? 'Notification permission is denied for this app. Category preferences below are saved to your account, but you must enable notifications in Android Settings to receive them.'
-                : !isAndroid
+                : !isAndroid || permissionStatus === 'unsupported'
                 ? 'Push notification delivery requires the native Android app. Your preferences below are saved to your account and will apply automatically on your Android device.'
+                : permissionStatus === 'plugin-unavailable' || !pluginAvailable
+                ? 'The native Android push notification plugin is not active in this installation. Category preferences below are saved to your account, while Explore and My Activity continue to work.'
                 : 'Your preferences below are saved remotely to your QueueFlow account. To receive notifications on this device, make sure notification permissions and device registration are enabled above.'}
             </p>
           </div>
@@ -386,7 +413,7 @@ export const NotificationPreferencesCard: React.FC<NotificationPreferencesCardPr
               </ol>
             </div>
             <p className="text-[10px] text-slate-500 font-mono">
-              System Channel: queueflow_alerts (High Importance)
+              System Channel: {QUEUEFLOW_NOTIFICATION_CHANNEL_ID} (High Importance)
             </p>
           </div>
         )}

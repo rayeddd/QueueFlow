@@ -21,17 +21,63 @@ interface TicketDetailScreenProps {
   originatingTab: string;
 }
 
+/**
+ * Formats ticket loading/subscription errors into safe, user-facing copy
+ * without exposing raw Firebase, Firestore, network, or account details.
+ */
+export function formatTicketUnavailableError(rawError?: string | null): string {
+  if (!rawError) {
+    return 'This ticket could not be found or you do not have permission to view it.';
+  }
+
+  const lower = rawError.toLowerCase();
+
+  if (lower.includes('not found')) {
+    return 'This ticket could not be found. It may have been removed or is no longer available.';
+  }
+
+  if (
+    lower.includes('not authorized') ||
+    lower.includes('permission') ||
+    lower.includes('forbidden') ||
+    lower.includes('unauthorized')
+  ) {
+    return 'You do not have permission to view this ticket.';
+  }
+
+  if (
+    lower.includes('network') ||
+    lower.includes('connection') ||
+    lower.includes('offline') ||
+    lower.includes('failed to fetch')
+  ) {
+    return 'Unable to load ticket details due to a network connection issue. Please check your connection and try again.';
+  }
+
+  return 'This ticket could not be found or you do not have permission to view it.';
+}
+
 export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
   eventId,
   ticketId,
   originatingTab,
 }) => {
-  const { goBack } = useNavigation();
-  const { ticket, session, peopleAhead, loading: liveLoading, isLive, refreshWaitPosition } = useLiveTicket(
-    eventId,
-    ticketId
-  );
-  const { activeTickets, historyTickets, refresh: refreshMyTickets } = useMyTickets();
+  const { goBack, selectTab } = useNavigation();
+  const {
+    ticket,
+    session,
+    peopleAhead,
+    loading: liveLoading,
+    error: liveError,
+    isLive,
+    refreshWaitPosition,
+  } = useLiveTicket(eventId, ticketId);
+  const {
+    activeTickets,
+    historyTickets,
+    loading: ticketsLoading,
+    refresh: refreshMyTickets,
+  } = useMyTickets();
 
   // Find static metadata (eventTitle, host, location, etc.) from cached activity lists
   const matchedTicket =
@@ -44,17 +90,20 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isCancelled, setIsCancelled] = useState(false);
 
-  // Derived state
+  const hasData = Boolean(ticket || matchedTicket);
+  const isLoading = !liveError && (liveLoading || ticketsLoading) && !hasData;
+
+  // Never assume WAITING when ticket data is unavailable or status is absent
   const effectiveStatus = isCancelled
     ? 'CANCELLED'
-    : ticket?.status || matchedTicket?.status || 'WAITING';
+    : ticket?.status || matchedTicket?.status || 'UNKNOWN';
 
   const effectiveToken =
     ticket?.queueData?.displayToken ||
     matchedTicket?.displayToken ||
     (ticket?.queueData?.tokenSequence ? `#${ticket.queueData.tokenSequence}` : null) ||
     (matchedTicket?.tokenSequence ? `#${matchedTicket.tokenSequence}` : null) ||
-    '#...';
+    '—';
 
   const eventTitle = matchedTicket?.eventTitle || 'Queue Ticket';
   const eventCategory = matchedTicket?.eventCategory || 'Walk-in Queue';
@@ -85,37 +134,139 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
     }
   };
 
-  return (
-    <div className="space-y-5 animate-in fade-in duration-200">
-      {/* Top Navigation Bar with Back Button */}
-      <div className="flex items-center justify-between -mx-1">
-        <div className="flex items-center space-x-3 min-w-0">
-          <button
-            type="button"
-            onClick={goBack}
-            aria-label="Go back"
-            className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors min-h-[48px] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5 text-indigo-400" />
-            <span className="text-xs font-semibold">Back</span>
-          </button>
+  const renderHeader = (title: string, showLiveBadge = false) => (
+    <div className="flex items-center justify-between -mx-1">
+      <div className="flex items-center space-x-3 min-w-0">
+        <button
+          type="button"
+          onClick={goBack}
+          aria-label="Go back"
+          className="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:bg-slate-800 transition-colors min-h-[48px] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shrink-0"
+        >
+          <ArrowLeft className="w-5 h-5 text-indigo-400" />
+          <span className="text-xs font-semibold">Back</span>
+        </button>
 
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-white truncate">{eventTitle}</h2>
-            <span className="text-[11px] text-slate-400">
-              From {originatingTab === 'activity' ? 'My Activity' : originatingTab}
-            </span>
+        <div className="min-w-0">
+          <h2 className="text-base font-bold text-white truncate">{title}</h2>
+          <span className="text-[11px] text-slate-400">
+            From {originatingTab === 'activity' ? 'My Activity' : originatingTab}
+          </span>
+        </div>
+      </div>
+
+      {/* Live Sync Status Indicator */}
+      {showLiveBadge && (
+        <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-medium shrink-0">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span>Live Sync</span>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderRouteLedger = (locationLabel?: string) => (
+    <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2 font-mono text-xs">
+      {locationLabel && (
+        <div className="flex justify-between items-center text-slate-400">
+          <span className="text-slate-500 font-sans flex items-center space-x-1">
+            <MapPin className="w-3.5 h-3.5 text-slate-500" />
+            <span>Location:</span>
+          </span>
+          <span className="text-slate-300 font-sans truncate max-w-[200px]">{locationLabel}</span>
+        </div>
+      )}
+      <div className="flex justify-between items-center text-slate-400">
+        <span className="text-slate-500">Ticket ID:</span>
+        <span
+          className="text-cyan-400 font-semibold truncate max-w-[200px]"
+          data-testid="ticket-id-display"
+        >
+          {ticketId}
+        </span>
+      </div>
+      <div className="flex justify-between items-center text-slate-400">
+        <span className="text-slate-500">Event ID:</span>
+        <span
+          className="text-indigo-400 font-semibold truncate max-w-[200px]"
+          data-testid="event-id-display"
+        >
+          {eventId}
+        </span>
+      </div>
+      <div className="flex justify-between items-center text-slate-400">
+        <span className="text-slate-500">Originating Tab:</span>
+        <span className="text-slate-300 capitalize">{originatingTab}</span>
+      </div>
+    </div>
+  );
+
+  if (isLoading) {
+    return (
+      <div className="space-y-5 animate-in fade-in duration-200">
+        {renderHeader('Ticket Details')}
+
+        <div
+          className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 animate-pulse space-y-4"
+          data-testid="ticket-loading"
+          aria-busy="true"
+        >
+          <div className="flex justify-between items-center">
+            <div className="h-5 w-24 bg-slate-800 rounded" />
+            <div className="h-6 w-20 bg-slate-800 rounded-full" />
+          </div>
+          <div className="py-4 space-y-2 text-center">
+            <div className="h-4 w-20 bg-slate-800 rounded mx-auto" />
+            <div className="h-10 w-32 bg-slate-800 rounded mx-auto" />
+            <div className="h-4 w-28 bg-slate-800 rounded mx-auto" />
+          </div>
+          <div className="h-16 bg-slate-950/60 rounded-xl" />
+        </div>
+
+        {renderRouteLedger()}
+      </div>
+    );
+  }
+
+  if (liveError || !hasData) {
+    return (
+      <div className="space-y-5 animate-in fade-in duration-200">
+        {renderHeader('Ticket Details')}
+
+        <div
+          className="p-6 rounded-2xl bg-slate-900 border border-slate-800 text-center space-y-4"
+          data-testid="ticket-unavailable"
+          role="alert"
+        >
+          <div className="w-12 h-12 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-white">Ticket Unavailable</h3>
+            <p className="text-xs text-slate-400 max-w-xs mx-auto leading-relaxed">
+              {formatTicketUnavailableError(liveError)}
+            </p>
+          </div>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => selectTab('activity')}
+              className="w-full flex items-center justify-center px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold transition-colors min-h-[48px] focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <span>Return to My Activity</span>
+            </button>
           </div>
         </div>
 
-        {/* Live Sync Status Indicator */}
-        {isLive && !isTerminal && (
-          <div className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[11px] font-medium shrink-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Live Sync</span>
-          </div>
-        )}
+        {renderRouteLedger()}
       </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Top Navigation Bar with Back Button */}
+      {renderHeader(eventTitle, isLive && !isTerminal)}
 
       {/* Session Alerts (e.g. Host Paused Queue) */}
       {session?.status === 'PAUSED' && !isTerminal && (
@@ -276,39 +427,7 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
         )}
 
         {/* Route Parameter Verification Ledger & Location */}
-        <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2 font-mono text-xs">
-          {locationName && (
-            <div className="flex justify-between items-center text-slate-400">
-              <span className="text-slate-500 font-sans flex items-center space-x-1">
-                <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                <span>Location:</span>
-              </span>
-              <span className="text-slate-300 font-sans truncate max-w-[200px]">{locationName}</span>
-            </div>
-          )}
-          <div className="flex justify-between items-center text-slate-400">
-            <span className="text-slate-500">Ticket ID:</span>
-            <span
-              className="text-cyan-400 font-semibold truncate max-w-[200px]"
-              data-testid="ticket-id-display"
-            >
-              {ticketId}
-            </span>
-          </div>
-          <div className="flex justify-between items-center text-slate-400">
-            <span className="text-slate-500">Event ID:</span>
-            <span
-              className="text-indigo-400 font-semibold truncate max-w-[200px]"
-              data-testid="event-id-display"
-            >
-              {eventId}
-            </span>
-          </div>
-          <div className="flex justify-between items-center text-slate-400">
-            <span className="text-slate-500">Originating Tab:</span>
-            <span className="text-slate-300 capitalize">{originatingTab}</span>
-          </div>
-        </div>
+        {renderRouteLedger(locationName)}
 
         {/* Cancellation Action Button: Only visible when status is strictly WAITING */}
         {isWaiting && !isCancelled && (

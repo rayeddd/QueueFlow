@@ -11,7 +11,7 @@ import {
 import { trpc } from './api';
 import { getMobileFirebaseClient } from './firebase';
 
-export const QUEUEFLOW_NOTIFICATION_CHANNEL_ID = 'queueflow_alerts';
+export const QUEUEFLOW_NOTIFICATION_CHANNEL_ID = 'queueflow_alerts_v2';
 
 // Permission grant event listeners for coordinating root listener lifecycle
 type PushPermissionGrantedListener = () => void;
@@ -51,7 +51,7 @@ export interface PushNotificationPayloadData {
   eventId?: string;
   ticketId?: string;
   announcementId?: string;
-  type?: 'CALLED' | 'NEXT' | 'CLOSER' | 'ANNOUNCEMENT' | string;
+  type?: 'CALLED' | 'NEXT' | 'CLOSER' | 'ANNOUNCEMENT' | 'APPOINTMENT' | string;
   url?: string;
 }
 
@@ -72,15 +72,128 @@ export interface PushRegistrationStatus {
   error?: string;
 }
 
-// In-memory token reference for unregistering; never persisted to localStorage
+export type PushPermissionReadout =
+  | PermissionStatus['receive']
+  | 'unsupported'
+  | 'plugin-unavailable'
+  | 'auth-required'
+  | 'error';
+
+export interface PushRuntimeSnapshot {
+  isAndroid: boolean;
+  isPluginAvailable: boolean;
+  permission: PushPermissionReadout | 'checking';
+  isRegistered: boolean;
+  tokenHash: string | null;
+}
+
+type PushStateListener = (snapshot: PushRuntimeSnapshot) => void;
+const pushStateListeners = new Set<PushStateListener>();
+
+// In-memory token & permission state for UI synchronization; never persisted to localStorage
 let currentDeviceToken: string | null = null;
 let currentTokenHash: string | null = null;
+let currentPermissionState: PushPermissionReadout | 'checking' = 'checking';
 let listenersAttached = false;
 let registrationHandle: PluginListenerHandle | null = null;
 let registrationErrorHandle: PluginListenerHandle | null = null;
 let registrationListenersActive = false;
 let currentOperationId = 0;
 let activeRegistrationPromise: Promise<PushRegistrationStatus> | null = null;
+
+function isPluginMissingError(rawError: unknown): boolean {
+  const msg = rawError instanceof Error ? rawError.message : typeof rawError === 'string' ? rawError : '';
+  const lower = msg.trim().toLowerCase();
+  return lower.includes('not implemented') || lower.includes('plugin is not available');
+}
+
+/**
+ * Sanitizes push/native plugin error messages so internal tokens, stack traces, or paths are never exposed in UI.
+ */
+export function sanitizePushErrorMessage(rawError: unknown, fallback = 'Push notification operation failed.'): string {
+  const msg = rawError instanceof Error ? rawError.message : typeof rawError === 'string' ? rawError : '';
+  const trimmed = msg.trim();
+  if (!trimmed) return fallback;
+
+  if (isPluginMissingError(trimmed)) {
+    return 'Push notification plugin is unavailable on this device build.';
+  }
+  if (trimmed.length > 220 || /\bat\s+\S+\s+\(/.test(trimmed) || trimmed.includes('\n')) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+/**
+ * Checks whether the current runtime environment is native Android.
+ */
+export function isNativeAndroid(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+/**
+ * Checks whether native Android is active AND the Capacitor PushNotifications plugin is available.
+ */
+export function isPushPluginAvailable(): boolean {
+  if (!isNativeAndroid()) {
+    return false;
+  }
+  if (typeof Capacitor.isPluginAvailable !== 'function') {
+    return true;
+  }
+  try {
+    return Capacitor.isPluginAvailable('PushNotifications');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns the latest synchronized runtime push capability, permission, and registration snapshot.
+ */
+export function getPushRuntimeSnapshot(): PushRuntimeSnapshot {
+  const android = isNativeAndroid();
+  const pluginAvailable = isPushPluginAvailable();
+  const permission: PushPermissionReadout | 'checking' = !android
+    ? 'unsupported'
+    : !pluginAvailable
+    ? 'plugin-unavailable'
+    : currentPermissionState === 'unsupported' || currentPermissionState === 'plugin-unavailable'
+    ? 'checking'
+    : currentPermissionState;
+
+  return {
+    isAndroid: android,
+    isPluginAvailable: pluginAvailable,
+    permission,
+    isRegistered: Boolean(android && pluginAvailable && permission === 'granted' && currentTokenHash),
+    tokenHash: currentTokenHash,
+  };
+}
+
+function emitPushState(nextPermission?: PushPermissionReadout | 'checking'): void {
+  if (nextPermission !== undefined) {
+    currentPermissionState = nextPermission;
+  }
+  const snapshot = getPushRuntimeSnapshot();
+  for (const listener of pushStateListeners) {
+    try {
+      listener(snapshot);
+    } catch (err) {
+      console.warn('[QueueFlow Push] Error in push state listener:', err);
+    }
+  }
+}
+
+/**
+ * Subscribes to live push permission and registration state updates (used to synchronize Profile cards).
+ */
+export function subscribeToPushState(listener: PushStateListener): () => void {
+  pushStateListeners.add(listener);
+  return () => {
+    pushStateListeners.delete(listener);
+  };
+}
 
 /**
  * Retrieves the currently active Firebase Auth UID from the mobile SDK instance.
@@ -96,18 +209,11 @@ export function getActiveAuthUid(): string | null {
 }
 
 /**
- * Checks whether the current runtime environment is native Android.
- */
-export function isNativeAndroid(): boolean {
-  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
-}
-
-/**
  * Ensures the dedicated QueueFlow high-importance notification channel is registered on Android.
  * Required for Android 8.0+ (API 26+) heads-up and background delivery.
  */
 export async function setupAndroidNotificationChannel(): Promise<boolean> {
-  if (!isNativeAndroid()) {
+  if (!isPushPluginAvailable()) {
     return false;
   }
 
@@ -118,7 +224,7 @@ export async function setupAndroidNotificationChannel(): Promise<boolean> {
       description: 'Real-time queue proximity alerts and host announcements',
       importance: 4, // High importance (makes sound and displays as heads-up notification)
       visibility: 1, // Public visibility on lockscreen
-      sound: 'default',
+      // Omitting custom sound allows Android to use its default notification sound URI
       vibration: true,
       lights: true,
     };
@@ -134,17 +240,27 @@ export async function setupAndroidNotificationChannel(): Promise<boolean> {
 /**
  * Checks the current push notification permission status without prompting the user.
  */
-export async function checkPushPermissionStatus(): Promise<PermissionStatus['receive'] | 'unsupported'> {
+export async function checkPushPermissionStatus(): Promise<PushPermissionReadout> {
   if (!isNativeAndroid()) {
+    emitPushState('unsupported');
     return 'unsupported';
+  }
+
+  if (!isPushPluginAvailable()) {
+    emitPushState('plugin-unavailable');
+    return 'plugin-unavailable';
   }
 
   try {
     const status = await PushNotifications.checkPermissions();
+    emitPushState(status.receive);
     return status.receive;
   } catch (err) {
     console.warn('[QueueFlow Push] checkPermissions failed:', err);
-    return 'unsupported';
+    const nextState: PushPermissionReadout =
+      !isPushPluginAvailable() || isPluginMissingError(err) ? 'plugin-unavailable' : 'error';
+    emitPushState(nextState);
+    return nextState;
   }
 }
 
@@ -193,7 +309,7 @@ export function parseNotificationData(
 export async function addPushNotificationActionListener(
   callback: (action: ParsedNotificationAction) => void
 ): Promise<PluginListenerHandle | null> {
-  if (!isNativeAndroid()) return null;
+  if (!isPushPluginAvailable()) return null;
 
   try {
     return await PushNotifications.addListener(
@@ -223,7 +339,7 @@ export async function addPushNotificationActionListener(
 export async function addPushNotificationReceivedListener(
   callback: (notification: PushNotificationSchema) => void
 ): Promise<PluginListenerHandle | null> {
-  if (!isNativeAndroid()) return null;
+  if (!isPushPluginAvailable()) return null;
 
   try {
     return await PushNotifications.addListener(
@@ -298,7 +414,7 @@ export function cancelPushRegistration(): void {
 export async function attachRegistrationListeners(
   options: RegisterPushOptions = {}
 ): Promise<void> {
-  if (!isNativeAndroid() || registrationListenersActive) return;
+  if (!isPushPluginAvailable() || registrationListenersActive) return;
 
   try {
     registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
@@ -346,6 +462,7 @@ export async function attachRegistrationListeners(
 
         currentDeviceToken = token.value;
         currentTokenHash = res.tokenHash;
+        emitPushState('granted');
 
         activePending?.onTokenRegistered?.(res.tokenHash);
         options.onTokenRegistered?.(res.tokenHash);
@@ -362,8 +479,9 @@ export async function attachRegistrationListeners(
           });
         }
       } catch (regErr: unknown) {
-        const msg = regErr instanceof Error ? regErr.message : 'Backend device registration failed';
+        const msg = sanitizePushErrorMessage(regErr, 'Backend device registration failed');
         console.error('[QueueFlow Push] Backend registration failed:', msg);
+        emitPushState('granted');
         activePending?.onError?.(msg);
         options.onError?.(msg);
 
@@ -382,12 +500,14 @@ export async function attachRegistrationListeners(
     });
 
     registrationErrorHandle = await PushNotifications.addListener('registrationError', (error: RegistrationError) => {
-      console.error('[QueueFlow Push] Native FCM registration failed:', error.error);
+      const msg = sanitizePushErrorMessage(error?.error, 'Native FCM registration failed.');
+      console.error('[QueueFlow Push] Native FCM registration failed:', msg);
+      emitPushState('granted');
       const activePending = pendingRegistration;
       const opId = activePending?.opId;
 
-      activePending?.onError?.(error.error);
-      options.onError?.(error.error);
+      activePending?.onError?.(msg);
+      options.onError?.(msg);
 
       if (activePending && activePending.opId === opId) {
         if (activePending.timer) clearTimeout(activePending.timer);
@@ -397,7 +517,7 @@ export async function attachRegistrationListeners(
           permission: 'granted',
           channelCreated: activePending.channelCreated,
           isRegistered: false,
-          error: error.error || 'Native FCM registration failed.',
+          error: msg,
         });
       }
     });
@@ -416,7 +536,7 @@ export async function attachRegistrationListeners(
 export async function attachPushListeners(
   options: RegisterPushOptions = {}
 ): Promise<void> {
-  if (!isNativeAndroid() || listenersAttached) return;
+  if (!isPushPluginAvailable() || listenersAttached) return;
 
   await attachRegistrationListeners(options);
 
@@ -450,7 +570,7 @@ export async function attachPushListeners(
 export async function initPushIfGranted(
   options: RegisterPushOptions = {}
 ): Promise<boolean> {
-  if (!isNativeAndroid()) return false;
+  if (!isPushPluginAvailable()) return false;
   const perm = await checkPushPermissionStatus();
   if (perm !== 'granted') return false;
 
@@ -474,12 +594,24 @@ export function requestAndRegisterPushNotifications(
   options: RegisterPushOptions = {}
 ): Promise<PushRegistrationStatus> {
   if (!isNativeAndroid()) {
+    emitPushState('unsupported');
     return Promise.resolve({
       isSupported: false,
       permission: 'unsupported',
       channelCreated: false,
       isRegistered: false,
       error: 'Push notifications are only available in the native Android application.',
+    });
+  }
+
+  if (!isPushPluginAvailable()) {
+    emitPushState('plugin-unavailable');
+    return Promise.resolve({
+      isSupported: false,
+      permission: 'plugin-unavailable',
+      channelCreated: false,
+      isRegistered: false,
+      error: 'Push notification plugin is unavailable on this device build.',
     });
   }
 
@@ -496,9 +628,10 @@ export function requestAndRegisterPushNotifications(
       const activeUid = getActiveAuthUid();
       const expectedUid = options.expectedUid || activeUid;
       if (!expectedUid || (activeUid && activeUid !== expectedUid)) {
+        emitPushState('auth-required');
         return {
           isSupported: true,
-          permission: 'unsupported',
+          permission: 'auth-required',
           channelCreated: false,
           isRegistered: false,
           error: 'User must be authenticated before registering for push notifications.',
@@ -510,6 +643,7 @@ export function requestAndRegisterPushNotifications(
       if (permStatus.receive !== 'granted') {
         permStatus = await PushNotifications.requestPermissions();
       }
+      emitPushState(permStatus.receive);
 
       if (permStatus.receive !== 'granted') {
         return {
@@ -540,6 +674,7 @@ export function requestAndRegisterPushNotifications(
             if (pendingRegistration && pendingRegistration.opId === opId) {
               pendingRegistration = null;
               const err = 'Push notification registration timed out waiting for FCM token.';
+              emitPushState('granted');
               options.onError?.(err);
               resolve({
                 isSupported: true,
@@ -568,11 +703,14 @@ export function requestAndRegisterPushNotifications(
           if (pendingRegistration && pendingRegistration.opId === opId) {
             if (pendingRegistration.timer) clearTimeout(pendingRegistration.timer);
             pendingRegistration = null;
-            const errorMsg = err instanceof Error ? err.message : 'Push notification initialization failed';
+            const pluginMissing = !isPushPluginAvailable() || isPluginMissingError(err);
+            const nextPerm: PushPermissionReadout = pluginMissing ? 'plugin-unavailable' : 'error';
+            const errorMsg = sanitizePushErrorMessage(err, 'Push notification initialization failed');
+            emitPushState(nextPerm);
             options.onError?.(errorMsg);
             resolve({
-              isSupported: true,
-              permission: 'error',
+              isSupported: !pluginMissing,
+              permission: nextPerm,
               channelCreated,
               isRegistered: false,
               error: errorMsg,
@@ -581,11 +719,14 @@ export function requestAndRegisterPushNotifications(
         });
       });
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Push notification initialization failed';
+      const pluginMissing = !isPushPluginAvailable() || isPluginMissingError(err);
+      const nextPerm: PushPermissionReadout = pluginMissing ? 'plugin-unavailable' : 'error';
+      const errorMsg = sanitizePushErrorMessage(err, 'Push notification initialization failed');
+      emitPushState(nextPerm);
       options.onError?.(errorMsg);
       return {
-        isSupported: true,
-        permission: 'error',
+        isSupported: !pluginMissing,
+        permission: nextPerm,
         channelCreated: false,
         isRegistered: false,
         error: errorMsg,
@@ -611,6 +752,7 @@ export async function unregisterPushNotifications(
   options: { expectedUid?: string } = {}
 ): Promise<{ success: boolean; error?: string }> {
   if (!isNativeAndroid()) {
+    emitPushState('unsupported');
     return { success: true };
   }
 
@@ -631,7 +773,7 @@ export async function unregisterPushNotifications(
           expectedUid: expectedUid || undefined,
         });
       } catch (backendErr: unknown) {
-        const msg = backendErr instanceof Error ? backendErr.message : 'Backend unregistration failed';
+        const msg = sanitizePushErrorMessage(backendErr, 'Backend unregistration failed');
         console.warn('[QueueFlow Push] Backend unregister error:', msg);
         // CRITICAL: Do NOT clear local token reference on backend failure so retry remains possible
         return {
@@ -663,17 +805,20 @@ export async function unregisterPushNotifications(
     currentDeviceToken = null;
     currentTokenHash = null;
 
-    try {
-      await PushNotifications.unregister();
-    } catch {
-      // Unregister native may not be supported on all versions
+    if (isPushPluginAvailable()) {
+      try {
+        await PushNotifications.unregister();
+      } catch {
+        // Unregister native may not be supported on all versions
+      }
     }
 
+    emitPushState(isPushPluginAvailable() ? undefined : 'plugin-unavailable');
     return { success: true };
   } catch (err: unknown) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Failed to unregister push notifications',
+      error: sanitizePushErrorMessage(err, 'Failed to unregister push notifications'),
     };
   }
 }
@@ -703,5 +848,7 @@ export function resetPushRegistrationState(): void {
   registrationErrorHandle = null;
   currentDeviceToken = null;
   currentTokenHash = null;
+  currentPermissionState = 'checking';
+  pushStateListeners.clear();
 }
 

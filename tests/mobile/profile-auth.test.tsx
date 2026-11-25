@@ -32,13 +32,26 @@ vi.mock('@capacitor/app', () => ({
 // Mock Notifications Library
 vi.mock('../../mobile/src/lib/notifications', () => ({
   isNativeAndroid: vi.fn().mockReturnValue(true),
+  isPushPluginAvailable: vi.fn().mockReturnValue(true),
   checkPushPermissionStatus: vi.fn().mockResolvedValue('granted'),
   getRegisteredTokenHash: vi.fn().mockReturnValue('mock-token-hash-xyz'),
   setupAndroidNotificationChannel: vi.fn().mockResolvedValue(true),
   requestAndRegisterPushNotifications: vi.fn(),
   unregisterPushNotifications: vi.fn().mockResolvedValue({ success: true }),
+  cancelPushRegistration: vi.fn(),
   initPushIfGranted: vi.fn().mockResolvedValue(true),
-  QUEUEFLOW_NOTIFICATION_CHANNEL_ID: 'queueflow_alerts',
+  subscribeToPushState: vi.fn(() => () => {}),
+  getPushRuntimeSnapshot: vi.fn(() => ({
+    isAndroid: true,
+    isPluginAvailable: true,
+    permission: 'granted',
+    isRegistered: true,
+    tokenHash: 'mock-token-hash-xyz',
+  })),
+  sanitizePushErrorMessage: vi.fn((err: unknown, fallback = 'Push notification operation failed.') =>
+    err instanceof Error && err.message ? err.message : fallback
+  ),
+  QUEUEFLOW_NOTIFICATION_CHANNEL_ID: 'queueflow_alerts_v2',
 }));
 
 // Mock Firebase Auth SDK functions

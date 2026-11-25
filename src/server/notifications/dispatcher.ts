@@ -10,6 +10,8 @@ export interface PushNotificationPayload {
 
 export type NotificationCategory = "queueProximity" | "announcements" | "appointmentReminders";
 
+export const ANDROID_NOTIFICATION_CHANNEL_ID = "queueflow_alerts_v2";
+
 export interface DispatchResult {
   sentCount: number;
   failureCount: number;
@@ -94,7 +96,7 @@ export async function sendPushNotificationToUsers(
           data: payload.data,
           android: {
             notification: {
-              channelId: "queueflow_alerts",
+              channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
               sound: "default",
             },
             priority: "high",
