@@ -31,6 +31,14 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "attendee.userId", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "tickets",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "attendee.userId", "order": "ASCENDING" },
         { "fieldPath": "sessionId", "order": "ASCENDING" },
         { "fieldPath": "status", "order": "ASCENDING" }
       ]

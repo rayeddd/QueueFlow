@@ -129,6 +129,28 @@ export default function EventDetailsClient() {
     fetchEvent();
   }, [eventId]);
 
+  useEffect(() => {
+    if (loading || !event) return;
+
+    let rafId: number | null = null;
+    const scrollToRatingsHash = () => {
+      if (window.location.hash !== "#ratings") return;
+      const target = document.getElementById("ratings");
+      if (!target) return;
+      rafId = window.requestAnimationFrame(() => {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    };
+
+    scrollToRatingsHash();
+    window.addEventListener("hashchange", scrollToRatingsHash);
+
+    return () => {
+      window.removeEventListener("hashchange", scrollToRatingsHash);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [loading, event]);
+
   return (
     <div className="min-h-screen bg-[#0B0A1A] text-slate-100 flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
       <div className="fixed inset-0 pointer-events-none overflow-hidden">
