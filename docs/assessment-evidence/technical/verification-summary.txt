@@ -1,0 +1,45 @@
+QueueFlow — Automated Static & Test Verification Summary
+Generated: 2026-11-14T17:34+06:00
+Repository: /home/rayed/Desktop/QueueFlow
+Branch: main
+Git HEAD: f9eb9bf7e5d5b1ece46dd7caed65c31fdb071800
+
+1. TypeScript Checks
+--------------------
+Command: npx tsc --noEmit
+Result: Exit 0 (PASS)
+
+Command: cd mobile && npm run typecheck
+Result: Exit 0 (PASS)
+
+2. ESLint Check
+---------------
+Command: npm run lint
+Result: Exit 0 (0 errors, 1 pre-existing warning: tests/e2e/smoke.mjs line 38 unused var 'e')
+
+3. Consolidated Vitest Run (Read-Only / Mocked Unit & Integration Harness)
+--------------------------------------------------------------------------
+Command: npx vitest run tests/api tests/client tests/server tests/mobile
+Result: Test Files 63 passed (63) | Tests 1234 passed (1234) | Failed: 0 | Skipped: 0
+Duration: 22.83s
+
+Breakdown by directory:
+- tests/api:     3 files,   36 tests (mocked REST routes / CORS)
+- tests/client: 30 files,  483 tests (jsdom React component & helper tests)
+- tests/mobile: 12 files,  318 tests (jsdom Capacitor/mobile screen & push tests)
+- tests/server: 18 files,  397 tests (mocked Firestore/Firebase Admin tRPC & notification tests)
+
+Excluded on purpose (mutating/live E2E):
+- tests/e2e/smoke.mjs (not executed due to read-only assessment constraint)
+
+Scope Note:
+All 1,234 Vitest tests run against in-memory/fake Firestore, mocked Firebase Auth,
+and mocked Capacitor/Maps/FCM modules; they verify logic, authorization guards,
+schemas, reducers, and UI rendering, NOT live production external services.
+
+4. Runtime Availability Check (Final Capture Session)
+-----------------------------------------------------
+- Web Dev Server: Next.js 16.4.5 (Turbopack) running on port 3000
+  * http://localhost:3000 hydrated and loaded live Firestore/Maps data cleanly.
+  * http://127.0.0.1:3000 blocked /__nextjs_font and HMR WebSocket with 403 origin error in dev mode.
+- Android Emulator: `adb devices -l` returned empty (`List of devices attached`); no emulator running during this capture pass (AVDs installed: Medium_Phone_API_37.0, Pixel_10_Pro).
