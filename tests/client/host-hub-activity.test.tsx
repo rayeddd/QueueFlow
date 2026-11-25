@@ -132,6 +132,41 @@ describe("Host Hub Navigation & Unified My Activity", () => {
 
       expect(events[1].id).toBe("evt-clinic");
       expect(events[1].title).toBe("Flu Shot Clinic");
+      // Legacy events without ratingMetrics normalize safely to { average: 0, count: 0 }
+      expect(events[0].ratingMetrics).toEqual({ average: 0, count: 0 });
+      expect((events[0].ratingMetrics as unknown as Record<string, unknown>).totalScore).toBeUndefined();
+    });
+
+    it("returns normalized ratingMetrics on hosted events and omits totalScore", async () => {
+      db.seed("events/evt-rated", {
+        hostUserId: "host-user-1",
+        title: "Rated Workshop",
+        category: "EDUCATION",
+        status: "ACTIVE",
+        ratingMetrics: {
+          average: 4.75,
+          count: 4,
+          totalScore: 19,
+        },
+        createdAt: { toDate: () => new Date("2026-10-22T10:00:00Z") },
+      });
+      db.seed("events/evt-legacy", {
+        hostUserId: "host-user-1",
+        title: "Legacy Event",
+        category: "OTHER",
+        status: "ACTIVE",
+        createdAt: { toDate: () => new Date("2026-10-21T10:00:00Z") },
+      });
+
+      const caller = createCaller("host-user-1");
+      const events = await caller.events.listHosted();
+
+      expect(events).toHaveLength(2);
+      expect(events[0].id).toBe("evt-rated");
+      expect(events[0].ratingMetrics).toEqual({ average: 4.75, count: 4 });
+      expect((events[0].ratingMetrics as unknown as Record<string, unknown>).totalScore).toBeUndefined();
+      expect(events[1].id).toBe("evt-legacy");
+      expect(events[1].ratingMetrics).toEqual({ average: 0, count: 0 });
     });
 
     it("enforces strict authorization isolation between different hosts", async () => {

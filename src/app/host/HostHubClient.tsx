@@ -15,6 +15,7 @@ import {
   Sparkles,
   ArrowRight,
   Pencil,
+  Star,
 } from "lucide-react";
 import { trpc } from "@/lib/trpc/client";
 import { RouteGuard } from "@/components/auth/RouteGuard";
@@ -30,6 +31,7 @@ export interface HostedEvent {
   location: { placeName?: string; address?: string; lat?: number; lng?: number };
   supportedModes: string[];
   defaultQueueConfig: { tokenPrefix?: string; defaultServiceTimeMins?: number };
+  ratingMetrics?: { average: number; count: number };
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -295,6 +297,38 @@ export function HostHubContent({ initialEvents }: HostHubClientProps) {
                       <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                       <span className="truncate">{event.location?.placeName || "Location not specified"}</span>
                     </div>
+
+                    {(() => {
+                      const ratingCount = Math.max(0, Number(event.ratingMetrics?.count) || 0);
+                      const ratingAverage = ratingCount > 0 ? Math.max(0, Number(event.ratingMetrics?.average) || 0) : 0;
+                      return (
+                        <div
+                          data-testid={`hosted-event-rating-${event.id}`}
+                          className="flex items-center gap-1.5 text-xs mt-0.5"
+                        >
+                          <Star
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              ratingCount > 0
+                                ? "fill-amber-400 text-amber-400"
+                                : "text-slate-500"
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {ratingCount > 0 ? (
+                            <>
+                              <span className="font-semibold text-white">
+                                {ratingAverage.toFixed(1)}
+                              </span>
+                              <span className="text-slate-400">
+                                ({ratingCount} {ratingCount === 1 ? "rating" : "ratings"})
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-slate-500">No ratings yet</span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Card Actions */}

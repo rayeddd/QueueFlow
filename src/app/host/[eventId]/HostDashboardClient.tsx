@@ -40,6 +40,7 @@ import {
 } from "@/lib/appointments/schedule";
 import type { IntakeResponseSnapshot } from "@/lib/events/intake";
 import { HostAnnouncementComposer } from "@/components/host/HostAnnouncementComposer";
+import { HostFeedbackSection } from "@/components/host/HostFeedbackSection";
 
 type ApptFilterStatus = "ALL" | "BOOKED" | "CHECKED_IN" | "COMPLETED" | "NO_SHOW" | "CANCELLED" | "RESCHEDULED";
 
@@ -1026,6 +1027,16 @@ export function HostDashboardContent({
           <div className="mt-8">
             <HostAnnouncementComposer eventId={eventId} />
           </div>
+
+          {/* Attendee Feedback Summary & Reviews (Stage B) */}
+          <div className="mt-8">
+            <HostFeedbackSection
+              eventId={eventId}
+              isAuthorized={isHost}
+              initialAverage={typeof eventData?.ratingMetrics?.average === "number" ? eventData.ratingMetrics.average : 0}
+              initialCount={typeof eventData?.ratingMetrics?.count === "number" ? eventData.ratingMetrics.count : 0}
+            />
+          </div>
         </div>
       </div>
     );
@@ -1505,56 +1516,88 @@ export function HostDashboardContent({
 
             {/* Host Announcement Composer (Phase 9.2 / REQ-03) */}
             <HostAnnouncementComposer eventId={eventId} />
+
+            {/* Attendee Feedback Summary & Reviews (Stage B) */}
+            <div className="mt-8">
+              <HostFeedbackSection
+                eventId={eventId}
+                isAuthorized={isHost}
+                initialAverage={typeof eventData?.ratingMetrics?.average === "number" ? eventData.ratingMetrics.average : 0}
+                initialCount={typeof eventData?.ratingMetrics?.count === "number" ? eventData.ratingMetrics.count : 0}
+              />
+            </div>
           </div>
         </div>
       </div>
 
       {/* End Session Confirmation Modal */}
-      {showEndSessionModal && (
-        <div
-          data-testid="end-session-modal"
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
-        >
-          <div className="bg-[#131127] border border-white/10 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4">
-              <Square className="w-6 h-6" />
-            </div>
-            <h3 className="text-xl font-bold text-white mb-2">End Queue Session?</h3>
-            <p className="text-sm text-slate-400 mb-4 leading-relaxed">
-              Ending today&apos;s session is irreversible. Once ended, no further attendees can join and no further tickets can be called today.
-            </p>
-            {waitingTickets.length > 0 && (
-              <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300 text-xs mb-6">
-                <strong>Notice:</strong> There {waitingTickets.length === 1 ? "is" : "are"} still{" "}
-                <span className="font-semibold underline">{waitingTickets.length}</span> attendee
-                {waitingTickets.length === 1 ? "" : "s"} waiting in the queue.
+      <AnimatePresence>
+        {showEndSessionModal && (
+          <motion.div
+            key="end-session-backdrop"
+            data-testid="end-session-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="End Queue Session Confirmation"
+            variants={modalBackdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={() => sessionActionLoading === null && setShowEndSessionModal(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && sessionActionLoading === null) {
+                setShowEndSessionModal(false);
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+          >
+            <motion.div
+              key="end-session-panel"
+              variants={modalPanelVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#131127] border border-white/10 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative"
+            >
+              <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4">
+                <Square className="w-6 h-6" />
               </div>
-            )}
-            <div className="flex items-center gap-3 justify-end">
-              <button
-                type="button"
-                data-testid="cancel-end-session-button"
-                onClick={() => setShowEndSessionModal(false)}
-                disabled={sessionActionLoading !== null}
-                className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-white/5 transition-all"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                data-testid="confirm-end-session-button"
-                onClick={handleEndSession}
-                disabled={sessionActionLoading !== null}
-                className="min-h-[44px] px-5 py-2 rounded-xl text-sm font-bold bg-rose-500 hover:bg-rose-600 text-white shadow-lg shadow-rose-500/25 active:scale-95 disabled:opacity-50 transition-all flex items-center gap-2"
-              >
-                {sessionActionLoading === "end" ? "Ending..." : "End Session"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+              <h3 className="text-xl font-bold text-white mb-2">End Queue Session?</h3>
+              <p className="text-sm text-slate-400 mb-4 leading-relaxed">
+                Ending today&apos;s session is irreversible. Once ended, no further attendees can join and no further tickets can be called today.
+              </p>
+              {waitingTickets.length > 0 && (
+                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-300 text-xs mb-6">
+                  <strong>Notice:</strong> There {waitingTickets.length === 1 ? "is" : "are"} still{" "}
+                  <span className="font-semibold underline">{waitingTickets.length}</span> attendee
+                  {waitingTickets.length === 1 ? "" : "s"} waiting in the queue.
+                </div>
+              )}
+              <div className="flex items-center gap-3 justify-end">
+                <button
+                  type="button"
+                  data-testid="cancel-end-session-button"
+                  onClick={() => setShowEndSessionModal(false)}
+                  disabled={sessionActionLoading !== null}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-800 border border-white/5 transition-all"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="confirm-end-session-button"
+                  onClick={handleEndSession}
+                  disabled={sessionActionLoading !== null}
+                  className="min-h-[44px] px-5 py-2 rounded-xl text-sm font-bold bg-rose-500 hover:bg-rose-600 text-white shadow-lg shadow-rose-500/25 active:scale-95 disabled:opacity-50 transition-all flex items-center gap-2"
+                >
+                  {sessionActionLoading === "end" ? "Ending..." : "End Session"}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

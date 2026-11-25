@@ -3,6 +3,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   EventRatingSection,
+  getNextStarOnKey,
+  mergePaginatedReviews,
   type ReviewItem,
   type UserRatingData,
 } from "@/components/events/EventRatingSection";
@@ -340,6 +342,183 @@ describe("EventRatingSection Component (Phase 9.3 / REQ-07)", () => {
       const html = renderToStaticMarkup(<EventCard event={eventWithoutRatings} />);
 
       expect(html).not.toContain("data-testid=\"event-card-rating-evt-card-test\"");
+    });
+  });
+
+  /* -------------------------------------------------------------------------- */
+  /* 4. Pagination, Star-Only UX, Summary Error & Accessibility                 */
+  /* -------------------------------------------------------------------------- */
+  describe("Pagination, Star-Only UX, Summary Errors & Accessibility", () => {
+    it("renders Load More Reviews button only when initialNextCursor is present", () => {
+      const sampleReviews: ReviewItem[] = [
+        {
+          id: "rev_1",
+          score: 5,
+          comment: "Page 1 review",
+          createdAt: "2026-11-05T12:00:00.000Z",
+        },
+      ];
+
+      const withMoreHtml = renderToStaticMarkup(
+        <EventRatingSection
+          eventId="event-123"
+          initialAverage={5}
+          initialCount={2}
+          initialReviews={sampleReviews}
+          initialNextCursor="opaque-cursor-token"
+        />
+      );
+      expect(withMoreHtml).toContain("data-testid=\"load-more-reviews-button\"");
+      expect(withMoreHtml).toContain("Load More Reviews");
+
+      const noMoreHtml = renderToStaticMarkup(
+        <EventRatingSection
+          eventId="event-123"
+          initialAverage={5}
+          initialCount={1}
+          initialReviews={sampleReviews}
+          initialNextCursor={null}
+        />
+      );
+      expect(noMoreHtml).not.toContain("data-testid=\"load-more-reviews-button\"");
+    });
+
+    it("displays non-disruptive summary error notice without breaking reviews or aggregates", () => {
+      const html = renderToStaticMarkup(
+        <EventRatingSection
+          eventId="event-123"
+          initialAverage={4.6}
+          initialCount={5}
+          initialReviews={[
+            {
+              id: "rev_a",
+              score: 5,
+              comment: "Great event!",
+              createdAt: "2026-11-05T12:00:00.000Z",
+            },
+          ]}
+          initialSummaryError="Unable to load rating eligibility right now. Please refresh to try again."
+        />
+      );
+
+      expect(html).toContain("data-testid=\"ratings-summary-error\"");
+      expect(html).toContain("Unable to load rating eligibility right now.");
+      expect(html).toContain("4.6");
+      expect(html).toContain("Great event!");
+    });
+
+    it("handles star-only ratings without empty comment boxes and distinguishes total vs written counts", () => {
+      const starOnlyHtml = renderToStaticMarkup(
+        <EventRatingSection
+          eventId="event-123"
+          initialAverage={4.5}
+          initialCount={2}
+          initialReviews={[
+            {
+              id: "rev_star_1",
+              score: 5,
+              comment: null,
+              createdAt: "2026-11-05T12:00:00.000Z",
+            },
+            {
+              id: "rev_star_2",
+              score: 4,
+              comment: "   ",
+              createdAt: "2026-11-05T11:00:00.000Z",
+            },
+          ]}
+        />
+      );
+
+      expect(starOnlyHtml).toContain("2 total ratings • 0 written");
+      expect(starOnlyHtml).toContain("No written feedback yet.");
+      expect(starOnlyHtml).toContain("data-testid=\"star-only-label\"");
+      expect(starOnlyHtml).toContain("Star rating only");
+      expect(starOnlyHtml).not.toContain("data-testid=\"review-comment-text\"");
+
+      const mixedHtml = renderToStaticMarkup(
+        <EventRatingSection
+          eventId="event-123"
+          initialAverage={4.5}
+          initialCount={2}
+          initialReviews={[
+            {
+              id: "rev_written",
+              score: 5,
+              comment: "Very organized!",
+              createdAt: "2026-11-05T12:00:00.000Z",
+            },
+            {
+              id: "rev_star_only",
+              score: 4,
+              comment: null,
+              createdAt: "2026-11-05T11:00:00.000Z",
+            },
+          ]}
+        />
+      );
+
+      expect(mixedHtml).toContain("2 total ratings • 1 written");
+      expect(mixedHtml).not.toContain("No written feedback yet.");
+      expect(mixedHtml).toContain("Very organized!");
+    });
+
+    it("renders article semantics inside review feed and keyboard-accessible star radio buttons", () => {
+      mockAuthValue = {
+        ...mockAuthValue,
+        user: { uid: "eligible-user" } as unknown as FirebaseUser,
+        isAuthenticated: true,
+        isAnonymous: false,
+        loading: false,
+      };
+
+      const html = renderToStaticMarkup(
+        <EventRatingSection
+          eventId="event-123"
+          initialCanRate={true}
+          initialUserRating={null}
+          initialReviews={[
+            {
+              id: "rev_article",
+              score: 5,
+              comment: "Semantic article item",
+              createdAt: "2026-11-05T12:00:00.000Z",
+            },
+          ]}
+        />
+      );
+
+      expect(html).toContain("<article");
+      expect(html).toContain("role=\"article\"");
+      expect(html).toContain("role=\"radiogroup\"");
+      expect(html).toContain("role=\"radio\"");
+      expect(html).not.toContain("tabindex=\"-1\"");
+    });
+
+    it("computes ArrowLeft and ArrowRight star navigation and deduplicates paginated reviews", () => {
+      expect(getNextStarOnKey("ArrowRight", 1)).toBe(2);
+      expect(getNextStarOnKey("ArrowRight", 5)).toBe(1);
+      expect(getNextStarOnKey("ArrowDown", 3)).toBe(4);
+      expect(getNextStarOnKey("ArrowLeft", 1)).toBe(5);
+      expect(getNextStarOnKey("ArrowLeft", 4)).toBe(3);
+      expect(getNextStarOnKey("ArrowUp", 2)).toBe(1);
+      expect(getNextStarOnKey("Enter", 3)).toBeNull();
+
+      const page1: ReviewItem[] = [
+        { id: "rev_1", score: 5, comment: "A", createdAt: "2026-11-05T12:00:00.000Z" },
+        { id: "rev_2", score: 4, comment: "B", createdAt: "2026-11-05T11:00:00.000Z" },
+      ];
+      const page2WithDup: ReviewItem[] = [
+        { id: "rev_2", score: 4, comment: "B", createdAt: "2026-11-05T11:00:00.000Z" },
+        { id: "rev_3", score: 3, comment: "C", createdAt: "2026-11-05T10:00:00.000Z" },
+      ];
+
+      expect(mergePaginatedReviews(page1, []).map((r) => r.id)).toEqual(["rev_1", "rev_2"]);
+      expect(mergePaginatedReviews(page1, page2WithDup).map((r) => r.id)).toEqual([
+        "rev_1",
+        "rev_2",
+        "rev_3",
+      ]);
     });
   });
 });

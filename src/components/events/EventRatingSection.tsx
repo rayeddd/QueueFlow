@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useId } from "react";
+import React, { useEffect, useState, useId, useRef } from "react";
 import Link from "next/link";
 import { doc, onSnapshot } from "firebase/firestore";
 import {
@@ -39,6 +39,34 @@ export interface EventRatingSectionProps {
   initialCanRate?: boolean;
   initialUserRating?: UserRatingData | null;
   initialReviews?: ReviewItem[];
+  initialNextCursor?: string | null;
+  initialSummaryError?: string | null;
+}
+
+/**
+ * Computes next 1–5 star rating for WAI-ARIA radio group arrow key navigation.
+ */
+export function getNextStarOnKey(key: string, currentStar: number): number | null {
+  if (key === "ArrowRight" || key === "ArrowDown") {
+    return currentStar >= 5 ? 1 : currentStar + 1;
+  }
+  if (key === "ArrowLeft" || key === "ArrowUp") {
+    return currentStar <= 1 ? 5 : currentStar - 1;
+  }
+  return null;
+}
+
+/**
+ * Appends incoming paginated reviews while deduplicating by opaque review ID.
+ */
+export function mergePaginatedReviews(
+  existing: ReviewItem[],
+  incoming: ReviewItem[]
+): ReviewItem[] {
+  if (incoming.length === 0) return existing;
+  const seen = new Set(existing.map((item) => item.id));
+  const uniqueIncoming = incoming.filter((item) => !seen.has(item.id));
+  return [...existing, ...uniqueIncoming];
 }
 
 export function EventRatingSection({
@@ -49,9 +77,12 @@ export function EventRatingSection({
   initialCanRate,
   initialUserRating,
   initialReviews,
+  initialNextCursor = null,
+  initialSummaryError = null,
 }: EventRatingSectionProps) {
   const { user, loading: authLoading } = useAuth();
   const feedbackInputId = useId();
+  const starButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Metrics state (updated via Firestore onSnapshot or tRPC fallback)
   const [average, setAverage] = useState(initialAverage);
@@ -59,8 +90,11 @@ export function EventRatingSection({
 
   // User eligibility & active rating state
   const [loadingSummary, setLoadingSummary] = useState(
-    initialCanRate !== undefined || initialUserRating !== undefined ? false : true
+    initialCanRate !== undefined || initialUserRating !== undefined || initialSummaryError !== null
+      ? false
+      : true
   );
+  const [summaryError, setSummaryError] = useState<string | null>(initialSummaryError);
   const [canRate, setCanRate] = useState(initialCanRate ?? false);
   const [userRating, setUserRating] = useState<UserRatingData | null>(
     initialUserRating ?? null
@@ -75,9 +109,12 @@ export function EventRatingSection({
   const [error, setError] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
-  // Public reviews state
+  // Public reviews pagination state
   const [reviews, setReviews] = useState<ReviewItem[]>(initialReviews ?? []);
+  const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [loadingReviews, setLoadingReviews] = useState(initialReviews === undefined);
+  const [loadingMoreReviews, setLoadingMoreReviews] = useState(false);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
 
   // 1. Subscribe to real-time Firestore event document for live aggregate metric updates
   useEffect(() => {
@@ -122,7 +159,7 @@ export function EventRatingSection({
 
     async function fetchSummary() {
       setLoadingSummary(true);
-      setError(null);
+      setSummaryError(null);
       try {
         const summary = await trpc.ratings.getSummary.query({ eventId });
         if (cancelled) return;
@@ -138,6 +175,9 @@ export function EventRatingSection({
         }
       } catch (err) {
         console.warn("Failed to fetch rating summary:", err);
+        if (!cancelled) {
+          setSummaryError("Unable to load rating eligibility right now. Please refresh to try again.");
+        }
       } finally {
         if (!cancelled) setLoadingSummary(false);
       }
@@ -150,7 +190,7 @@ export function EventRatingSection({
     };
   }, [eventId, user?.uid]);
 
-  // 3. Fetch public feedback reviews
+  // 3. Fetch public feedback reviews (initial page)
   useEffect(() => {
     if (!eventId) return;
 
@@ -158,12 +198,17 @@ export function EventRatingSection({
 
     async function fetchReviews() {
       setLoadingReviews(true);
+      setReviewsError(null);
       try {
         const res = await trpc.ratings.listReviews.query({ eventId, limit: 10 });
         if (cancelled) return;
         setReviews(res.reviews);
+        setNextCursor(res.nextCursor ?? null);
       } catch (err) {
         console.warn("Failed to fetch reviews list:", err);
+        if (!cancelled) {
+          setReviewsError("Unable to load attendee reviews right now.");
+        }
       } finally {
         if (!cancelled) setLoadingReviews(false);
       }
@@ -175,6 +220,33 @@ export function EventRatingSection({
       cancelled = true;
     };
   }, [eventId]);
+
+  const handleLoadMoreReviews = async () => {
+    if (!nextCursor || loadingMoreReviews) return;
+
+    setLoadingMoreReviews(true);
+    setReviewsError(null);
+    try {
+      const res = await trpc.ratings.listReviews.query({
+        eventId,
+        limit: 10,
+        cursor: nextCursor,
+      });
+
+      if (res.reviews.length === 0) {
+        setNextCursor(null);
+        return;
+      }
+
+      setReviews((prev) => mergePaginatedReviews(prev, res.reviews));
+      setNextCursor(res.nextCursor ?? null);
+    } catch (err) {
+      console.warn("Failed to load more reviews:", err);
+      setReviewsError("Could not load additional reviews. Please try again.");
+    } finally {
+      setLoadingMoreReviews(false);
+    }
+  };
 
   // 4. Handle rating submission or update
   const handleSubmitRating = async (e: React.FormEvent) => {
@@ -211,10 +283,11 @@ export function EventRatingSection({
           : "Thank you for rating this event!"
       );
 
-      // Refresh reviews list
+      // Refresh first page of reviews list
       try {
         const updated = await trpc.ratings.listReviews.query({ eventId, limit: 10 });
         setReviews(updated.reviews);
+        setNextCursor(updated.nextCursor ?? null);
       } catch {}
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to submit rating. Please try again.";
@@ -224,13 +297,29 @@ export function EventRatingSection({
     }
   };
 
+  const handleStarKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, currentStar: number) => {
+    if (submitting) return;
+
+    const nextStar = getNextStarOnKey(e.key, currentStar);
+    if (nextStar !== null) {
+      e.preventDefault();
+      setSelectedScore(nextStar);
+      setHoverScore(0);
+      starButtonRefs.current[nextStar - 1]?.focus();
+    }
+  };
+
   const activeDisplayScore = hoverScore || selectedScore;
   const charsRemaining = 500 - comment.length;
+  const writtenReviewsCount = reviews.filter(
+    (rev) => typeof rev.comment === "string" && rev.comment.trim().length > 0
+  ).length;
 
   return (
     <section
+      id="ratings"
       data-testid="event-ratings-section"
-      className="w-full flex flex-col gap-6 pt-6 border-t border-white/10"
+      className="w-full flex flex-col gap-6 pt-6 border-t border-white/10 scroll-mt-24"
       aria-label={eventTitle ? `Ratings and reviews for ${eventTitle}` : "Event Ratings and Reviews"}
     >
       {/* Header & Aggregate Summary */}
@@ -305,6 +394,17 @@ export function EventRatingSection({
       </div>
 
       {/* User Rating / Submission Area */}
+      {summaryError && (
+        <div
+          role="status"
+          data-testid="ratings-summary-error"
+          className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 text-amber-400" />
+          <span>{summaryError}</span>
+        </div>
+      )}
+
       {!(!authLoading && !user) && (loadingSummary || authLoading) ? (
         <div
           data-testid="ratings-loading-skeleton"
@@ -434,6 +534,9 @@ export function EventRatingSection({
                 return (
                   <button
                     key={starIdx}
+                    ref={(el) => {
+                      starButtonRefs.current[starIdx - 1] = el;
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={selectedScore === starIdx}
@@ -441,6 +544,7 @@ export function EventRatingSection({
                     data-testid={`star-button-${starIdx}`}
                     disabled={submitting}
                     onClick={() => setSelectedScore(starIdx)}
+                    onKeyDown={(e) => handleStarKeyDown(e, starIdx)}
                     onMouseEnter={() => setHoverScore(starIdx)}
                     onMouseLeave={() => setHoverScore(0)}
                     onFocus={() => setHoverScore(starIdx)}
@@ -570,82 +674,147 @@ export function EventRatingSection({
 
       {/* Public Reviews List */}
       <div className="flex flex-col gap-3 pt-2">
-        <h3 className="text-sm font-bold text-slate-300 flex items-center gap-2">
-          <MessageSquare className="w-4 h-4 text-slate-400" />
-          Recent Attendee Feedback
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-300 flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-slate-400" />
+            <span>Recent Attendee Feedback</span>
+          </h3>
+          {(count > 0 || reviews.length > 0) && (
+            <span
+              data-testid="ratings-vs-written-summary"
+              className="text-[11px] text-slate-400"
+            >
+              {count} total {count === 1 ? "rating" : "ratings"} &bull; {writtenReviewsCount} written
+            </span>
+          )}
+        </div>
 
         {loadingReviews ? (
           <div className="flex items-center gap-2 text-xs text-slate-500 py-3">
             <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
             <span>Loading attendee reviews...</span>
           </div>
-        ) : reviews.length === 0 ? (
-          <div
-            data-testid="no-reviews-fallback"
-            className="p-6 rounded-2xl border border-dashed border-white/10 bg-white/[0.01] text-center"
-          >
-            <p className="text-xs text-slate-400 font-medium">
-              No written feedback reviews yet.
-            </p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Be the first attendee with a completed ticket to rate this event!
-            </p>
-          </div>
         ) : (
-          <div
-            data-testid="reviews-list"
-            className="flex flex-col gap-2.5"
-            role="feed"
-            aria-label="Attendee feedback reviews"
-          >
-            {reviews.map((rev) => (
+          <>
+            {writtenReviewsCount === 0 && (
               <div
-                key={rev.id}
-                data-testid="review-card-item"
-                className="p-3.5 rounded-xl bg-[#131127]/60 border border-white/5 flex flex-col gap-2 text-xs"
+                data-testid={reviews.length === 0 ? "no-reviews-fallback" : "no-written-feedback-notice"}
+                className="p-5 rounded-2xl border border-dashed border-white/10 bg-white/[0.01] text-center"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div
-                      className="flex items-center gap-0.5"
-                      role="img"
-                      aria-label={`Rated ${rev.score} out of 5 stars`}
-                    >
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <Star
-                          key={s}
-                          className={`w-3.5 h-3.5 ${
-                            s <= rev.score
-                              ? "fill-amber-400 text-amber-400"
-                              : "text-slate-700 fill-slate-800"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <span className="text-slate-400 text-[11px] font-medium">
-                      Verified Attendee
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-500">
-                    {new Date(rev.createdAt).toLocaleDateString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </span>
-                </div>
-
-                {rev.comment && (
-                  <p
-                    data-testid="review-comment-text"
-                    className="text-slate-200 leading-relaxed whitespace-pre-wrap"
-                  >
-                    {rev.comment}
-                  </p>
-                )}
+                <p className="text-xs text-slate-400 font-medium">
+                  No written feedback yet.
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {count === 0 && reviews.length === 0
+                    ? "Be the first attendee with a completed ticket to rate this event!"
+                    : "Submitted ratings so far are star-only without written comments."}
+                </p>
               </div>
-            ))}
-          </div>
+            )}
+
+            {reviews.length > 0 && (
+              <div
+                data-testid="reviews-list"
+                className="flex flex-col gap-2.5"
+                role="feed"
+                aria-label="Attendee feedback reviews"
+              >
+                {reviews.map((rev) => {
+                  const trimmedComment =
+                    typeof rev.comment === "string" ? rev.comment.trim() : "";
+
+                  return (
+                    <article
+                      key={rev.id}
+                      role="article"
+                      data-testid="review-card-item"
+                      aria-label={`Attendee rating ${rev.score} out of 5 stars`}
+                      className="p-3.5 rounded-xl bg-[#131127]/60 border border-white/5 flex flex-col gap-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <div
+                            className="flex items-center gap-0.5"
+                            role="img"
+                            aria-label={`Rated ${rev.score} out of 5 stars`}
+                          >
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`w-3.5 h-3.5 ${
+                                  s <= rev.score
+                                    ? "fill-amber-400 text-amber-400"
+                                    : "text-slate-700 fill-slate-800"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-slate-400 text-[11px] font-medium">
+                            Verified Attendee
+                          </span>
+                          {!trimmedComment && (
+                            <span
+                              data-testid="star-only-label"
+                              className="text-[10px] text-slate-500 px-1.5 py-0.5 rounded bg-white/5"
+                            >
+                              Star rating only
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-slate-500 shrink-0">
+                          {new Date(rev.createdAt).toLocaleDateString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                          })}
+                        </span>
+                      </div>
+
+                      {trimmedComment ? (
+                        <p
+                          data-testid="review-comment-text"
+                          className="text-slate-200 leading-relaxed whitespace-pre-wrap"
+                        >
+                          {trimmedComment}
+                        </p>
+                      ) : null}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {reviewsError && (
+              <div
+                role="alert"
+                data-testid="reviews-error-banner"
+                className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs text-rose-300 flex items-center gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                <span>{reviewsError}</span>
+              </div>
+            )}
+
+            {nextCursor && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  data-testid="load-more-reviews-button"
+                  disabled={loadingMoreReviews}
+                  onClick={handleLoadMoreReviews}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-slate-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
+                >
+                  {loadingMoreReviews ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                      <span>Loading more...</span>
+                    </>
+                  ) : (
+                    <span>Load More Reviews</span>
+                  )}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>

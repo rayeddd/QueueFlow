@@ -25,6 +25,7 @@ import {
   Volume2,
   VolumeX,
   Sliders,
+  Star,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { QueueFlowLogo } from "@/components/brand/QueueFlowLogo";
@@ -799,6 +800,21 @@ export function TicketView({
             <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
               We&apos;ll update this screen automatically as the queue moves forward. You can keep this tab open or save the URL.
             </p>
+          )}
+
+          {/* Attendee Rating CTA (Strictly shown once service/appointment is COMPLETED) */}
+          {status === "COMPLETED" && (
+            <div className="w-full pt-2 flex justify-center">
+              <Link
+                href={`/events/${eventId}#ratings`}
+                data-testid="rate-your-visit-link"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 hover:text-amber-200 text-xs font-semibold transition-all flex items-center justify-center gap-2 shadow-sm active:scale-[0.98]"
+              >
+                <Star className="w-4 h-4 fill-amber-400 text-amber-400" aria-hidden="true" />
+                <span>Rate your visit</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           )}
 
           {/* Attendee Cancellation Action (Strictly allowed for Live Queue while WAITING) */}

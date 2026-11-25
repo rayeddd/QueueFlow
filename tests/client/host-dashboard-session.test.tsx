@@ -277,4 +277,46 @@ describe("Host Dashboard Queue Session Controls (Task 7.1)", () => {
 
     expect(inactiveHtml).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Call Next Ticket/);
   });
+
+  it("renders Attendee Feedback section in both LIVE_QUEUE and APPOINTMENT host views and hides it when unauthorized", () => {
+    mockSessionDocData = {
+      date: "2026-10-19",
+      status: "ACTIVE",
+      queueState: { nextSequence: 2, currentlyServingSequence: 1, activeWaitingCount: 1 },
+    };
+
+    const liveHtml = renderToStaticMarkup(
+      <HostDashboardContent
+        eventId="evt-101"
+        initialEventData={{ ...liveQueueEvent, ratingMetrics: { average: 4.6, count: 5 } }}
+        initialIsHost={true}
+        initialSessionData={mockSessionDocData}
+      />
+    );
+    expect(liveHtml).toContain('data-testid="host-feedback-section"');
+    expect(liveHtml).toContain("Attendee Feedback");
+    expect(liveHtml).toContain("4.6");
+    expect(liveHtml).toContain("5 ratings");
+
+    const apptHtml = renderToStaticMarkup(
+      <HostDashboardContent
+        eventId="evt-202"
+        initialEventData={{ ...appointmentEvent, ratingMetrics: { average: 0, count: 0 } }}
+        initialIsHost={true}
+      />
+    );
+    expect(apptHtml).toContain('data-testid="host-feedback-section"');
+    expect(apptHtml).toContain("No ratings yet");
+
+    const unauthorizedHtml = renderToStaticMarkup(
+      <HostDashboardContent
+        eventId="evt-101"
+        initialEventData={{ ...liveQueueEvent, ratingMetrics: { average: 4.6, count: 5 } }}
+        initialIsHost={false}
+        initialSessionData={mockSessionDocData}
+      />
+    );
+    expect(unauthorizedHtml).toContain("You are not authorized to view this dashboard.");
+    expect(unauthorizedHtml).not.toContain('data-testid="host-feedback-section"');
+  });
 });

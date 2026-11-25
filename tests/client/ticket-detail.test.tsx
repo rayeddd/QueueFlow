@@ -374,6 +374,104 @@ describe("Attendee Live Queue & Ticket Detail Experience (Phase 7.7)", () => {
     }
   });
 
+  // 12b. Completed-ticket "Rate your visit" journey CTA (Stage B)
+  it("shows 'Rate your visit' link to /events/{eventId}#ratings only for COMPLETED tickets", () => {
+    const completedQueueHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-completed-q"
+        ticket={createTicket("COMPLETED")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(completedQueueHtml).toContain('data-testid="rate-your-visit-link"');
+    expect(completedQueueHtml).toContain('href="/events/evt-health#ratings"');
+    expect(completedQueueHtml).toContain("Rate your visit");
+
+    const completedApptTicket: TicketData = {
+      id: "apt-completed-1",
+      type: "APPOINTMENT",
+      status: "COMPLETED",
+      apptData: {
+        slotId: "2026-10-21_10:00",
+        startTime: "10:00",
+        endTime: "10:30",
+        displayTime: "10:00 AM - 10:30 AM",
+        date: "2026-10-21",
+        timezone: "UTC",
+      },
+      attendee: { userId: "user-123", name: "Alex" },
+      createdAt: new Date("2026-10-21T09:00:00Z").toISOString(),
+    };
+
+    const completedApptHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="apt-completed-1"
+        ticket={completedApptTicket}
+        session={null}
+        event={null}
+        peopleAhead={null}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(completedApptHtml).toContain('data-testid="rate-your-visit-link"');
+    expect(completedApptHtml).toContain('href="/events/evt-health#ratings"');
+    expect(completedApptHtml).toContain("Rate your visit");
+
+    for (const nonCompleted of [
+      "WAITING",
+      "NEXT",
+      "CALLED",
+      "SKIPPED",
+      "NO_SHOW",
+      "CANCELLED",
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <TicketView
+          eventId="evt-health"
+          ticketId="tkt-non-completed"
+          ticket={createTicket(nonCompleted)}
+          session={baseSession}
+          event={baseEvent}
+          peopleAhead={nonCompleted === "WAITING" ? 1 : null}
+          loading={false}
+          error={null}
+        />
+      );
+      expect(html).not.toContain('data-testid="rate-your-visit-link"');
+      expect(html).not.toContain("Rate your visit");
+      if (nonCompleted === "WAITING") {
+        expect(html).toContain("Cancel Ticket &amp; Leave Queue");
+      }
+    }
+
+    for (const apptStatus of ["BOOKED", "CHECKED_IN", "CANCELLED", "NO_SHOW", "RESCHEDULED"] as const) {
+      const apptHtml = renderToStaticMarkup(
+        <TicketView
+          eventId="evt-health"
+          ticketId={`apt-${apptStatus}`}
+          ticket={{ ...completedApptTicket, id: `apt-${apptStatus}`, status: apptStatus }}
+          session={null}
+          event={baseEvent}
+          peopleAhead={null}
+          loading={false}
+          error={null}
+        />
+      );
+      expect(apptHtml).not.toContain('data-testid="rate-your-visit-link"');
+      if (apptStatus === "BOOKED") {
+        expect(apptHtml).toContain("Reschedule Appointment");
+        expect(apptHtml).toContain("Cancel Reservation");
+      }
+    }
+  });
+
   // 13. Active-ticket pointer behavior
   describe("Active Ticket Pointer Persistence", () => {
     beforeEach(() => {
