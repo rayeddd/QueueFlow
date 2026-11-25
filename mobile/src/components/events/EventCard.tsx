@@ -1,6 +1,7 @@
 import { useState, type FC } from 'react';
 import { Users, Calendar, MapPin, Clock, User, Star, HelpCircle } from 'lucide-react';
 import { QueueFlowLogo } from '../brand/QueueFlowLogo';
+import { EventRatingsModal } from '../ratings/EventRatingSection';
 import {
   type DiscoveryEventItem,
   isAppointmentEvent,
@@ -17,6 +18,7 @@ export interface EventCardProps {
  */
 export const EventCard: FC<EventCardProps> = ({ event }) => {
   const [imageError, setImageError] = useState(false);
+  const [showReviews, setShowReviews] = useState(false);
 
   const isAppointment = isAppointmentEvent(event);
   const isLiveQueue = isLiveQueueEvent(event);
@@ -119,16 +121,34 @@ export const EventCard: FC<EventCardProps> = ({ event }) => {
             <span className="truncate">Hosted by {event.hostDisplayName}</span>
           </p>
 
-          {event.ratingMetrics && event.ratingMetrics.count > 0 && (
-            <span
-              data-testid={`event-card-rating-${event.id}`}
-              className="shrink-0 flex items-center gap-1 font-semibold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full text-[11px]"
-            >
-              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-              <span>{event.ratingMetrics.average.toFixed(1)}</span>
-              <span className="text-slate-400 font-normal">({event.ratingMetrics.count})</span>
-            </span>
-          )}
+          <button
+            type="button"
+            data-testid={`event-card-rating-${event.id}`}
+            onClick={() => setShowReviews(true)}
+            aria-label={`View ratings and reviews for ${event.title}`}
+            className={`shrink-0 inline-flex items-center gap-1 min-h-[32px] px-2.5 py-1 rounded-full text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+              event.ratingMetrics && event.ratingMetrics.count > 0
+                ? 'font-semibold text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20'
+                : 'font-medium text-slate-400 bg-white/5 hover:bg-white/10 border border-white/10'
+            }`}
+          >
+            <Star
+              className={`w-3 h-3 ${
+                event.ratingMetrics && event.ratingMetrics.count > 0
+                  ? 'fill-amber-400 text-amber-400'
+                  : 'text-slate-400'
+              }`}
+              aria-hidden="true"
+            />
+            {event.ratingMetrics && event.ratingMetrics.count > 0 ? (
+              <>
+                <span>{event.ratingMetrics.average.toFixed(1)}</span>
+                <span className="text-slate-300 font-normal">({event.ratingMetrics.count})</span>
+              </>
+            ) : (
+              <span>Reviews</span>
+            )}
+          </button>
         </div>
 
         {/* Description snippet */}
@@ -178,6 +198,17 @@ export const EventCard: FC<EventCardProps> = ({ event }) => {
           </button>
         </div>
       </div>
+
+      {showReviews && (
+        <EventRatingsModal
+          isOpen={true}
+          eventId={event.id}
+          eventTitle={event.title}
+          allowSubmit={false}
+          isVisitCompleted={false}
+          onClose={() => setShowReviews(false)}
+        />
+      )}
     </article>
   );
 };

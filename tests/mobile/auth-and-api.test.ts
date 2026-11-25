@@ -47,6 +47,9 @@ describe('Mobile API & Connectivity Module', () => {
     expect(typeof client.events.listHosted.query).toBe('function');
     expect(typeof client.notifications.getPreferences.query).toBe('function');
     expect(typeof client.notifications.updatePreferences.mutate).toBe('function');
+    expect(typeof client.ratings.getSummary.query).toBe('function');
+    expect(typeof client.ratings.listReviews.query).toBe('function');
+    expect(typeof client.ratings.submit.mutate).toBe('function');
   });
 
   it('fetchActiveEvents throws clear diagnostic error when VITE_API_BASE_URL is missing', async () => {

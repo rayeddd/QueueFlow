@@ -16,6 +16,7 @@ import { useLiveTicket } from '../hooks/useLiveTicket';
 import { useMyTickets } from '../hooks/useMyTickets';
 import { trpc } from '../lib/api';
 import { formatAppointmentDate } from '../lib/date-utils';
+import { EventRatingSection } from '../components/ratings/EventRatingSection';
 
 interface AppointmentDetailScreenProps {
   eventId: string;
@@ -568,6 +569,13 @@ export const AppointmentDetailScreen: FC<AppointmentDetailScreenProps> = ({
           </div>
         )}
       </div>
+
+      {/* Event Rating & Attendee Feedback Section */}
+      <EventRatingSection
+        eventId={eventId}
+        eventTitle={eventTitle}
+        isVisitCompleted={isCompleted}
+      />
 
       {/* Accessible Confirmation Modal for Cancellation */}
       {showCancelModal && (

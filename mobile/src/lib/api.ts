@@ -159,6 +159,45 @@ export interface NotificationCategories {
   appointmentReminders: boolean;
 }
 
+export interface UserRatingItem {
+  score: number;
+  comment: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+export interface RatingSummaryResult {
+  eventId: string;
+  average: number;
+  count: number;
+  userRating: UserRatingItem | null;
+  canRate: boolean;
+  eligibleTicketId: string | null;
+}
+
+export interface ReviewItem {
+  id: string;
+  score: number;
+  comment: string | null;
+  createdAt: string;
+}
+
+export interface ListReviewsResult {
+  reviews: ReviewItem[];
+  nextCursor: string | null;
+}
+
+export interface SubmitRatingResult {
+  eventId: string;
+  score: number;
+  comment: string | null;
+  isUpdate: boolean;
+  metrics: {
+    average: number;
+    count: number;
+  };
+}
+
 export interface MobileTRPCClient {
   healthCheck: {
     query: () => Promise<{ status: string }>;
@@ -224,6 +263,17 @@ export interface MobileTRPCClient {
       query: (input?: { token?: string }) => Promise<{
         categories: NotificationCategories;
       }>;
+    };
+  };
+  ratings: {
+    getSummary: {
+      query: (input: { eventId: string }) => Promise<RatingSummaryResult>;
+    };
+    listReviews: {
+      query: (input: { eventId: string; limit?: number; cursor?: string }) => Promise<ListReviewsResult>;
+    };
+    submit: {
+      mutate: (input: { eventId: string; score: number; comment?: string }) => Promise<SubmitRatingResult>;
     };
   };
 }

@@ -8,9 +8,11 @@ import {
   MapPin,
   Radio,
   Clock,
+  Star,
 } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
 import { useMyTickets } from '../hooks/useMyTickets';
+import { EventRatingsModal } from '../components/ratings/EventRatingSection';
 import {
   formatAppointmentDate,
   formatShortDate,
@@ -41,6 +43,7 @@ interface UnifiedHistoryItem {
 
 export const MyActivityScreen: FC<MyActivityScreenProps> = ({ initialSegment = 'active' }) => {
   const [segment, setSegment] = useState<ActivitySegment>(initialSegment);
+  const [ratingTarget, setRatingTarget] = useState<{ eventId: string; title: string } | null>(null);
   const { openTicketDetail, openAppointmentDetail } = useNavigation();
   const { activeTickets, historyTickets, appointments, loading, isRefreshing, error, refresh } =
     useMyTickets();
@@ -651,24 +654,41 @@ export const MyActivityScreen: FC<MyActivityScreenProps> = ({ initialSegment = '
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isQueue) {
-                            openTicketDetail(item.eventId, item.id);
-                          } else {
-                            openAppointmentDetail(item.eventId, item.id);
-                          }
-                        }}
-                        className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700/80 text-white text-xs font-semibold transition-colors min-h-[48px] focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
-                        aria-label={`View history details for ${item.title}`}
-                      >
-                        <span className="flex items-center space-x-2">
-                          <History className="w-4 h-4 text-slate-400" />
-                          <span>View History Details</span>
-                        </span>
-                        <ArrowRight className="w-4 h-4 text-slate-400" />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isQueue) {
+                              openTicketDetail(item.eventId, item.id);
+                            } else {
+                              openAppointmentDetail(item.eventId, item.id);
+                            }
+                          }}
+                          className="flex-1 flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700/80 text-white text-xs font-semibold transition-colors min-h-[48px] focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                          aria-label={`View history details for ${item.title}`}
+                        >
+                          <span className="flex items-center space-x-2">
+                            <History className="w-4 h-4 text-slate-400" />
+                            <span>View History Details</span>
+                          </span>
+                          <ArrowRight className="w-4 h-4 text-slate-400" />
+                        </button>
+
+                        {isCompleted && (
+                          <button
+                            type="button"
+                            data-testid={`history-rate-visit-${item.id}`}
+                            onClick={() =>
+                              setRatingTarget({ eventId: item.eventId, title: item.title })
+                            }
+                            aria-label={`Rate visit for ${item.title}`}
+                            className="min-h-[48px] px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                          >
+                            <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                            <span>Rate visit</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -692,6 +712,18 @@ export const MyActivityScreen: FC<MyActivityScreenProps> = ({ initialSegment = '
           </div>
         )}
       </div>
+
+      {ratingTarget && (
+        <EventRatingsModal
+          isOpen={true}
+          eventId={ratingTarget.eventId}
+          eventTitle={ratingTarget.title}
+          isVisitCompleted={true}
+          allowSubmit={true}
+          inlineFormWhenEligible={true}
+          onClose={() => setRatingTarget(null)}
+        />
+      )}
     </div>
   );
 };

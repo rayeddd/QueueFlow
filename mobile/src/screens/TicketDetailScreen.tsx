@@ -14,6 +14,7 @@ import { useNavigation } from '../context/NavigationContext';
 import { useLiveTicket } from '../hooks/useLiveTicket';
 import { useMyTickets } from '../hooks/useMyTickets';
 import { trpc } from '../lib/api';
+import { EventRatingSection } from '../components/ratings/EventRatingSection';
 
 interface TicketDetailScreenProps {
   eventId: string;
@@ -457,6 +458,13 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
           </div>
         )}
       </div>
+
+      {/* Event Rating & Attendee Feedback Section */}
+      <EventRatingSection
+        eventId={eventId}
+        eventTitle={eventTitle}
+        isVisitCompleted={effectiveStatus === 'COMPLETED'}
+      />
 
       {/* Accessible Confirmation Modal for Cancellation */}
       {showCancelModal && (
