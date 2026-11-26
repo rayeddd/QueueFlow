@@ -120,9 +120,203 @@ export interface MyTicketsResult {
 
 export interface IntakeResponseItem {
   questionId: string;
-  questionText: string;
+  questionLabel?: string;
+  questionText?: string;
   type: string;
-  value: string | string[];
+  answer?: string;
+  value?: string | string[];
+  options?: string[];
+}
+
+export interface ActiveTicketSummary {
+  ticketId: string;
+  eventId: string;
+  sessionId: string;
+  status: 'WAITING' | 'NEXT' | 'CALLED';
+  displayToken: string | null;
+  tokenSequence: number | null;
+  createdAt: string | null;
+}
+
+export interface JoinQueueInput {
+  eventId: string;
+  name: string;
+  phone?: string;
+  intakeResponses?: Array<{ questionId: string; answer: string }>;
+}
+
+export interface JoinQueueResult {
+  ticketId: string;
+  sessionId: string;
+  displayToken: string;
+  tokenSequence: number;
+  status: 'WAITING';
+}
+
+export interface BookAppointmentInput {
+  eventId: string;
+  dateId: string;
+  slotId: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  notes?: string;
+  intakeResponses?: Array<{ questionId: string; answer: string }>;
+  idempotencyKey?: string;
+}
+
+export interface BookAppointmentResult {
+  ticketId: string;
+  eventId: string;
+  sessionId: string;
+  slotId: string;
+  displayTime: string;
+  date: string;
+  status: 'BOOKED';
+  attendeeName: string;
+  alreadyBooked?: boolean;
+}
+
+export interface RescheduleAppointmentInput {
+  eventId: string;
+  ticketId: string;
+  newDateId: string;
+  newSlotId: string;
+  notes?: string;
+}
+
+export interface RescheduleAppointmentResult {
+  oldTicketId: string;
+  newTicketId: string;
+  status: 'BOOKED';
+  date: string;
+  slotId: string;
+  displayTime: string;
+  alreadyRescheduled?: boolean;
+}
+
+export interface VerificationStatusResult {
+  isAnonymous: boolean;
+  email: string;
+  emailVerified: boolean;
+  phoneNumber: string | null;
+  phoneVerified: boolean;
+}
+
+export interface HostedEventItem {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  status: string;
+  coverImageUrl: string | null;
+  youtubeVideoUrl: string | null;
+  location: { placeName?: string; address?: string; lat?: number; lng?: number };
+  supportedModes: string[];
+  defaultQueueConfig: { tokenPrefix?: string; defaultServiceTimeMins?: number } | null;
+  defaultApptConfig: {
+    slotDurationMins?: number;
+    capacityPerSlot?: number;
+    advanceBookingDays?: number;
+    allowCancellation?: boolean;
+    allowRescheduling?: boolean;
+  } | null;
+  ratingMetrics: { average: number; count: number };
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface HostAppointmentConfigInput {
+  operatingDays: number[];
+  startTime: string;
+  endTime: string;
+  slotDurationMins: 15 | 30 | 45 | 60;
+  capacityPerSlot: number;
+  advanceBookingDays: number;
+  allowCancellation: boolean;
+  allowRescheduling: boolean;
+}
+
+export interface CreateEventInput {
+  hostDisplayName: string;
+  title: string;
+  description: string;
+  category: 'CLINIC' | 'RETAIL' | 'OFFICE' | 'EDUCATION' | 'EVENT' | 'OTHER';
+  location: {
+    placeName: string;
+    address?: string;
+    lat?: number;
+    lng?: number;
+  };
+  timezone: string;
+  coverImageUrl?: string | null;
+  youtubeVideoUrl?: string | null;
+  mode: 'LIVE_QUEUE' | 'APPOINTMENT';
+  appointmentConfig?: HostAppointmentConfigInput;
+  intakeSchema?: Array<{
+    id: string;
+    type: 'TEXT' | 'DROPDOWN';
+    label: string;
+    required: boolean;
+    options?: string[];
+  }>;
+}
+
+export interface HostEditableEvent {
+  id: string;
+  hostUserId: string;
+  hostDisplayName: string;
+  title: string;
+  description: string;
+  category: string;
+  status: string;
+  coverImageUrl: string | null;
+  youtubeVideoUrl: string | null;
+  supportedModes: string[];
+  location: { placeName?: string; address?: string; lat?: number; lng?: number };
+  timezone: string;
+  schedule: {
+    type?: string;
+    timezone?: string;
+    rules?: Array<{ dayOfWeek: number; startTime: string; endTime: string }>;
+    exceptions?: unknown[];
+  } | null;
+  defaultQueueConfig: { tokenPrefix?: string; defaultServiceTimeMins?: number } | null;
+  defaultApptConfig: {
+    slotDurationMins?: number;
+    capacityPerSlot?: number;
+    advanceBookingDays?: number;
+    allowCancellation?: boolean;
+    allowRescheduling?: boolean;
+  } | null;
+  intakeSchema: Array<{
+    id: string;
+    type: string;
+    label: string;
+    required: boolean;
+    options?: string[];
+  }>;
+  ratingMetrics: { average: number; count: number };
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpdateEventInput {
+  eventId: string;
+  title: string;
+  description: string;
+  category: 'CLINIC' | 'RETAIL' | 'OFFICE' | 'EDUCATION' | 'EVENT' | 'OTHER';
+  location: {
+    placeName: string;
+    address?: string;
+    lat?: number;
+    lng?: number;
+  };
+  timezone: string;
+  coverImageUrl?: string | null;
+  youtubeVideoUrl?: string | null;
+  defaultServiceTimeMins?: number;
+  appointmentConfig?: HostAppointmentConfigInput;
 }
 
 export interface TicketDetailResult {
@@ -198,6 +392,55 @@ export interface SubmitRatingResult {
   };
 }
 
+export interface EventDetailItem extends DiscoveryEventItem {
+  defaultQueueConfig: {
+    tokenPrefix?: string;
+    startingSequence?: number;
+    defaultServiceTimeMins?: number;
+  } | null;
+  defaultApptConfig: {
+    slotDurationMins?: number;
+    capacityPerSlot?: number;
+    advanceBookingDays?: number;
+    allowCancellation?: boolean;
+    allowRescheduling?: boolean;
+  } | null;
+  intakeSchema: Array<{
+    id: string;
+    type: string;
+    label: string;
+    required: boolean;
+    options?: string[];
+  }>;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  eventId: string;
+  authorId: string;
+  authorDisplayName: string;
+  content: string;
+  metrics: {
+    likeCount: number;
+    dislikeCount: number;
+  };
+  userReaction: 'LIKE' | 'DISLIKE' | null;
+  createdAt: string | null;
+}
+
+export interface EventCommentItem {
+  id: string;
+  eventId: string;
+  userId: string;
+  authorId: string;
+  authorDisplayName: string;
+  authorUsername: string | null;
+  content: string;
+  text: string;
+  createdAt: string | null;
+  isHost: boolean;
+}
+
 export interface MobileTRPCClient {
   healthCheck: {
     query: () => Promise<{ status: string }>;
@@ -206,6 +449,9 @@ export interface MobileTRPCClient {
     query: () => Promise<{ uid: string }>;
   };
   tickets: {
+    getMyActiveTicket: {
+      query: (input: { eventId: string }) => Promise<ActiveTicketSummary | null>;
+    };
     getMyTickets: {
       query: () => Promise<MyTicketsResult>;
     };
@@ -214,6 +460,9 @@ export interface MobileTRPCClient {
     };
     getWaitPosition: {
       query: (input: { eventId: string; ticketId: string }) => Promise<{ peopleAhead: number }>;
+    };
+    joinQueue: {
+      mutate: (input: JoinQueueInput) => Promise<JoinQueueResult>;
     };
     cancelTicket: {
       mutate: (input: { eventId: string; ticketId: string }) => Promise<{
@@ -230,14 +479,105 @@ export interface MobileTRPCClient {
         alreadyCancelled?: boolean;
       }>;
     };
+    bookAppointment: {
+      mutate: (input: BookAppointmentInput) => Promise<BookAppointmentResult>;
+    };
+    rescheduleAppointment: {
+      mutate: (input: RescheduleAppointmentInput) => Promise<RescheduleAppointmentResult>;
+    };
+    startSession: {
+      mutate: (input: { eventId: string }) => Promise<{
+        sessionId: string;
+        status: 'ACTIVE';
+        alreadyStarted?: boolean;
+      }>;
+    };
+    pauseSession: {
+      mutate: (input: { eventId: string }) => Promise<{
+        sessionId: string;
+        status: 'PAUSED';
+        alreadyPaused?: boolean;
+      }>;
+    };
+    resumeSession: {
+      mutate: (input: { eventId: string }) => Promise<{
+        sessionId: string;
+        status: 'ACTIVE';
+        alreadyActive?: boolean;
+      }>;
+    };
+    endSession: {
+      mutate: (input: { eventId: string }) => Promise<{
+        sessionId: string;
+        status: 'ENDED';
+        alreadyEnded?: boolean;
+      }>;
+    };
+    callNext: {
+      mutate: (input: { eventId: string }) => Promise<{
+        ticketId: string;
+        displayToken: string;
+        tokenSequence: number;
+        status: 'CALLED';
+      } | null>;
+    };
+    completeTicket: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
+        ticketId: string;
+        status: 'COMPLETED';
+      }>;
+    };
+    skipTicket: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
+        ticketId: string;
+        status: 'SKIPPED';
+      }>;
+    };
+    markNoShowTicket: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
+        ticketId: string;
+        status: 'NO_SHOW';
+      }>;
+    };
+    checkInAppointment: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
+        ticketId: string;
+        status: 'CHECKED_IN';
+        alreadyCheckedIn?: boolean;
+      }>;
+    };
+    completeAppointment: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
+        ticketId: string;
+        status: 'COMPLETED';
+        alreadyCompleted?: boolean;
+      }>;
+    };
+    markAppointmentNoShow: {
+      mutate: (input: { eventId: string; ticketId: string }) => Promise<{
+        ticketId: string;
+        status: 'NO_SHOW';
+        alreadyNoShow?: boolean;
+      }>;
+    };
   };
   events: {
     listHosted: {
-      query: () => Promise<Array<{
-        id: string;
-        title: string;
-        status: string;
-      }>>;
+      query: () => Promise<HostedEventItem[]>;
+    };
+    create: {
+      mutate: (input: CreateEventInput) => Promise<{ eventId: string }>;
+    };
+    getForEdit: {
+      query: (input: { eventId: string }) => Promise<HostEditableEvent>;
+    };
+    update: {
+      mutate: (input: UpdateEventInput) => Promise<{ success: boolean; eventId: string }>;
+    };
+  };
+  users: {
+    getVerificationStatus: {
+      query: () => Promise<VerificationStatusResult>;
     };
   };
   notifications: {
@@ -274,6 +614,33 @@ export interface MobileTRPCClient {
     };
     submit: {
       mutate: (input: { eventId: string; score: number; comment?: string }) => Promise<SubmitRatingResult>;
+    };
+  };
+  announcements: {
+    list: {
+      query: (input: { eventId: string; limit?: number }) => Promise<{ announcements: AnnouncementItem[] }>;
+    };
+    post: {
+      mutate: (input: { eventId: string; content: string }) => Promise<AnnouncementItem>;
+    };
+    react: {
+      mutate: (input: {
+        eventId: string;
+        announcementId: string;
+        type: 'LIKE' | 'DISLIKE';
+      }) => Promise<{
+        announcementId: string;
+        userReaction: 'LIKE' | 'DISLIKE' | null;
+        metrics: { likeCount: number; dislikeCount: number };
+      }>;
+    };
+  };
+  comments: {
+    list: {
+      query: (input: { eventId: string; limit?: number }) => Promise<{ comments: EventCommentItem[] }>;
+    };
+    post: {
+      mutate: (input: { eventId: string; content: string }) => Promise<EventCommentItem>;
     };
   };
 }
@@ -498,6 +865,102 @@ export async function fetchDiscoveryEvents(
     items,
     nextCursor,
     count: typeof data?.metadata?.count === 'number' ? data.metadata.count : items.length,
+  };
+}
+
+/**
+ * Fetches full public event details from GET /api/v1/events/[eventId].
+ */
+export async function fetchEventDetail(
+  eventId: string,
+  signal?: AbortSignal
+): Promise<EventDetailItem> {
+  const cleanId = eventId.trim();
+  if (!cleanId) {
+    throw new Error('Event ID is required');
+  }
+
+  const { url, isConfigured, error } = getApiBaseUrl();
+  if (!isConfigured) throw new Error(error || 'API origin not configured');
+
+  const endpoint = new URL(`/api/v1/events/${encodeURIComponent(cleanId)}`, url);
+
+  let res: Response;
+  try {
+    res = await fetch(endpoint.toString(), {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
+      signal,
+    });
+  } catch (netErr: unknown) {
+    if (signal?.aborted) {
+      throw new DOMException('Request was aborted', 'AbortError');
+    }
+    throw new Error(
+      netErr instanceof Error
+        ? `Network connection failed: ${netErr.message}`
+        : 'Network connection failed'
+    );
+  }
+
+  let payload: any;
+  try {
+    payload = await res.json();
+  } catch {
+    throw new Error(`Invalid response format from server (HTTP ${res.status})`);
+  }
+
+  if (!res.ok) {
+    throw new Error(payload?.error || `Failed to load event details: HTTP ${res.status}`);
+  }
+
+  const item = payload?.data;
+  if (!item || typeof item !== 'object' || !item.id) {
+    throw new Error('Event details were unavailable or malformed.');
+  }
+
+  return {
+    id: String(item.id),
+    hostDisplayName: String(item.hostDisplayName || 'Unknown Host'),
+    title: String(item.title || 'Untitled Event'),
+    description: String(item.description || ''),
+    category: String(item.category || ''),
+    coverImageUrl: typeof item.coverImageUrl === 'string' && item.coverImageUrl ? item.coverImageUrl : null,
+    youtubeVideoUrl: typeof item.youtubeVideoUrl === 'string' && item.youtubeVideoUrl ? item.youtubeVideoUrl : null,
+    status: String(item.status || 'INACTIVE'),
+    supportedModes: Array.isArray(item.supportedModes) ? item.supportedModes : [],
+    location: item.location && typeof item.location === 'object'
+      ? {
+          placeName: typeof item.location.placeName === 'string' ? item.location.placeName : undefined,
+          address: typeof item.location.address === 'string' ? item.location.address : undefined,
+          lat: typeof item.location.lat === 'number' ? item.location.lat : undefined,
+          lng: typeof item.location.lng === 'number' ? item.location.lng : undefined,
+        }
+      : null,
+    schedule: item.schedule && typeof item.schedule === 'object'
+      ? {
+          type: typeof item.schedule.type === 'string' ? item.schedule.type : undefined,
+          timezone: typeof item.schedule.timezone === 'string' ? item.schedule.timezone : undefined,
+          rules: Array.isArray(item.schedule.rules) ? item.schedule.rules : undefined,
+          exceptions: Array.isArray(item.schedule.exceptions) ? item.schedule.exceptions : undefined,
+        }
+      : null,
+    ratingMetrics: item.ratingMetrics && typeof item.ratingMetrics === 'object'
+      ? {
+          average: Math.max(0, Number(item.ratingMetrics.average) || 0),
+          count: Math.max(0, Number(item.ratingMetrics.count) || 0),
+        }
+      : null,
+    defaultQueueConfig: item.defaultQueueConfig && typeof item.defaultQueueConfig === 'object'
+      ? item.defaultQueueConfig
+      : null,
+    defaultApptConfig: item.defaultApptConfig && typeof item.defaultApptConfig === 'object'
+      ? item.defaultApptConfig
+      : null,
+    intakeSchema: Array.isArray(item.intakeSchema) ? item.intakeSchema : [],
+    createdAt: typeof item.createdAt === 'string' ? item.createdAt : null,
   };
 }
 
