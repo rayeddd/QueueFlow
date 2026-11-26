@@ -14,6 +14,7 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
+import { getStorage, type FirebaseStorage } from 'firebase/storage';
 
 export interface FirebaseMobileConfig {
   apiKey: string;
@@ -28,6 +29,7 @@ export interface FirebaseMobileClient {
   app: FirebaseApp | null;
   auth: Auth | null;
   firestore: Firestore | null;
+  storage?: FirebaseStorage | null;
   isConfigured: boolean;
   configError?: string;
   isPersistenceEnabled?: boolean;
@@ -75,6 +77,7 @@ export function getMobileFirebaseClient(): FirebaseMobileClient {
       app: null,
       auth: null,
       firestore: null,
+      storage: null,
       isConfigured: false,
       configError: error,
       isPersistenceEnabled: false,
@@ -113,10 +116,13 @@ export function getMobileFirebaseClient(): FirebaseMobileClient {
       }
     }
 
+    const storage = getStorage(app);
+
     clientInstance = {
       app,
       auth,
       firestore,
+      storage,
       isConfigured: true,
       isPersistenceEnabled,
     };
@@ -127,6 +133,7 @@ export function getMobileFirebaseClient(): FirebaseMobileClient {
       app: null,
       auth: null,
       firestore: null,
+      storage: null,
       isConfigured: false,
       configError: errorMsg,
       isPersistenceEnabled: false,
@@ -139,5 +146,11 @@ export function getMobileFirestore(): Firestore | null {
   const { firestore, isConfigured } = getMobileFirebaseClient();
   if (!isConfigured || !firestore) return null;
   return firestore;
+}
+
+export function getMobileStorage(): FirebaseStorage | null {
+  const { storage, isConfigured } = getMobileFirebaseClient();
+  if (!isConfigured || !storage) return null;
+  return storage;
 }
 
