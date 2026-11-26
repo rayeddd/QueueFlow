@@ -1,4 +1,4 @@
-import { useState, type FC } from 'react';
+import { useState, useEffect, type FC } from 'react';
 import {
   ArrowLeft,
   Ticket,
@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Radio,
   CheckCircle2,
+  FileText,
 } from 'lucide-react';
 import { useNavigation } from '../context/NavigationContext';
 import { useLiveTicket } from '../hooks/useLiveTicket';
@@ -91,6 +92,12 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isCancelled, setIsCancelled] = useState(false);
 
+  const { registerModal } = useNavigation();
+  useEffect(() => {
+    if (!showCancelModal) return;
+    return registerModal(() => setShowCancelModal(false));
+  }, [showCancelModal, registerModal]);
+
   const hasData = Boolean(ticket || matchedTicket);
   const isLoading = !liveError && (liveLoading || ticketsLoading) && !hasData;
 
@@ -116,6 +123,22 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
   const isNext = effectiveStatus === 'NEXT';
   const isCalled = effectiveStatus === 'CALLED';
   const isTerminal = ['COMPLETED', 'SKIPPED', 'NO_SHOW', 'CANCELLED'].includes(effectiveStatus);
+
+  const serviceTimeMins = session?.effectiveQueueConfig?.defaultServiceTimeMins;
+  let estimatedWaitText: string = 'Unavailable';
+  if (isNext) {
+    estimatedWaitText = 'Imminent';
+  } else if (
+    isWaiting &&
+    typeof peopleAhead === 'number' &&
+    typeof serviceTimeMins === 'number' &&
+    serviceTimeMins > 0
+  ) {
+    estimatedWaitText =
+      peopleAhead > 0 ? `~${peopleAhead * serviceTimeMins} min` : `< ${serviceTimeMins} min`;
+  }
+
+  const intakeResponses = Array.isArray(ticket?.intakeResponses) ? ticket.intakeResponses : [];
 
   const handleCancelTicket = async () => {
     if (isCancelling) return;
@@ -166,41 +189,18 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
     </div>
   );
 
-  const renderRouteLedger = (locationLabel?: string) => (
-    <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2 font-mono text-xs">
-      {locationLabel && (
+  const renderLocationCard = (locationLabel?: string) =>
+    locationLabel ? (
+      <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs">
         <div className="flex justify-between items-center text-slate-400">
-          <span className="text-slate-500 font-sans flex items-center space-x-1">
+          <span className="text-slate-500 flex items-center space-x-1">
             <MapPin className="w-3.5 h-3.5 text-slate-500" />
             <span>Location:</span>
           </span>
-          <span className="text-slate-300 font-sans truncate max-w-[200px]">{locationLabel}</span>
+          <span className="text-slate-300 truncate max-w-[200px]">{locationLabel}</span>
         </div>
-      )}
-      <div className="flex justify-between items-center text-slate-400">
-        <span className="text-slate-500">Ticket ID:</span>
-        <span
-          className="text-cyan-400 font-semibold truncate max-w-[200px]"
-          data-testid="ticket-id-display"
-        >
-          {ticketId}
-        </span>
       </div>
-      <div className="flex justify-between items-center text-slate-400">
-        <span className="text-slate-500">Event ID:</span>
-        <span
-          className="text-indigo-400 font-semibold truncate max-w-[200px]"
-          data-testid="event-id-display"
-        >
-          {eventId}
-        </span>
-      </div>
-      <div className="flex justify-between items-center text-slate-400">
-        <span className="text-slate-500">Originating Tab:</span>
-        <span className="text-slate-300 capitalize">{originatingTab}</span>
-      </div>
-    </div>
-  );
+    ) : null;
 
   if (isLoading) {
     return (
@@ -223,8 +223,6 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
           </div>
           <div className="h-16 bg-slate-950/60 rounded-xl" />
         </div>
-
-        {renderRouteLedger()}
       </div>
     );
   }
@@ -258,8 +256,6 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
             </button>
           </div>
         </div>
-
-        {renderRouteLedger()}
       </div>
     );
   }
@@ -396,6 +392,14 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
               )}
             </div>
 
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs"
+              data-testid="ticket-estimated-wait"
+            >
+              <span className="text-slate-400">Est. Wait:</span>
+              <span className="font-semibold text-cyan-300">{estimatedWaitText}</span>
+            </div>
+
             <div className="flex justify-center pt-0.5">
               <button
                 type="button"
@@ -427,8 +431,36 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
           </div>
         )}
 
-        {/* Route Parameter Verification Ledger & Location */}
-        {renderRouteLedger(locationName)}
+        {/* Location */}
+        {renderLocationCard(locationName)}
+
+        {/* Private Attendee Intake Summary (only when responses exist) */}
+        {intakeResponses.length > 0 && (
+          <div
+            className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 space-y-2.5"
+            data-testid="ticket-intake-summary"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>Intake Summary</span>
+            </div>
+            <div className="space-y-2">
+              {intakeResponses.map((item) => {
+                const label = item.questionLabel || item.questionText || 'Question';
+                const val =
+                  item.answer ??
+                  (Array.isArray(item.value) ? item.value.join(', ') : item.value) ??
+                  '';
+                return (
+                  <div key={item.questionId} className="text-xs space-y-0.5">
+                    <p className="text-slate-400">{label}</p>
+                    <p className="text-slate-100 font-medium break-words">{val}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Cancellation Action Button: Only visible when status is strictly WAITING */}
         {isWaiting && !isCancelled && (

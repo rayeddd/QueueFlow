@@ -24,9 +24,12 @@ export interface LiveTicketSnapshot {
   };
   intakeResponses?: Array<{
     questionId: string;
-    questionText: string;
+    questionLabel?: string;
+    questionText?: string;
     type: string;
-    value: string | string[];
+    answer?: string;
+    value?: string | string[];
+    options?: string[];
   }>;
   createdAt?: unknown;
   calledAt?: unknown;
