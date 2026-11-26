@@ -25,10 +25,20 @@ vi.mock('../../mobile/src/context/NavigationContext', () => ({
   useNavigation: vi.fn().mockReturnValue({
     activeTab: 'explore',
     activeDetail: null,
+    currentRoute: null,
+    tabStacks: { explore: [], activity: [], host: [], profile: [] },
     selectTab: vi.fn(),
     openTicketDetail: vi.fn(),
     openAppointmentDetail: vi.fn(),
+    pushRoute: vi.fn(),
+    popRoute: vi.fn(),
+    replaceRoute: vi.fn(),
+    returnToTab: vi.fn(),
     goBack: vi.fn(),
+    registerModal: vi.fn(() => () => {}),
+  }),
+  useOptionalNavigation: vi.fn().mockReturnValue({
+    pushRoute: vi.fn(),
   }),
 }));
 
@@ -91,10 +101,17 @@ describe('Task 10.4.5 Stage 6.3.5: Explore Screen Discovery Feed Parity', () => 
     vi.mocked(NavContext.useNavigation).mockReturnValue({
       activeTab: 'explore',
       activeDetail: null,
+      currentRoute: null,
+      tabStacks: { explore: [], activity: [], host: [], profile: [] },
       selectTab: vi.fn(),
       openTicketDetail: vi.fn(),
       openAppointmentDetail: vi.fn(),
+      pushRoute: vi.fn(),
+      popRoute: vi.fn(),
+      replaceRoute: vi.fn(),
+      returnToTab: vi.fn(),
       goBack: vi.fn(),
+      registerModal: vi.fn(() => () => {}),
     });
   });
 
@@ -322,10 +339,10 @@ describe('Task 10.4.5 Stage 6.3.5: Explore Screen Discovery Feed Parity', () => 
       expect(html).toContain('4.9');
       expect(html).toContain('(42)');
       expect(html).toContain('Live Queue');
-      expect(html).toContain('Coming Soon');
+      expect(html).toContain('View Event Details');
     });
 
-    it('renders appointment badge and disabled appointment button for appointment events', () => {
+    it('renders appointment badge and View Event Details button for appointment events', () => {
       const event = createMockEvent('ev-test-appt', {
         title: 'Specialist Consultation',
         supportedModes: ['APPOINTMENT'],
@@ -334,8 +351,8 @@ describe('Task 10.4.5 Stage 6.3.5: Explore Screen Discovery Feed Parity', () => 
       const html = renderToStaticMarkup(<EventCard event={event} />);
 
       expect(html).toContain('Appointment');
-      expect(html).toContain('Book Appointment');
-      expect(html).toContain('Coming Soon');
+      expect(html).toContain('View Event Details');
+      expect(html).not.toContain('Coming Soon');
       expect(html).not.toContain('Live Queue');
     });
 

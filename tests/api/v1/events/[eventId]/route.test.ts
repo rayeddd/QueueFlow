@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { GET } from '@/app/api/v1/events/[eventId]/route';
+import { GET, OPTIONS } from '@/app/api/v1/events/[eventId]/route';
 import { NextRequest } from 'next/server';
 
 vi.mock('@/lib/firebase/admin', () => ({
@@ -271,5 +271,39 @@ describe('GET /api/v1/events/[eventId]', () => {
     expect(res.status).toBe(500);
     const json = await res.json();
     expect(json.error).toBe('Internal server error');
+  });
+
+  it('returns Capacitor CORS headers for allowed origin on OPTIONS and GET, and omits for disallowed origins', async () => {
+    const optReq = new NextRequest(new URL('/api/v1/events/evt_1', 'http://localhost'), {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://localhost' },
+    });
+    const optRes = await OPTIONS(optReq);
+    expect(optRes.status).toBe(204);
+    expect(optRes.headers.get('Access-Control-Allow-Origin')).toBe('https://localhost');
+
+    mockDocGet.mockResolvedValueOnce({
+      exists: true,
+      id: 'evt_1',
+      data: () => ({
+        title: 'CORS Event',
+        status: 'ACTIVE',
+        category: 'CLINIC',
+        hostDisplayName: 'Host',
+      }),
+    });
+    const getReq = new NextRequest(new URL('/api/v1/events/evt_1', 'http://localhost'), {
+      headers: { Origin: 'https://localhost' },
+    });
+    const getRes = await GET(getReq, { params: Promise.resolve({ eventId: 'evt_1' }) });
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get('Access-Control-Allow-Origin')).toBe('https://localhost');
+
+    const badReq = new NextRequest(new URL('/api/v1/events/evt_1', 'http://localhost'), {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://evil.example.com' },
+    });
+    const badRes = await OPTIONS(badReq);
+    expect(badRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
   });
 });

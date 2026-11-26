@@ -2,17 +2,54 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { getYouTubeWatchUrl } from "@/lib/events/youtube";
 
+function isAllowedOrigin(origin: string | null): boolean {
+  if (!origin) return false;
+  if (origin === "https://localhost" || origin === "capacitor://localhost") {
+    return true;
+  }
+  if (process.env.NODE_ENV !== "production") {
+    return origin === "http://localhost:5173" || origin === "http://localhost:4173";
+  }
+  return false;
+}
+
+function getCorsHeaders(origin: string | null): Record<string, string> {
+  if (isAllowedOrigin(origin)) {
+    return {
+      "Access-Control-Allow-Origin": origin!,
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type",
+      "Access-Control-Max-Age": "86400",
+      Vary: "Origin",
+    };
+  }
+  return {
+    Vary: "Origin",
+  };
+}
+
+export async function OPTIONS(req: NextRequest) {
+  const origin = req.headers.get("origin");
+  return new NextResponse(null, {
+    status: 204,
+    headers: getCorsHeaders(origin),
+  });
+}
+
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ eventId: string }> }
 ) {
+  const origin = req.headers.get("origin");
+  const corsHeaders = getCorsHeaders(origin);
+
   try {
     const { eventId } = await params;
 
     if (!eventId) {
       return NextResponse.json(
         { error: "Event ID is required" },
-        { status: 400 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
@@ -22,7 +59,7 @@ export async function GET(
     if (!eventDoc.exists) {
       return NextResponse.json(
         { error: "Event not found" },
-        { status: 404 }
+        { status: 404, headers: corsHeaders }
       );
     }
 
@@ -31,7 +68,7 @@ export async function GET(
     if (data?.status !== "ACTIVE") {
       return NextResponse.json(
         { error: "Event not found" }, // Return 404 to avoid exposing existence of non-public events
-        { status: 404 }
+        { status: 404, headers: corsHeaders }
       );
     }
 
@@ -63,12 +100,12 @@ export async function GET(
           : null,
     };
 
-    return NextResponse.json({ data: event });
+    return NextResponse.json({ data: event }, { headers: corsHeaders });
   } catch (error) {
     console.error("Error fetching event:", error);
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500 }
+      { status: 500, headers: corsHeaders }
     );
   }
 }

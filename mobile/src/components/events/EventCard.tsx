@@ -1,7 +1,8 @@
 import { useState, type FC } from 'react';
-import { Users, Calendar, MapPin, Clock, User, Star, HelpCircle } from 'lucide-react';
+import { Users, Calendar, MapPin, Clock, User, Star, HelpCircle, ArrowRight } from 'lucide-react';
 import { QueueFlowLogo } from '../brand/QueueFlowLogo';
 import { EventRatingsModal } from '../ratings/EventRatingSection';
+import { useOptionalNavigation } from '../../context/NavigationContext';
 import {
   type DiscoveryEventItem,
   isAppointmentEvent,
@@ -19,10 +20,15 @@ export interface EventCardProps {
 export const EventCard: FC<EventCardProps> = ({ event }) => {
   const [imageError, setImageError] = useState(false);
   const [showReviews, setShowReviews] = useState(false);
+  const nav = useOptionalNavigation();
 
   const isAppointment = isAppointmentEvent(event);
   const isLiveQueue = isLiveQueueEvent(event);
   const isActive = event.status === 'ACTIVE';
+
+  const openDetails = () => {
+    nav?.pushRoute({ name: 'event-detail', eventId: event.id });
+  };
 
   const showCoverImage = Boolean(event.coverImageUrl) && !imageError;
 
@@ -173,28 +179,28 @@ export const EventCard: FC<EventCardProps> = ({ event }) => {
           )}
         </div>
 
-        {/* Action Button: Clearly disabled with Coming Soon indication per Stage 6.3.5 scope */}
+        {/* Action Button: Open Event Details */}
         <div className="mt-3 pt-3 border-t border-white/5">
           <button
             type="button"
-            disabled
-            aria-disabled="true"
-            aria-label={`${isAppointment ? 'Appointment booking' : 'Queue joining'} coming soon`}
-            className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-not-allowed opacity-80 ${
+            onClick={openDetails}
+            data-testid={`event-card-open-${event.id}`}
+            aria-label={`View details for ${event.title}`}
+            className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 ${
               isAppointment
-                ? 'bg-indigo-600/25 text-indigo-200 border border-indigo-500/30'
-                : 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/30'
+                ? 'bg-indigo-600/25 hover:bg-indigo-600/35 text-indigo-100 border border-indigo-500/35'
+                : 'bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-100 border border-cyan-500/35'
             }`}
           >
-            {isAppointment ? (
-              <Calendar className="w-4 h-4 text-indigo-300 shrink-0" />
-            ) : (
-              <Users className="w-4 h-4 text-cyan-300 shrink-0" />
-            )}
-            <span>{isAppointment ? 'Book Appointment' : 'Join Queue'}</span>
-            <span className="text-[10px] font-normal uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-slate-300 ml-1">
-              Coming Soon
+            <span className="flex items-center gap-2">
+              {isAppointment ? (
+                <Calendar className="w-4 h-4 text-indigo-300 shrink-0" />
+              ) : (
+                <Users className="w-4 h-4 text-cyan-300 shrink-0" />
+              )}
+              <span>View Event Details</span>
             </span>
+            <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
         </div>
       </div>
