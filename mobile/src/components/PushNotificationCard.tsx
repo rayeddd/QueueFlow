@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
-  Smartphone,
   Radio,
 } from 'lucide-react';
 import {
@@ -19,7 +18,6 @@ import {
   getRegisteredTokenHash,
   subscribeToPushState,
   sanitizePushErrorMessage,
-  QUEUEFLOW_NOTIFICATION_CHANNEL_ID,
 } from '../lib/notifications';
 
 import type { NavTab } from '../context/NavigationContext';
@@ -48,12 +46,11 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
     !isAndroid ? 'unsupported' : !pluginAvailable ? 'plugin-unavailable' : 'checking'
   );
   const [isRegistered, setIsRegistered] = useState<boolean>(false);
-  const [tokenHash, setTokenHash] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Check initial permission status, existing token hash, and subscribe to live push state
+  // Check initial permission status and subscribe to live push state
   useEffect(() => {
     let mounted = true;
     const unsubscribe =
@@ -62,7 +59,6 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
             if (!mounted) return;
             setPermission(snapshot.permission);
             setIsRegistered(snapshot.isRegistered);
-            setTokenHash(snapshot.tokenHash);
           })
         : () => {};
 
@@ -71,19 +67,12 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
         if (!mounted) return;
         setPermission(status);
         const existingHash = getRegisteredTokenHash();
-        if (existingHash && status === 'granted') {
-          setIsRegistered(true);
-          setTokenHash(existingHash);
-        } else {
-          setIsRegistered(false);
-          setTokenHash(null);
-        }
+        setIsRegistered(Boolean(existingHash && status === 'granted'));
       })
       .catch((err: unknown) => {
         if (!mounted) return;
         setPermission('error');
         setIsRegistered(false);
-        setTokenHash(null);
         setError(sanitize(err, 'Unable to check notification permissions.'));
       });
 
@@ -105,10 +94,9 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
 
     try {
       const result = await requestAndRegisterPushNotifications({
-        onTokenRegistered: (hash: string) => {
+        onTokenRegistered: () => {
           setIsRegistered(true);
-          setTokenHash(hash);
-          setFeedback('Device successfully registered for FCM notifications.');
+          setFeedback('Push notifications enabled for this device.');
         },
         onError: (err: string) => {
           setError(sanitize(err, 'Push registration failed.'));
@@ -119,10 +107,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
       setPermission(result.permission || 'error');
       if (result.isRegistered) {
         setIsRegistered(true);
-        if (result.registeredTokenHash) {
-          setTokenHash(result.registeredTokenHash);
-        }
-        setFeedback('Device successfully registered for FCM notifications.');
+        setFeedback('Push notifications enabled for this device.');
       } else {
         setIsRegistered(false);
         if (
@@ -152,8 +137,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
       const res = await unregisterPushNotifications();
       if (res.success) {
         setIsRegistered(false);
-        setTokenHash(null);
-        setFeedback('Device unregistered from push notifications.');
+        setFeedback('Push notifications disabled for this device.');
       } else {
         setError(sanitize(res.error, 'Failed to unregister device.'));
       }
@@ -203,25 +187,25 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
 
   const isPluginMissing = isAndroid && (!pluginAvailable || permission === 'plugin-unavailable');
   const isUnsupportedPlatform = !isAndroid || permission === 'unsupported';
-  const showAndroidChannelRow = pushSupported && permission !== 'plugin-unavailable';
+  const showSupportedBadge = pushSupported && permission !== 'plugin-unavailable';
 
   return (
-    <section className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3.5 shadow-xl shadow-black/30">
+    <section className="rounded-2xl bg-[#131127] border border-white/10 p-4 space-y-3.5 shadow-xl">
       <div className="flex items-center justify-between">
         <div className="flex items-center space-x-2">
           <Bell className="w-4 h-4 text-cyan-400" />
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-            Native Android FCM Push
+            Push Notifications
           </h3>
         </div>
         <span
           className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-            showAndroidChannelRow
+            showSupportedBadge
               ? 'bg-emerald-950 text-emerald-400 border border-emerald-800/60'
               : 'bg-amber-950 text-amber-400 border border-amber-800/60'
           }`}
         >
-          {!isAndroid ? 'Web / Preview' : isPluginMissing ? 'Plugin Unavailable' : 'Android Native'}
+          {!isAndroid ? 'Preview' : isPluginMissing ? 'Unavailable' : 'Supported'}
         </span>
       </div>
 
@@ -284,29 +268,14 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
         </div>
       )}
 
-      <div className="space-y-2 bg-slate-950/60 rounded-xl p-3 border border-slate-800/80 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-slate-400">Platform:</span>
-          <span className="font-semibold text-white flex items-center space-x-1">
-            <Smartphone className="w-3.5 h-3.5 text-cyan-400" />
-            <span>{isAndroid ? 'Android (Capacitor 8)' : 'Web Browser Preview'}</span>
-          </span>
-        </div>
-
-        {showAndroidChannelRow && (
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">Notification Channel:</span>
-            <span className="font-mono text-[11px] text-cyan-300">{QUEUEFLOW_NOTIFICATION_CHANNEL_ID}</span>
-          </div>
-        )}
-
+      <div className="space-y-2 bg-[#0B0A1A]/70 rounded-xl p-3 border border-white/10 text-xs">
         <div className="flex items-center justify-between">
           <span className="text-slate-400">Permission:</span>
           <span className="font-semibold">{renderPermissionLabel()}</span>
         </div>
 
         <div className="flex items-center justify-between">
-          <span className="text-slate-400">Registration State:</span>
+          <span className="text-slate-400">Alert Delivery:</span>
           <span className="font-semibold">
             {isRegistered ? (
               <span className="text-emerald-400 flex items-center space-x-1">
@@ -318,18 +287,6 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
             )}
           </span>
         </div>
-
-        {tokenHash && (
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">Token Hash:</span>
-            <span
-              className="font-mono text-[10px] text-slate-300 select-all max-w-[170px] truncate"
-              title={tokenHash}
-            >
-              {tokenHash.slice(0, 12)}...{tokenHash.slice(-8)}
-            </span>
-          </div>
-        )}
       </div>
 
       {/* Interactive Controls */}

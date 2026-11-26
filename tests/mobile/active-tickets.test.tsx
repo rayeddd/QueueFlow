@@ -321,10 +321,9 @@ describe('Task 10.4.5 Stage 4 — Live Queue Ticket Tracking UI', () => {
       expect(markup).toContain('Estimated Queue Position');
       expect(markup).toContain('5 people ahead of you');
       expect(markup).toContain('Refresh Position');
-      expect(markup).toContain('data-testid="ticket-id-display"');
-      expect(markup).toContain('tkt_live_100');
-      expect(markup).toContain('data-testid="event-id-display"');
-      expect(markup).toContain('evt_advising');
+      expect(markup).not.toContain('data-testid="ticket-id-display"');
+      expect(markup).not.toContain('data-testid="event-id-display"');
+      expect(markup).not.toContain('Originating Tab');
       expect(markup).toContain('Student Union, Level 2');
     });
 

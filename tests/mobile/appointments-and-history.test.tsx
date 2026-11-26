@@ -380,10 +380,9 @@ describe('Task 10.4.5 Stage 5 — Mobile Appointments & History Experience', () 
       expect(markup).toContain('America/Chicago');
       expect(markup).toContain('Career Center, Room 105');
       expect(markup).toContain('Coach Taylor');
-      expect(markup).toContain('data-testid="appointment-id-display"');
-      expect(markup).toContain('appt_detail_99');
-      expect(markup).toContain('data-testid="event-id-display"');
-      expect(markup).toContain('evt_careers');
+      expect(markup).not.toContain('data-testid="appointment-id-display"');
+      expect(markup).not.toContain('data-testid="event-id-display"');
+      expect(markup).not.toContain('Originating Tab');
     });
 
     it('renders CHECKED IN status badge and arrival guidance when attendee checks in', () => {

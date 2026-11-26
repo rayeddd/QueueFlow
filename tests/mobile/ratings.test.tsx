@@ -731,7 +731,7 @@ describe('Stage C — Mobile Rating, Review & Completed-Visit Experience', () =>
       expect(ratedHtml).toContain('aria-label="View ratings and reviews for Rated Walk-in Desk"');
       expect(ratedHtml).toContain('4.8');
       expect(ratedHtml).toContain('(19)');
-      expect(ratedHtml).toContain('Join Queue');
+      expect(ratedHtml).toContain('View Event Details');
 
       const unratedEvent: DiscoveryEventItem = {
         ...ratedEvent,
@@ -742,7 +742,7 @@ describe('Stage C — Mobile Rating, Review & Completed-Visit Experience', () =>
       const unratedHtml = renderToStaticMarkup(<EventCard event={unratedEvent} />);
       expect(unratedHtml).toContain('data-testid="event-card-rating-ev-unrated"');
       expect(unratedHtml).toContain('Reviews');
-      expect(unratedHtml).toContain('Join Queue');
+      expect(unratedHtml).toContain('View Event Details');
     });
 
     it('renders EventRatingsModal with top-level z-50 layer and Android safe-area bottom spacing', () => {

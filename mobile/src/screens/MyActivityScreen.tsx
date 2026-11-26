@@ -304,32 +304,6 @@ export const MyActivityScreen: FC<MyActivityScreenProps> = ({ initialSegment = '
                 </div>
               </div>
             )}
-
-            {/* Development-only detail navigation test trigger */}
-            {Boolean(import.meta.env.DEV) && (
-              <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-800/80 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-200">Stage 3 Detail Routing Test</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-mono">
-                    TicketDetailView
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Verify full-screen detail view routing with back navigation restoring this tab:
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openTicketDetail('evt_sample_advising', 'tkt_sample_101')}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors min-h-[44px]"
-                >
-                  <span className="flex items-center space-x-2">
-                    <Ticket className="w-4 h-4" />
-                    <span>Open Sample Ticket Detail (A-101)</span>
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -448,10 +422,12 @@ export const MyActivityScreen: FC<MyActivityScreenProps> = ({ initialSegment = '
                               : 'Scheduled Date'}
                           </span>
                         </div>
-                        <div className="flex items-center space-x-1.5 text-slate-200 font-mono font-semibold">
-                          <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>{appt.apptData?.displayTime || '10:30 AM'}</span>
-                        </div>
+                        {appt.apptData?.displayTime && (
+                          <div className="flex items-center space-x-1.5 text-slate-200 font-mono font-semibold">
+                            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>{appt.apptData.displayTime}</span>
+                          </div>
+                        )}
                       </div>
 
                       {appt.location?.placeName && (
@@ -488,35 +464,9 @@ export const MyActivityScreen: FC<MyActivityScreenProps> = ({ initialSegment = '
                 <div className="space-y-1">
                   <h3 className="text-sm font-bold text-white">No Upcoming Appointments</h3>
                   <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
-                    Scheduled advising sessions, financial aid appointments, and office hours will appear here.
+                    When you book an appointment, your scheduled date and time will appear here.
                   </p>
                 </div>
-              </div>
-            )}
-
-            {/* Development-only detail navigation test trigger */}
-            {Boolean(import.meta.env.DEV) && (
-              <div className="p-4 rounded-xl bg-slate-900/70 border border-slate-800/80 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-200">Stage 3 Detail Routing Test</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 font-mono">
-                    AppointmentDetailView
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Verify full-screen detail view routing with back navigation restoring this tab:
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openAppointmentDetail('evt_sample_career', 'appt_sample_202')}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors min-h-[44px]"
-                >
-                  <span className="flex items-center space-x-2">
-                    <Calendar className="w-4 h-4" />
-                    <span>Open Sample Appointment Detail (Slot #14)</span>
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
               </div>
             )}
           </div>

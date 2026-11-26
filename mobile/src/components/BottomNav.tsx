@@ -1,5 +1,5 @@
 import type { FC } from 'react';
-import { Compass, Ticket, User } from 'lucide-react';
+import { Compass, Ticket, CalendarPlus, User } from 'lucide-react';
 import type { NavTab } from '../context/NavigationContext';
 
 export type { NavTab };
@@ -18,6 +18,7 @@ export const BottomNav: FC<BottomNavProps> = ({ activeTab, onSelectTab, hidden =
   const items = [
     { id: 'explore' as const, label: 'Explore', icon: Compass },
     { id: 'activity' as const, label: 'My Activity', icon: Ticket },
+    { id: 'host' as const, label: 'Host', icon: CalendarPlus },
     { id: 'profile' as const, label: 'Profile', icon: User },
   ];
 
@@ -27,7 +28,7 @@ export const BottomNav: FC<BottomNavProps> = ({ activeTab, onSelectTab, hidden =
       role="tablist"
       className="fixed bottom-0 inset-x-0 z-40 bg-[#131127]/90 backdrop-blur-xl border-t border-white/10 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 px-3 shadow-2xl transition-all"
     >
-      <div className="max-w-md mx-auto grid grid-cols-3 items-center justify-between">
+      <div className="max-w-md mx-auto grid grid-cols-4 items-center justify-between">
         {items.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;

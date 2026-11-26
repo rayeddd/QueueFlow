@@ -228,7 +228,8 @@ describe('Task 10.4.5 Stage 6.3.6: Profile & Authentication Polish', () => {
       expect(markup).not.toContain('Start fresh guest session');
 
       // Preserved Push Notification & Preferences Cards
-      expect(markup).toContain('Native Android FCM Push');
+      expect(markup).toContain('Push Notifications');
+      expect(markup).not.toContain('Native Android FCM Push');
       expect(markup).toContain('Notification Preferences');
     });
 
@@ -285,7 +286,8 @@ describe('Task 10.4.5 Stage 6.3.6: Profile & Authentication Polish', () => {
       expect(markup).not.toContain('Save This Session');
 
       // Preserved Push and Notification Preferences Cards
-      expect(markup).toContain('Native Android FCM Push');
+      expect(markup).toContain('Push Notifications');
+      expect(markup).not.toContain('Native Android FCM Push');
       expect(markup).toContain('Notification Preferences');
     });
   });

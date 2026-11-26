@@ -3,16 +3,22 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   transitionTab,
+  transitionPushRoute,
+  transitionPopRoute,
+  transitionReplaceRoute,
+  transitionReturnToTab,
   transitionOpenTicket,
   transitionOpenAppointment,
   transitionBack,
   registerHardwareBackButton,
+  createEmptyTabStacks,
   NavigationProvider,
   useNavigation,
   type NavigationState,
   type NavTab,
 } from '../../mobile/src/context/NavigationContext';
 import { BottomNav } from '../../mobile/src/components/BottomNav';
+import { HostHubScreen } from '../../mobile/src/screens/HostHubScreen';
 import { TicketDetailScreen } from '../../mobile/src/screens/TicketDetailScreen';
 import { AppointmentDetailScreen } from '../../mobile/src/screens/AppointmentDetailScreen';
 import { ExploreScreen } from '../../mobile/src/screens/ExploreScreen';
@@ -519,15 +525,15 @@ describe('Task 10.4.5 Stage 3: Mobile Navigation Shell & View Routing', () => {
         </NavigationProvider>
       );
 
-      expect(markup).toContain('tkt-token-01');
-      expect(markup).toContain('evt-adv-400');
       expect(markup).toContain('From My Activity');
       expect(markup).toContain('Back');
       expect(markup).toContain('aria-label="Go back"');
       expect(markup).toContain('min-h-[48px]');
+      expect(markup).not.toContain('data-testid="ticket-id-display"');
+      expect(markup).not.toContain('Originating Tab');
     });
 
-    it('AppointmentDetailScreen renders eventId, ticketId, and originating tab', () => {
+    it('AppointmentDetailScreen renders back navigation without leaking raw IDs', () => {
       const markup = renderToStaticMarkup(
         <NavigationProvider initialTab="activity">
           <AppointmentDetailScreen
@@ -538,12 +544,12 @@ describe('Task 10.4.5 Stage 3: Mobile Navigation Shell & View Routing', () => {
         </NavigationProvider>
       );
 
-      expect(markup).toContain('appt-slot-22');
-      expect(markup).toContain('evt-fin-aid');
       expect(markup).toContain('From My Activity');
       expect(markup).toContain('Back');
       expect(markup).toContain('aria-label="Go back"');
       expect(markup).toContain('min-h-[48px]');
+      expect(markup).not.toContain('data-testid="appointment-id-display"');
+      expect(markup).not.toContain('Originating Tab');
     });
 
     it('ExploreScreen renders hero branding and discovery search controls', () => {
@@ -559,7 +565,7 @@ describe('Task 10.4.5 Stage 3: Mobile Navigation Shell & View Routing', () => {
       expect(markup).toContain('Search by name, place, or host...');
     });
 
-    it('MyActivityScreen renders segmented controls for Active, Appts, and History', () => {
+    it('MyActivityScreen renders segmented controls and clean copy without dev routing cards', () => {
       const markup = renderToStaticMarkup(
         <NavigationProvider initialTab="activity">
           <MyActivityScreen />
@@ -571,24 +577,151 @@ describe('Task 10.4.5 Stage 3: Mobile Navigation Shell & View Routing', () => {
       expect(markup).toContain('Active');
       expect(markup).toContain('Appts');
       expect(markup).toContain('History');
-      expect(markup).toContain('Open Sample Ticket Detail (A-101)');
+      expect(markup).not.toContain('Stage 3 Detail Routing Test');
+      expect(markup).not.toContain('Open Sample Ticket Detail (A-101)');
+      expect(markup).not.toContain('Open Sample Appointment Detail (Slot #14)');
     });
 
-    it('MyActivityScreen suppresses sample controls when import.meta.env.DEV is false', () => {
-      const origDev = import.meta.env.DEV;
-      try {
-        (import.meta.env as Record<string, unknown>).DEV = false;
-        const markup = renderToStaticMarkup(
-          <NavigationProvider initialTab="activity">
-            <MyActivityScreen />
-          </NavigationProvider>
-        );
-        expect(markup).toContain('My Activity');
-        expect(markup).not.toContain('Open Sample Ticket Detail (A-101)');
-        expect(markup).not.toContain('Open Sample Appointment Detail (Slot #14)');
-      } finally {
-        (import.meta.env as Record<string, unknown>).DEV = origDev;
-      }
+    it('BottomNav renders all four tabs (Explore, My Activity, Host, Profile)', () => {
+      const markup = renderToStaticMarkup(
+        <BottomNav activeTab="host" onSelectTab={vi.fn()} />
+      );
+
+      expect(markup).toContain('Explore');
+      expect(markup).toContain('My Activity');
+      expect(markup).toContain('Host');
+      expect(markup).toContain('Profile');
+      expect(markup).toContain('grid-cols-4');
+    });
+
+    it('HostHubScreen renders honest guest sign-in gate when anonymous', () => {
+      const markup = renderToStaticMarkup(
+        <NavigationProvider initialTab="host">
+          <HostHubScreen />
+        </NavigationProvider>
+      );
+
+      expect(markup).toContain('Host Hub');
+      expect(markup).toContain('Sign In to Host Events');
+      expect(markup).toContain('Sign In or Save Session');
+    });
+  });
+
+  describe('R1 Typed Stack, Independent Tab History & Modal Back Priority', () => {
+    it('maintains independent navigation stacks across all 4 tabs', () => {
+      let state: NavigationState = {
+        activeTab: 'explore',
+        activeDetail: null,
+        tabStacks: createEmptyTabStacks(),
+      };
+
+      state = transitionPushRoute(state, { name: 'event-detail', eventId: 'evt-1' });
+      state = transitionPushRoute(state, { name: 'join-queue', eventId: 'evt-1' });
+      expect(state.tabStacks?.explore).toHaveLength(2);
+
+      // Switch to host tab -> host stack is empty, explore stack preserved
+      state = transitionTab(state, 'host');
+      expect(state.activeTab).toBe('host');
+      expect(state.tabStacks?.explore).toHaveLength(2);
+      expect(state.tabStacks?.host).toHaveLength(0);
+
+      // Switch back to explore -> explore stack is intact
+      state = transitionTab(state, 'explore');
+      expect(state.tabStacks?.explore).toHaveLength(2);
+      expect(state.tabStacks?.explore[1]).toEqual({ name: 'join-queue', eventId: 'evt-1' });
+    });
+
+    it('supports push, pop, replace, and returnToTab without duplicate consecutive routes', () => {
+      let state: NavigationState = {
+        activeTab: 'explore',
+        activeDetail: null,
+        tabStacks: createEmptyTabStacks(),
+      };
+
+      state = transitionPushRoute(state, { name: 'event-detail', eventId: 'evt-1' });
+      const dup = transitionPushRoute(state, { name: 'event-detail', eventId: 'evt-1' });
+      expect(dup).toBe(state);
+
+      state = transitionReplaceRoute(state, {
+        name: 'ticket-detail',
+        eventId: 'evt-1',
+        ticketId: 'tkt-9',
+      });
+      expect(state.tabStacks?.explore).toEqual([
+        { name: 'ticket-detail', eventId: 'evt-1', ticketId: 'tkt-9' },
+      ]);
+      expect(state.activeDetail).toEqual({
+        type: 'ticket',
+        eventId: 'evt-1',
+        ticketId: 'tkt-9',
+        originatingTab: 'explore',
+      });
+
+      state = transitionPopRoute(state);
+      expect(state.tabStacks?.explore).toHaveLength(0);
+      expect(state.activeDetail).toBeNull();
+
+      state = transitionPushRoute(state, { name: 'event-detail', eventId: 'evt-2' });
+      state = transitionReturnToTab(state, 'explore');
+      expect(state.tabStacks?.explore).toHaveLength(0);
+    });
+
+    it('enforces hardware Back priority: modal -> stack pop -> explore root -> minimize', () => {
+      vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+      let state: NavigationState = {
+        activeTab: 'activity',
+        activeDetail: null,
+        tabStacks: createEmptyTabStacks(),
+      };
+      state = transitionOpenTicket(state, 'evt-1', 'tkt-1');
+
+      let modalOpen = true;
+      const dismissTopModal = vi.fn(() => {
+        if (!modalOpen) return false;
+        modalOpen = false;
+        return true;
+      });
+      const goBack = vi.fn(() => {
+        const res = transitionBack(state);
+        state = res.nextState;
+      });
+      const selectTab = vi.fn((tab: NavTab) => {
+        state = transitionTab(state, tab);
+      });
+      const minimizeApp = vi.fn();
+
+      const cleanup = registerHardwareBackButton(() => state, {
+        dismissTopModal,
+        goBack,
+        selectTab,
+        minimizeApp,
+      });
+
+      // 1. First Back dismisses modal only
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (App as any).__triggerListener('backButton');
+      expect(dismissTopModal).toHaveBeenCalledTimes(1);
+      expect(goBack).not.toHaveBeenCalled();
+
+      // 2. Second Back pops ticket detail back to activity root
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (App as any).__triggerListener('backButton');
+      expect(goBack).toHaveBeenCalledTimes(1);
+      expect(state.activeDetail).toBeNull();
+      expect(state.activeTab).toBe('activity');
+
+      // 3. Third Back returns from activity to explore
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (App as any).__triggerListener('backButton');
+      expect(selectTab).toHaveBeenCalledWith('explore');
+      expect(state.activeTab).toBe('explore');
+
+      // 4. Fourth Back minimizes app at explore root
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (App as any).__triggerListener('backButton');
+      expect(minimizeApp).toHaveBeenCalledTimes(1);
+
+      cleanup();
     });
   });
 });

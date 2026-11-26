@@ -4,14 +4,25 @@ import {
   useState,
   useRef,
   useEffect,
+  useCallback,
   type ReactNode,
   type FC,
 } from 'react';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { App } from '@capacitor/app';
 
-export type NavTab = 'explore' | 'activity' | 'profile';
+export type NavTab = 'explore' | 'activity' | 'host' | 'profile';
 export type DetailType = 'ticket' | 'appointment';
+
+export type AppRoute =
+  | { name: 'event-detail'; eventId: string }
+  | { name: 'join-queue'; eventId: string }
+  | { name: 'book-appointment'; eventId: string; rescheduleTicketId?: string }
+  | { name: 'ticket-detail'; eventId: string; ticketId: string }
+  | { name: 'appointment-detail'; eventId: string; ticketId: string }
+  | { name: 'host-create-event' }
+  | { name: 'host-dashboard'; eventId: string }
+  | { name: 'host-edit-event'; eventId: string };
 
 export interface DetailView {
   type: DetailType;
@@ -20,26 +31,251 @@ export interface DetailView {
   originatingTab: NavTab;
 }
 
+export type TabStacks = Record<NavTab, AppRoute[]>;
+
 export interface NavigationState {
   activeTab: NavTab;
   activeDetail: DetailView | null;
+  tabStacks?: TabStacks;
 }
 
-export interface NavigationContextValue extends NavigationState {
+export interface NavigationContextValue {
+  activeTab: NavTab;
+  activeDetail: DetailView | null;
+  currentRoute: AppRoute | null;
+  tabStacks: TabStacks;
   selectTab: (tab: NavTab) => void;
   openTicketDetail: (eventId: string, ticketId: string) => void;
   openAppointmentDetail: (eventId: string, ticketId: string) => void;
+  pushRoute: (route: AppRoute) => void;
+  popRoute: () => void;
+  replaceRoute: (route: AppRoute) => void;
+  returnToTab: (tab?: NavTab) => void;
   goBack: () => void;
+  registerModal: (onDismiss: () => void) => () => void;
+}
+
+export function createEmptyTabStacks(): TabStacks {
+  return {
+    explore: [],
+    activity: [],
+    host: [],
+    profile: [],
+  };
+}
+
+function getStacks(state: NavigationState): TabStacks {
+  if (state.tabStacks) return state.tabStacks;
+  const stacks = createEmptyTabStacks();
+  if (state.activeDetail) {
+    stacks[state.activeTab] = [
+      {
+        name: state.activeDetail.type === 'ticket' ? 'ticket-detail' : 'appointment-detail',
+        eventId: state.activeDetail.eventId,
+        ticketId: state.activeDetail.ticketId,
+      },
+    ];
+  }
+  return stacks;
+}
+
+function deriveDetailFromTop(
+  route: AppRoute | undefined,
+  originatingTab: NavTab
+): DetailView | null {
+  if (!route) return null;
+  if (route.name === 'ticket-detail') {
+    return {
+      type: 'ticket',
+      eventId: route.eventId,
+      ticketId: route.ticketId,
+      originatingTab,
+    };
+  }
+  if (route.name === 'appointment-detail') {
+    return {
+      type: 'appointment',
+      eventId: route.eventId,
+      ticketId: route.ticketId,
+      originatingTab,
+    };
+  }
+  return null;
+}
+
+function isValidRoute(route: AppRoute): boolean {
+  switch (route.name) {
+    case 'host-create-event':
+      return true;
+    case 'event-detail':
+    case 'join-queue':
+    case 'book-appointment':
+    case 'host-dashboard':
+    case 'host-edit-event':
+      return Boolean(route.eventId && route.eventId.trim());
+    case 'ticket-detail':
+    case 'appointment-detail':
+      return Boolean(route.eventId?.trim() && route.ticketId?.trim());
+  }
+}
+
+function normalizeRoute(route: AppRoute): AppRoute {
+  switch (route.name) {
+    case 'host-create-event':
+      return route;
+    case 'book-appointment':
+      return {
+        name: 'book-appointment',
+        eventId: route.eventId.trim(),
+        ...(route.rescheduleTicketId?.trim()
+          ? { rescheduleTicketId: route.rescheduleTicketId.trim() }
+          : {}),
+      };
+    case 'event-detail':
+    case 'join-queue':
+    case 'host-dashboard':
+    case 'host-edit-event':
+      return { name: route.name, eventId: route.eventId.trim() };
+    case 'ticket-detail':
+    case 'appointment-detail':
+      return {
+        name: route.name,
+        eventId: route.eventId.trim(),
+        ticketId: route.ticketId.trim(),
+      };
+  }
+}
+
+function routesEqual(a: AppRoute | undefined, b: AppRoute): boolean {
+  if (!a || a.name !== b.name) return false;
+  switch (a.name) {
+    case 'host-create-event':
+      return true;
+    case 'event-detail':
+    case 'join-queue':
+    case 'host-dashboard':
+    case 'host-edit-event':
+      return a.eventId === (b as typeof a).eventId;
+    case 'book-appointment':
+      return (
+        a.eventId === (b as typeof a).eventId &&
+        a.rescheduleTicketId === (b as typeof a).rescheduleTicketId
+      );
+    case 'ticket-detail':
+    case 'appointment-detail':
+      return (
+        a.eventId === (b as typeof a).eventId &&
+        a.ticketId === (b as typeof a).ticketId
+      );
+  }
 }
 
 // Pure transition functions for predictable state machine transitions
 export function transitionTab(state: NavigationState, tab: NavTab): NavigationState {
-  if (state.activeTab === tab && state.activeDetail === null) {
+  const stacks = getStacks(state);
+  const currentStack = stacks[tab];
+
+  // Tapping the already-active tab pops it back to its root screen
+  if (state.activeTab === tab) {
+    if (currentStack.length === 0 && state.activeDetail === null) {
+      return state;
+    }
+    return {
+      activeTab: tab,
+      activeDetail: null,
+      tabStacks: {
+        ...stacks,
+        [tab]: [],
+      },
+    };
+  }
+
+  // Switching to another tab preserves each tab's independent stack
+  const top = currentStack[currentStack.length - 1];
+  return {
+    activeTab: tab,
+    activeDetail: deriveDetailFromTop(top, tab),
+    tabStacks: stacks,
+  };
+}
+
+export function transitionPushRoute(state: NavigationState, rawRoute: AppRoute): NavigationState {
+  if (!isValidRoute(rawRoute)) return state;
+  const route = normalizeRoute(rawRoute);
+  const stacks = getStacks(state);
+  const currentStack = stacks[state.activeTab];
+  const top = currentStack[currentStack.length - 1];
+
+  if (routesEqual(top, route)) {
+    return state;
+  }
+
+  const nextStack = [...currentStack, route];
+  return {
+    activeTab: state.activeTab,
+    activeDetail: deriveDetailFromTop(route, state.activeTab),
+    tabStacks: {
+      ...stacks,
+      [state.activeTab]: nextStack,
+    },
+  };
+}
+
+export function transitionPopRoute(state: NavigationState): NavigationState {
+  const stacks = getStacks(state);
+  const currentStack = stacks[state.activeTab];
+  if (currentStack.length === 0) {
+    if (state.activeDetail === null) return state;
+    return {
+      activeTab: state.activeTab,
+      activeDetail: null,
+      tabStacks: stacks,
+    };
+  }
+
+  const nextStack = currentStack.slice(0, -1);
+  const nextTop = nextStack[nextStack.length - 1];
+  return {
+    activeTab: state.activeTab,
+    activeDetail: deriveDetailFromTop(nextTop, state.activeTab),
+    tabStacks: {
+      ...stacks,
+      [state.activeTab]: nextStack,
+    },
+  };
+}
+
+export function transitionReplaceRoute(state: NavigationState, rawRoute: AppRoute): NavigationState {
+  if (!isValidRoute(rawRoute)) return state;
+  const route = normalizeRoute(rawRoute);
+  const stacks = getStacks(state);
+  const currentStack = stacks[state.activeTab];
+  const nextStack =
+    currentStack.length === 0 ? [route] : [...currentStack.slice(0, -1), route];
+
+  return {
+    activeTab: state.activeTab,
+    activeDetail: deriveDetailFromTop(route, state.activeTab),
+    tabStacks: {
+      ...stacks,
+      [state.activeTab]: nextStack,
+    },
+  };
+}
+
+export function transitionReturnToTab(state: NavigationState, tab?: NavTab): NavigationState {
+  const targetTab = tab ?? state.activeTab;
+  const stacks = getStacks(state);
+  if (state.activeTab === targetTab && stacks[targetTab].length === 0 && state.activeDetail === null) {
     return state;
   }
   return {
-    activeTab: tab,
+    activeTab: targetTab,
     activeDetail: null,
+    tabStacks: {
+      ...stacks,
+      [targetTab]: [],
+    },
   };
 }
 
@@ -48,30 +284,7 @@ export function transitionOpenTicket(
   eventId: string,
   ticketId: string
 ): NavigationState {
-  if (!eventId || typeof eventId !== 'string' || !eventId.trim()) return state;
-  if (!ticketId || typeof ticketId !== 'string' || !ticketId.trim()) return state;
-
-  const cleanEventId = eventId.trim();
-  const cleanTicketId = ticketId.trim();
-
-  // Suppress duplicate navigation to identical ticket
-  if (
-    state.activeDetail?.type === 'ticket' &&
-    state.activeDetail.eventId === cleanEventId &&
-    state.activeDetail.ticketId === cleanTicketId
-  ) {
-    return state;
-  }
-
-  return {
-    ...state,
-    activeDetail: {
-      type: 'ticket',
-      eventId: cleanEventId,
-      ticketId: cleanTicketId,
-      originatingTab: state.activeTab,
-    },
-  };
+  return transitionPushRoute(state, { name: 'ticket-detail', eventId, ticketId });
 }
 
 export function transitionOpenAppointment(
@@ -79,50 +292,30 @@ export function transitionOpenAppointment(
   eventId: string,
   ticketId: string
 ): NavigationState {
-  if (!eventId || typeof eventId !== 'string' || !eventId.trim()) return state;
-  if (!ticketId || typeof ticketId !== 'string' || !ticketId.trim()) return state;
-
-  const cleanEventId = eventId.trim();
-  const cleanTicketId = ticketId.trim();
-
-  // Suppress duplicate navigation to identical appointment
-  if (
-    state.activeDetail?.type === 'appointment' &&
-    state.activeDetail.eventId === cleanEventId &&
-    state.activeDetail.ticketId === cleanTicketId
-  ) {
-    return state;
-  }
-
-  return {
-    ...state,
-    activeDetail: {
-      type: 'appointment',
-      eventId: cleanEventId,
-      ticketId: cleanTicketId,
-      originatingTab: state.activeTab,
-    },
-  };
+  return transitionPushRoute(state, { name: 'appointment-detail', eventId, ticketId });
 }
 
 export function transitionBack(
   state: NavigationState
 ): { nextState: NavigationState; shouldMinimize: boolean } {
-  if (state.activeDetail !== null) {
+  const stacks = getStacks(state);
+  const currentStack = stacks[state.activeTab];
+
+  if (currentStack.length > 0 || state.activeDetail !== null) {
     return {
-      nextState: {
-        activeTab: state.activeDetail.originatingTab,
-        activeDetail: null,
-      },
+      nextState: transitionPopRoute(state),
       shouldMinimize: false,
     };
   }
 
   if (state.activeTab !== 'explore') {
+    const exploreStack = stacks.explore;
+    const exploreTop = exploreStack[exploreStack.length - 1];
     return {
       nextState: {
         activeTab: 'explore',
-        activeDetail: null,
+        activeDetail: deriveDetailFromTop(exploreTop, 'explore'),
+        tabStacks: stacks,
       },
       shouldMinimize: false,
     };
@@ -135,6 +328,7 @@ export function transitionBack(
 }
 
 export interface BackButtonActions {
+  dismissTopModal?: () => boolean;
   goBack: () => void;
   selectTab: (tab: NavTab) => void;
   minimizeApp: () => void;
@@ -152,8 +346,15 @@ export function registerHardwareBackButton(
   let listenerHandle: PluginListenerHandle | null = null;
 
   App.addListener('backButton', () => {
+    if (actions.dismissTopModal && actions.dismissTopModal()) {
+      return;
+    }
+
     const current = getState();
-    if (current.activeDetail) {
+    const stacks = getStacks(current);
+    const hasStack = stacks[current.activeTab].length > 0 || current.activeDetail !== null;
+
+    if (hasStack) {
       actions.goBack();
     } else if (current.activeTab !== 'explore') {
       actions.selectTab('explore');
@@ -191,24 +392,75 @@ export const NavigationProvider: FC<NavigationProviderProps> = ({
   initialTab = 'explore',
   initialDetail = null,
 }) => {
-  const [navState, setNavState] = useState<NavigationState>({
-    activeTab: initialTab,
-    activeDetail: initialDetail,
+  const [navState, setNavState] = useState<NavigationState>(() => {
+    const tabStacks = createEmptyTabStacks();
+    if (initialDetail) {
+      tabStacks[initialTab] = [
+        {
+          name: initialDetail.type === 'ticket' ? 'ticket-detail' : 'appointment-detail',
+          eventId: initialDetail.eventId,
+          ticketId: initialDetail.ticketId,
+        },
+      ];
+    }
+    return {
+      activeTab: initialTab,
+      activeDetail: initialDetail,
+      tabStacks,
+    };
   });
 
-  const selectTab = (tab: NavTab) => {
+  // LIFO modal stack for deterministic Back dismissal without stale closures
+  const modalStackRef = useRef<Array<{ id: number; onDismiss: () => void }>>([]);
+  const nextModalIdRef = useRef(1);
+
+  const registerModal = useCallback((onDismiss: () => void) => {
+    const id = nextModalIdRef.current++;
+    modalStackRef.current.push({ id, onDismiss });
+    return () => {
+      modalStackRef.current = modalStackRef.current.filter((entry) => entry.id !== id);
+    };
+  }, []);
+
+  const dismissTopModal = useCallback((): boolean => {
+    const top = modalStackRef.current[modalStackRef.current.length - 1];
+    if (!top) return false;
+    top.onDismiss();
+    return true;
+  }, []);
+
+  const selectTab = useCallback((tab: NavTab) => {
     setNavState((prev) => transitionTab(prev, tab));
-  };
+  }, []);
 
-  const openTicketDetail = (eventId: string, ticketId: string) => {
+  const openTicketDetail = useCallback((eventId: string, ticketId: string) => {
     setNavState((prev) => transitionOpenTicket(prev, eventId, ticketId));
-  };
+  }, []);
 
-  const openAppointmentDetail = (eventId: string, ticketId: string) => {
+  const openAppointmentDetail = useCallback((eventId: string, ticketId: string) => {
     setNavState((prev) => transitionOpenAppointment(prev, eventId, ticketId));
-  };
+  }, []);
 
-  const goBack = () => {
+  const pushRoute = useCallback((route: AppRoute) => {
+    setNavState((prev) => transitionPushRoute(prev, route));
+  }, []);
+
+  const popRoute = useCallback(() => {
+    setNavState((prev) => transitionPopRoute(prev));
+  }, []);
+
+  const replaceRoute = useCallback((route: AppRoute) => {
+    setNavState((prev) => transitionReplaceRoute(prev, route));
+  }, []);
+
+  const returnToTab = useCallback((tab?: NavTab) => {
+    setNavState((prev) => transitionReturnToTab(prev, tab));
+  }, []);
+
+  const goBack = useCallback(() => {
+    if (dismissTopModal()) {
+      return;
+    }
     setNavState((prev) => {
       const { nextState, shouldMinimize } = transitionBack(prev);
       if (shouldMinimize && Capacitor.isPluginAvailable('App')) {
@@ -216,7 +468,7 @@ export const NavigationProvider: FC<NavigationProviderProps> = ({
       }
       return nextState;
     });
-  };
+  }, [dismissTopModal]);
 
   const stateRef = useRef(navState);
   useEffect(() => {
@@ -227,6 +479,7 @@ export const NavigationProvider: FC<NavigationProviderProps> = ({
     return registerHardwareBackButton(
       () => stateRef.current,
       {
+        dismissTopModal,
         goBack,
         selectTab,
         minimizeApp: () => {
@@ -236,17 +489,28 @@ export const NavigationProvider: FC<NavigationProviderProps> = ({
         },
       }
     );
-  }, []);
+  }, [dismissTopModal, goBack, selectTab]);
+
+  const stacks = navState.tabStacks ?? createEmptyTabStacks();
+  const activeStack = stacks[navState.activeTab];
+  const currentRoute = activeStack[activeStack.length - 1] ?? null;
 
   return (
     <NavigationContext.Provider
       value={{
         activeTab: navState.activeTab,
         activeDetail: navState.activeDetail,
+        currentRoute,
+        tabStacks: stacks,
         selectTab,
         openTicketDetail,
         openAppointmentDetail,
+        pushRoute,
+        popRoute,
+        replaceRoute,
+        returnToTab,
         goBack,
+        registerModal,
       }}
     >
       {children}
@@ -260,4 +524,8 @@ export function useNavigation(): NavigationContextValue {
     throw new Error('useNavigation must be used within a NavigationProvider');
   }
   return context;
+}
+
+export function useOptionalNavigation(): NavigationContextValue | null {
+  return useContext(NavigationContext);
 }

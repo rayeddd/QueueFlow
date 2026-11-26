@@ -13,6 +13,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useOptionalNavigation } from '../../context/NavigationContext';
 import { useMyTickets } from '../../hooks/useMyTickets';
 import type { AppointmentTicketItem } from '../../lib/api';
 
@@ -70,7 +71,8 @@ export function useMobileAuthModalController({
     }
   }, [isOpen, initialMode, clearError]);
 
-  // Handle escape key dismissal
+  // Handle escape key & Android hardware back dismissal
+  const nav = useOptionalNavigation();
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -79,8 +81,12 @@ export function useMobileAuthModalController({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+    const unregisterModal = nav?.registerModal(onClose);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      unregisterModal?.();
+    };
+  }, [isOpen, onClose, nav]);
 
   // Active records detection
   const activeAppointments = filterActiveAppointments(appointments);

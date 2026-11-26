@@ -3,7 +3,6 @@ import {
   Sliders,
   Users,
   Megaphone,
-  Calendar,
   AlertCircle,
   RefreshCw,
   Loader2,
@@ -24,7 +23,6 @@ import {
   checkPushPermissionStatus,
   getRegisteredTokenHash,
   subscribeToPushState,
-  QUEUEFLOW_NOTIFICATION_CHANNEL_ID,
 } from '../lib/notifications';
 import { useAuth } from '../context/AuthContext';
 
@@ -327,42 +325,6 @@ export const NotificationPreferencesCard: React.FC<NotificationPreferencesCardPr
               onChange={(nextVal) => handleToggle('announcements', nextVal)}
             />
           </div>
-
-          {/* Preference 3: Appointment Reminders */}
-          <div className="flex items-start justify-between space-x-3">
-            <div className="flex items-start space-x-3 flex-1 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 shrink-0 mt-0.5">
-                <Calendar className="w-4 h-4" />
-              </div>
-              <div className="space-y-1 flex-1 min-w-0">
-                <div className="flex items-center space-x-2">
-                  <label
-                    htmlFor="pref-switch-appointment-reminders"
-                    className="text-xs font-semibold text-white cursor-pointer"
-                  >
-                    Appointment Reminders
-                  </label>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                    Planned Feature
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Reminders before scheduled appointment start times.
-                </p>
-                <p className="text-[10px] text-purple-300/80 bg-purple-950/30 rounded p-1.5 border border-purple-800/30 leading-normal">
-                  Note: You can save this preference now. Automated scheduled reminder delivery is currently in development and will be activated in an upcoming update.
-                </p>
-              </div>
-            </div>
-            <ToggleSwitch
-              id="pref-switch-appointment-reminders"
-              ariaLabel="Appointment Reminders (Planned Feature)"
-              label="Appointment Reminders"
-              checked={categories.appointmentReminders}
-              disabled={!user}
-              onChange={(nextVal) => handleToggle('appointmentReminders', nextVal)}
-            />
-          </div>
         </div>
       )}
 
@@ -412,9 +374,6 @@ export const NotificationPreferencesCard: React.FC<NotificationPreferencesCardPr
                 <li>Configure your desired alert ringtone, vibration pattern, or silent delivery.</li>
               </ol>
             </div>
-            <p className="text-[10px] text-slate-500 font-mono">
-              System Channel: {QUEUEFLOW_NOTIFICATION_CHANNEL_ID} (High Importance)
-            </p>
           </div>
         )}
       </div>

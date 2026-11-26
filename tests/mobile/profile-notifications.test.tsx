@@ -124,11 +124,9 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
       expect(markup).toContain('id="pref-switch-announcements"');
       expect(markup).toContain('aria-label="Host &amp; Event Announcements"');
 
-      // Category 3: Appointment Reminders
-      expect(markup).toContain('Appointment Reminders');
-      expect(markup).toContain('Reminders before scheduled appointment start times.');
-      expect(markup).toContain('id="pref-switch-appointment-reminders"');
-      expect(markup).toContain('aria-label="Appointment Reminders (Planned Feature)"');
+      // Does not present unimplemented Appointment Reminders / Planned Feature
+      expect(markup).not.toContain('Planned Feature');
+      expect(markup).not.toContain('id="pref-switch-appointment-reminders"');
     });
 
     it('accurately reflects active boolean states on switch roles and styling', () => {
@@ -147,8 +145,6 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
       expect(markup).toMatch(/id="pref-switch-queue-proximity"[^>]*role="switch"[^>]*aria-checked="true"/);
       // Switch 2: checked false
       expect(markup).toMatch(/id="pref-switch-announcements"[^>]*role="switch"[^>]*aria-checked="false"/);
-      // Switch 3: checked true
-      expect(markup).toMatch(/id="pref-switch-appointment-reminders"[^>]*role="switch"[^>]*aria-checked="true"/);
     });
 
     it('associates form labels with switch inputs via htmlFor attributes for screen readers', () => {
@@ -156,24 +152,15 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
 
       expect(markup).toContain('for="pref-switch-queue-proximity"');
       expect(markup).toContain('for="pref-switch-announcements"');
-      expect(markup).toContain('for="pref-switch-appointment-reminders"');
     });
   });
 
-  describe('Appointment Reminder Disclosure', () => {
-    it('displays the "Planned Feature" badge alongside Appointment Reminders', () => {
+  describe('Production Copy Guard', () => {
+    it('omits Planned Feature badges and internal channel IDs from preferences UI', () => {
       const markup = renderToStaticMarkup(<NotificationPreferencesCard />);
 
-      expect(markup).toContain('Planned Feature');
-      expect(markup).toContain('bg-purple-500/20 text-purple-300');
-    });
-
-    it('clearly discloses that appointment reminder delivery is not yet implemented and saving it will not trigger current reminders', () => {
-      const markup = renderToStaticMarkup(<NotificationPreferencesCard />);
-
-      expect(markup).toContain(
-        'Note: You can save this preference now. Automated scheduled reminder delivery is currently in development and will be activated in an upcoming update.'
-      );
+      expect(markup).not.toContain('Planned Feature');
+      expect(markup).not.toContain('queueflow_alerts_v2');
     });
   });
 
@@ -282,7 +269,6 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
 
       expect(markup).toMatch(/id="pref-switch-queue-proximity"[^>]*disabled=""/);
       expect(markup).toMatch(/id="pref-switch-announcements"[^>]*disabled=""/);
-      expect(markup).toMatch(/id="pref-switch-appointment-reminders"[^>]*disabled=""/);
     });
   });
 
@@ -302,7 +288,7 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
       expect(markup).toContain('To manage alert sounds or vibration in Android Settings:');
       expect(markup).toContain('Open your device <strong class="text-slate-300">Android Settings</strong>.');
       expect(markup).toContain('Go to <strong class="text-slate-300">Apps</strong> &gt; <strong class="text-slate-300">QueueFlow</strong>.');
-      expect(markup).toContain('System Channel: queueflow_alerts_v2 (High Importance)');
+      expect(markup).not.toContain('queueflow_alerts_v2');
     });
   });
 
@@ -348,13 +334,15 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
       expect(markup).not.toContain('usr_attendee_123');
 
       // Native Push Card
-      expect(markup).toContain('Native Android FCM Push');
+      expect(markup).toContain('Push Notifications');
+      expect(markup).not.toContain('Native Android FCM Push');
+      expect(markup).not.toContain('queueflow_alerts_v2');
 
       // Notification Preferences Card
       expect(markup).toContain('Notification Preferences');
       expect(markup).toContain('Queue Progress &amp; Turn Alerts');
       expect(markup).toContain('Host &amp; Event Announcements');
-      expect(markup).toContain('Appointment Reminders');
+      expect(markup).not.toContain('Appointment Reminders');
     });
   });
 
@@ -553,7 +541,7 @@ describe('Task 10.4.5 Stage 6.2 — Mobile Profile & Settings Notification UI', 
 
       const markup = renderToStaticMarkup(<PushNotificationCard />);
 
-      expect(markup).toContain('Web / Preview');
+      expect(markup).toContain('Preview');
       expect(markup).toContain('Push notifications unavailable on this platform');
       expect(markup).toContain('Explore and My Activity continue to work normally.');
       expect(markup).toContain('Android Only');

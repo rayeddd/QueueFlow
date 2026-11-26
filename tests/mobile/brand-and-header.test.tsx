@@ -122,10 +122,17 @@ describe('Task 10.4.5 Stage 6.3.4: Brand Identity & Header Parity', () => {
       vi.mocked(NavContext.useNavigation).mockReturnValue({
         activeTab: 'explore',
         activeDetail: null,
+        currentRoute: null,
+        tabStacks: { explore: [], activity: [], host: [], profile: [] },
         selectTab: vi.fn(),
         openTicketDetail: vi.fn(),
         openAppointmentDetail: vi.fn(),
+        pushRoute: vi.fn(),
+        popRoute: vi.fn(),
+        replaceRoute: vi.fn(),
+        returnToTab: vi.fn(),
         goBack: vi.fn(),
+        registerModal: vi.fn(() => () => {}),
       });
 
       const markup = renderToStaticMarkup(<MobileAppContent />);
@@ -159,10 +166,17 @@ describe('Task 10.4.5 Stage 6.3.4: Brand Identity & Header Parity', () => {
       vi.mocked(NavContext.useNavigation).mockReturnValue({
         activeTab: 'explore',
         activeDetail: null,
+        currentRoute: null,
+        tabStacks: { explore: [], activity: [], host: [], profile: [] },
         selectTab: vi.fn(),
         openTicketDetail: vi.fn(),
         openAppointmentDetail: vi.fn(),
+        pushRoute: vi.fn(),
+        popRoute: vi.fn(),
+        replaceRoute: vi.fn(),
+        returnToTab: vi.fn(),
         goBack: vi.fn(),
+        registerModal: vi.fn(() => () => {}),
       });
 
       const markup = renderToStaticMarkup(<MobileAppContent />);
@@ -179,10 +193,17 @@ describe('Task 10.4.5 Stage 6.3.4: Brand Identity & Header Parity', () => {
       vi.mocked(NavContext.useNavigation).mockReturnValue({
         activeTab: 'activity',
         activeDetail: { type: 'ticket', eventId: 'evt-1', ticketId: 'tkt-1', originatingTab: 'activity' },
+        currentRoute: { name: 'ticket-detail', eventId: 'evt-1', ticketId: 'tkt-1' },
+        tabStacks: { explore: [], activity: [{ name: 'ticket-detail', eventId: 'evt-1', ticketId: 'tkt-1' }], host: [], profile: [] },
         selectTab: vi.fn(),
         openTicketDetail: vi.fn(),
         openAppointmentDetail: vi.fn(),
+        pushRoute: vi.fn(),
+        popRoute: vi.fn(),
+        replaceRoute: vi.fn(),
+        returnToTab: vi.fn(),
         goBack: vi.fn(),
+        registerModal: vi.fn(() => () => {}),
       });
 
       const markup = renderToStaticMarkup(<MobileAppContent />);

@@ -1,5 +1,6 @@
-import { useState, useId, type FC, type ReactNode } from 'react';
+import { useState, useEffect, useId, type FC, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useOptionalNavigation } from '../../context/NavigationContext';
 import {
   Star,
   AlertCircle,
@@ -337,6 +338,12 @@ export const RatingFormModal: FC<RatingFormModalProps> = ({
   onClose,
 }) => {
   const titleId = useId();
+  const nav = useOptionalNavigation();
+  useEffect(() => {
+    if (!isOpen || !nav) return;
+    return nav.registerModal(onClose);
+  }, [isOpen, onClose, nav]);
+
   if (!isOpen) return null;
 
   return renderModalLayer(
@@ -699,6 +706,12 @@ export const EventRatingsModal: FC<EventRatingsModalProps> = ({
   onClose,
 }) => {
   const headingId = useId();
+  const nav = useOptionalNavigation();
+  useEffect(() => {
+    if (!isOpen || !nav) return;
+    return nav.registerModal(onClose);
+  }, [isOpen, onClose, nav]);
+
   if (!isOpen) return null;
 
   return renderModalLayer(
