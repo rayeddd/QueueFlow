@@ -1213,10 +1213,19 @@ export const ticketsRouter = router({
           },
         });
 
+        const tokenSequence: number =
+          typeof nextTicketData.queueData?.tokenSequence === "number"
+            ? nextTicketData.queueData.tokenSequence
+            : Number(nextTicketData.queueData?.tokenSequence ?? 0);
+        const displayToken: string =
+          typeof nextTicketData.queueData?.displayToken === "string"
+            ? nextTicketData.queueData.displayToken
+            : String(nextTicketData.queueData?.displayToken ?? "");
+
         // 6. Update Session State (including non-PII activeServiceStartedAtMs)
         const updatedQueueState = {
           ...queueState,
-          currentlyServingSequence: nextTicketData.queueData.tokenSequence,
+          currentlyServingSequence: tokenSequence,
           activeWaitingCount: remainingWaitingCount,
           activeServiceStartedAtMs: serviceStartedAtMs,
         };
@@ -1225,8 +1234,8 @@ export const ticketsRouter = router({
 
         return {
           ticketId: nextTicketDoc.id,
-          displayToken: nextTicketData.queueData.displayToken,
-          tokenSequence: nextTicketData.queueData.tokenSequence,
+          displayToken,
+          tokenSequence,
           userId: nextTicketData.attendee?.userId,
           eventTitle: eventData.title,
           location: eventData.location?.placeName,
@@ -2147,12 +2156,12 @@ function toEpochMs(value: unknown): number | null {
  * - Leaves 'activeWaitingCount' unchanged (it was already decremented by callNext).
  * - Idempotently returns if the ticket is already in the target terminal state.
  */
-async function resolveCalledTicket(
+async function resolveCalledTicket<TStatus extends "COMPLETED" | "SKIPPED" | "NO_SHOW">(
   adminFirestore: FirebaseFirestore.Firestore,
   eventId: string,
   ticketId: string,
-  targetStatus: "COMPLETED" | "SKIPPED" | "NO_SHOW"
-) {
+  targetStatus: TStatus
+): Promise<{ ticketId: string; status: TStatus; alreadyResolved: boolean }> {
   const result = await adminFirestore.runTransaction(async (transaction) => {
     const eventRef = adminFirestore.collection("events").doc(eventId);
     const eventSnap = await transaction.get(eventRef);
