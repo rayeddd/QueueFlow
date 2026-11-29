@@ -1,6 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as mobileApi from '../../mobile/src/lib/api';
 import {
   fetchDiscoveryEvents,
   deduplicateEvents,
@@ -22,12 +24,21 @@ import * as NavContext from '../../mobile/src/context/NavigationContext';
 
 // Mock Navigation Context
 vi.mock('../../mobile/src/context/NavigationContext', () => ({
+  DEFAULT_EXPLORE_FILTERS: {
+    searchQuery: '',
+    selectedCategory: '',
+    selectedMode: 'ALL',
+    viewMode: 'list',
+  },
   useNavigation: vi.fn().mockReturnValue({
     activeTab: 'explore',
     activeDetail: null,
     currentRoute: null,
     tabStacks: { explore: [], activity: [], host: [], profile: [] },
+    exploreFilters: { searchQuery: '', selectedCategory: '', selectedMode: 'ALL', viewMode: 'list' },
     selectTab: vi.fn(),
+    setExploreFilters: vi.fn(),
+    resetExploreFilters: vi.fn(),
     openTicketDetail: vi.fn(),
     openAppointmentDetail: vi.fn(),
     pushRoute: vi.fn(),
@@ -103,7 +114,10 @@ describe('Task 10.4.5 Stage 6.3.5: Explore Screen Discovery Feed Parity', () => 
       activeDetail: null,
       currentRoute: null,
       tabStacks: { explore: [], activity: [], host: [], profile: [] },
+      exploreFilters: { searchQuery: '', selectedCategory: '', selectedMode: 'ALL', viewMode: 'list' },
       selectTab: vi.fn(),
+      setExploreFilters: vi.fn(),
+      resetExploreFilters: vi.fn(),
       openTicketDetail: vi.fn(),
       openAppointmentDetail: vi.fn(),
       pushRoute: vi.fn(),
@@ -762,6 +776,484 @@ describe('Task 10.4.5 Stage 6.3.5: Explore Screen Discovery Feed Parity', () => 
         expect(html).toContain('Unable to Load Events');
         expect(html).toContain('Failed to fetch discovery events');
         expect(html).toContain('Try Again');
+      });
+    });
+
+    describe('5. Phase R4-D: Manual Refresh, Same-Category Reset & Stale Protection', () => {
+      type MockDomElement = {
+        nodeType: number;
+        nodeName: string;
+        tagName: string;
+        ownerDocument: unknown;
+        parentNode: MockDomElement | null;
+        parentElement: MockDomElement | null;
+        style: Record<string, unknown>;
+        childNodes: MockDomElement[];
+        attributes: Record<string, string>;
+        nodeValue?: string;
+        value?: string;
+        type?: string;
+        __eventListeners: Record<string, Array<(ev?: unknown) => void>>;
+        addEventListener: (event: string, handler: (ev?: unknown) => void) => void;
+        removeEventListener: (event: string, handler: (ev?: unknown) => void) => void;
+        dispatchEvent: (eventObj?: Record<string, unknown>) => boolean;
+        click: () => void;
+        appendChild: (child: MockDomElement) => MockDomElement;
+        removeChild: (child: MockDomElement) => MockDomElement;
+        insertBefore: (child: MockDomElement, ref?: MockDomElement | null) => MockDomElement;
+        setAttribute: (name: string, value: string) => void;
+        removeAttribute: (name: string) => void;
+        getAttribute: (name: string) => string | null;
+      };
+
+      function createEl(tag: string, doc: unknown): MockDomElement {
+        const children: MockDomElement[] = [];
+        const attrs: Record<string, string> = {};
+        const listeners: Record<string, Array<(ev?: unknown) => void>> = {};
+        const el: MockDomElement = {
+          nodeType: 1,
+          nodeName: tag.toUpperCase(),
+          tagName: tag.toUpperCase(),
+          ownerDocument: doc,
+          parentNode: null,
+          parentElement: null,
+          style: {},
+          childNodes: children,
+          attributes: attrs,
+          __eventListeners: listeners,
+          addEventListener: (ev, h) => {
+            (listeners[ev] ||= []).push(h);
+          },
+          removeEventListener: (ev, h) => {
+            if (listeners[ev]) listeners[ev] = listeners[ev].filter((x) => x !== h);
+          },
+          dispatchEvent: (evObj) => {
+            const ev = evObj || { type: 'click' };
+            if (!ev.target) ev.target = el;
+            ev.preventDefault = ev.preventDefault || (() => {});
+            ev.stopPropagation = ev.stopPropagation || (() => {});
+            let curr: MockDomElement | null = el;
+            while (curr) {
+              ev.currentTarget = curr;
+              for (const h of curr.__eventListeners[String(ev.type)] || []) h(ev);
+              curr = curr.parentNode;
+            }
+            return true;
+          },
+          click: () => el.dispatchEvent({ type: 'click' }),
+          appendChild: (c) => {
+            c.parentNode = c.parentElement = el;
+            children.push(c);
+            return c;
+          },
+          removeChild: (c) => {
+            const idx = children.indexOf(c);
+            if (idx !== -1) children.splice(idx, 1);
+            c.parentNode = c.parentElement = null;
+            return c;
+          },
+          insertBefore: (c, ref) => {
+            c.parentNode = c.parentElement = el;
+            const idx = ref ? children.indexOf(ref) : -1;
+            if (idx === -1) children.push(c);
+            else children.splice(idx, 0, c);
+            return c;
+          },
+          setAttribute: (k, v) => {
+            attrs[k] = String(v);
+            if (k === 'type') el.type = String(v);
+            if (k === 'value' && el.value === undefined) el.value = String(v);
+          },
+          removeAttribute: (k) => delete attrs[k],
+          getAttribute: (k) => attrs[k] ?? null,
+        };
+        return el;
+      }
+
+      function installDom() {
+        const mockDoc = {
+          nodeType: 9,
+          nodeName: '#document',
+          defaultView: globalThis,
+          activeElement: null,
+          createElement: (tag: string) => createEl(tag, mockDoc),
+          createElementNS: (_ns: string, tag: string) => createEl(tag, mockDoc),
+          createTextNode: (text: string): MockDomElement => ({
+            ...createEl('#text', mockDoc),
+            nodeType: 3,
+            nodeName: '#text',
+            tagName: '#TEXT',
+            nodeValue: text,
+          }),
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        };
+        const g = globalThis as unknown as Record<string, unknown>;
+        const prevDoc = g.document;
+        const prevWin = g.window;
+        const prevAct = g.IS_REACT_ACT_ENVIRONMENT;
+        const prevNode = g.Node;
+        const prevEl = g.Element;
+        const prevHtmlEl = g.HTMLElement;
+        const prevIframe = g.HTMLIFrameElement;
+        class MockNode {}
+        class MockElement extends MockNode {}
+        class MockHTMLElement extends MockElement {}
+        class MockHTMLIFrameElement extends MockHTMLElement {}
+        g.Node = MockNode;
+        g.Element = MockElement;
+        g.HTMLElement = MockHTMLElement;
+        g.HTMLIFrameElement = MockHTMLIFrameElement;
+        g.window = globalThis;
+        g.document = mockDoc;
+        g.IS_REACT_ACT_ENVIRONMENT = true;
+        return {
+          mockDoc,
+          restore: () => {
+            g.document = prevDoc;
+            g.window = prevWin;
+            g.IS_REACT_ACT_ENVIRONMENT = prevAct;
+            g.Node = prevNode;
+            g.Element = prevEl;
+            g.HTMLElement = prevHtmlEl;
+            g.HTMLIFrameElement = prevIframe;
+          },
+        };
+      }
+
+      function findEl(
+        node: unknown,
+        pred: (el: MockDomElement) => boolean
+      ): MockDomElement | null {
+        if (!node || typeof node !== 'object') return null;
+        const el = node as MockDomElement;
+        if (el.nodeType === 1 && pred(el)) return el;
+        for (const child of el.childNodes || []) {
+          const found = findEl(child, pred);
+          if (found) return found;
+        }
+        return null;
+      }
+
+      function collectAllText(node: unknown): string {
+        if (!node || typeof node !== 'object') return '';
+        const el = node as MockDomElement & { textContent?: string };
+        if (el.nodeType === 3) return el.nodeValue || '';
+        const own = typeof el.textContent === 'string' ? el.textContent : '';
+        const children = (el.childNodes || []).map(collectAllText).filter(Boolean).join(' ');
+        return [own, children].filter(Boolean).join(' ');
+      }
+
+      function getProps(el: MockDomElement): Record<string, unknown> {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+        return key ? ((el as unknown as Record<string, unknown>)[key] as Record<string, unknown>) : {};
+      }
+
+      function createDeferred<T>() {
+        let resolve!: (v: T) => void;
+        let reject!: (e?: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      }
+
+      let activeRoot: ReturnType<typeof createRoot> | null = null;
+      let domEnv: ReturnType<typeof installDom> | null = null;
+
+      afterEach(async () => {
+        if (activeRoot) {
+          await act(async () => {
+            activeRoot?.unmount();
+          });
+          activeRoot = null;
+        }
+        domEnv?.restore();
+        domEnv = null;
+        vi.restoreAllMocks();
+      });
+
+      it('reducer transitions REFRESH_START, REFRESH_SUCCESS, and REFRESH_ERROR while keeping existing events', () => {
+        const loaded: DiscoveryState = {
+          events: [createMockEvent('ev-1', { title: 'Original Queue' })],
+          nextCursor: 'cur-1',
+          loading: false,
+          isLoadingMore: false,
+          isRefreshing: false,
+          error: null,
+          loadMoreError: null,
+          refreshError: null,
+        };
+
+        const refreshing = discoveryReducer(loaded, { type: 'REFRESH_START' });
+        expect(refreshing.isRefreshing).toBe(true);
+        expect(refreshing.refreshError).toBeNull();
+        expect(refreshing.events).toHaveLength(1);
+
+        const failed = discoveryReducer(refreshing, {
+          type: 'REFRESH_ERROR',
+          payload: { error: 'Temporary outage' },
+        });
+        expect(failed.isRefreshing).toBe(false);
+        expect(failed.refreshError).toBe('Temporary outage');
+        expect(failed.events).toEqual(loaded.events);
+        expect(failed.nextCursor).toBe('cur-1');
+
+        const updated = discoveryReducer(refreshing, {
+          type: 'REFRESH_SUCCESS',
+          payload: {
+            events: [createMockEvent('ev-2', { title: 'Fresh Queue' })],
+            nextCursor: null,
+          },
+        });
+        expect(updated.isRefreshing).toBe(false);
+        expect(updated.refreshError).toBeNull();
+        expect(updated.events.map((e) => e.id)).toEqual(['ev-2']);
+      });
+
+      it('renders refresh button cleanly and reflects refreshing disabled state', () => {
+        const idleHtml = renderToStaticMarkup(
+          <ExploreScreen
+            initialStateOverride={{
+              events: [createMockEvent('ev-1')],
+              nextCursor: null,
+              loading: false,
+              isLoadingMore: false,
+              error: null,
+              loadMoreError: null,
+            }}
+          />
+        );
+        expect(idleHtml).toContain('data-testid="explore-refresh-btn"');
+        expect(idleHtml).toContain('Refresh');
+
+        const refreshingHtml = renderToStaticMarkup(
+          <ExploreScreen
+            initialStateOverride={{
+              events: [createMockEvent('ev-1')],
+              nextCursor: null,
+              loading: false,
+              isLoadingMore: false,
+              isRefreshing: true,
+              error: null,
+              loadMoreError: null,
+            }}
+          />
+        );
+        expect(refreshingHtml).toContain('Refreshing...');
+        expect(refreshingHtml).toContain('disabled=""');
+      });
+
+      it('refetches current category, prevents duplicate concurrent refreshes, and handles refresh errors non-destructively', async () => {
+        domEnv = installDom();
+        const container = domEnv.mockDoc.createElement('div');
+        activeRoot = createRoot(container as unknown as HTMLElement);
+
+        const pendingRefresh = createDeferred<mobileApi.DiscoveryEventsResult>();
+        const fetchSpy = vi
+          .spyOn(mobileApi, 'fetchDiscoveryEvents')
+          .mockResolvedValueOnce({
+            items: [createMockEvent('ev-1', { title: 'Clinic Alpha' })],
+            nextCursor: null,
+            count: 1,
+          })
+          .mockReturnValueOnce(pendingRefresh.promise)
+          .mockRejectedValueOnce(new Error('Refresh timeout'));
+
+        await act(async () => {
+          activeRoot!.render(<ExploreScreen initialCategory="CLINIC" />);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(collectAllText(container)).toContain('Clinic Alpha');
+
+        const refreshBtn = findEl(
+          container,
+          (el) => el.getAttribute('data-testid') === 'explore-refresh-btn'
+        );
+        expect(refreshBtn).not.toBeNull();
+
+        // Trigger concurrent refresh clicks: only 1 fetch should start
+        await act(async () => {
+          (getProps(refreshBtn!).onClick as () => void)();
+          (getProps(refreshBtn!).onClick as () => void)();
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category: 'CLINIC' })
+        );
+
+        await act(async () => {
+          pendingRefresh.resolve({
+            items: [createMockEvent('ev-2', { title: 'Clinic Refreshed' })],
+            nextCursor: null,
+            count: 1,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(collectAllText(container)).toContain('Clinic Refreshed');
+
+        // Next refresh fails -> non-destructive banner, keeps Clinic Refreshed visible
+        const refreshBtnAfter = findEl(
+          container,
+          (el) => el.getAttribute('data-testid') === 'explore-refresh-btn'
+        );
+        await act(async () => {
+          (getProps(refreshBtnAfter!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(findEl(container, (el) => el.getAttribute('data-testid') === 'explore-refresh-error')).not.toBeNull();
+        expect(collectAllText(container)).toContain('Refresh timeout');
+        expect(collectAllText(container)).toContain('Clinic Refreshed');
+      });
+
+      it('resets non-default and already-default category filters properly without redundant no-op requests', async () => {
+        domEnv = installDom();
+        const container = domEnv.mockDoc.createElement('div');
+        activeRoot = createRoot(container as unknown as HTMLElement);
+
+        const fetchSpy = vi
+          .spyOn(mobileApi, 'fetchDiscoveryEvents')
+          .mockResolvedValue({
+            items: [
+              createMockEvent('ev-clinic', { title: 'Metro Clinic', category: 'CLINIC' }),
+              createMockEvent('ev-bank', { title: 'First Bank', category: 'BANK' }),
+            ],
+            nextCursor: null,
+            count: 2,
+          });
+
+        await act(async () => {
+          activeRoot!.render(<ExploreScreen />);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+        // No Reset button while already in default state
+        expect(
+          findEl(container, (el) => el.getAttribute('aria-label') === 'Reset all discovery filters')
+        ).toBeNull();
+
+        // Case A: Category is ALREADY default "", apply search filter then Reset -> MUST still refetch
+        const searchInput = findEl(container, (el) => el.getAttribute('id') === 'mobile-event-search');
+        await act(async () => {
+          (getProps(searchInput!).onChange as (e: { target: { value: string } }) => void)({
+            target: { value: 'Clinic' },
+          });
+        });
+        expect(collectAllText(container)).toContain('Metro Clinic');
+        expect(collectAllText(container)).not.toContain('First Bank');
+
+        const resetBtnA = findEl(
+          container,
+          (el) => el.getAttribute('aria-label') === 'Reset all discovery filters'
+        );
+        expect(resetBtnA).not.toBeNull();
+        await act(async () => {
+          (getProps(resetBtnA!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(fetchSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category: undefined })
+        );
+        expect(collectAllText(container)).toContain('First Bank');
+
+        // Case B: Non-default category + mode -> Reset restores defaults and refetches once
+        const clinicTab = findEl(container, (el) => el.getAttribute('data-testid') === 'category-filter-clinic');
+        await act(async () => {
+          (getProps(clinicTab!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+        const resetBtnB = findEl(
+          container,
+          (el) => el.getAttribute('aria-label') === 'Reset all discovery filters'
+        );
+        await act(async () => {
+          (getProps(resetBtnB!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(fetchSpy).toHaveBeenCalledTimes(4);
+        expect(fetchSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ category: undefined })
+        );
+      });
+
+      it('discards stale slower responses when a newer category/reset fetch finishes', async () => {
+        domEnv = installDom();
+        const container = domEnv.mockDoc.createElement('div');
+        activeRoot = createRoot(container as unknown as HTMLElement);
+
+        const slowClinicFetch = createDeferred<mobileApi.DiscoveryEventsResult>();
+        const fastResetFetch = createDeferred<mobileApi.DiscoveryEventsResult>();
+
+        vi.spyOn(mobileApi, 'fetchDiscoveryEvents')
+          .mockResolvedValueOnce({
+            items: [createMockEvent('ev-init', { title: 'Initial Queue' })],
+            nextCursor: null,
+            count: 1,
+          })
+          .mockReturnValueOnce(slowClinicFetch.promise)
+          .mockReturnValueOnce(fastResetFetch.promise);
+
+        await act(async () => {
+          activeRoot!.render(<ExploreScreen />);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        const clinicTab = findEl(container, (el) => el.getAttribute('data-testid') === 'category-filter-clinic');
+        await act(async () => {
+          (getProps(clinicTab!).onClick as () => void)();
+        });
+
+        const resetBtn = findEl(
+          container,
+          (el) => el.getAttribute('aria-label') === 'Reset all discovery filters'
+        );
+        await act(async () => {
+          (getProps(resetBtn!).onClick as () => void)();
+        });
+
+        await act(async () => {
+          fastResetFetch.resolve({
+            items: [createMockEvent('ev-fresh', { title: 'Fresh Unfiltered Queue' })],
+            nextCursor: null,
+            count: 1,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(collectAllText(container)).toContain('Fresh Unfiltered Queue');
+
+        // Stale slower CLINIC fetch now resolves late — must NOT overwrite newer reset dataset
+        await act(async () => {
+          slowClinicFetch.resolve({
+            items: [createMockEvent('ev-stale', { title: 'Stale Clinic Queue' })],
+            nextCursor: null,
+            count: 1,
+          });
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        const rendered = collectAllText(container);
+        expect(rendered).toContain('Fresh Unfiltered Queue');
+        expect(rendered).not.toContain('Stale Clinic Queue');
       });
     });
   });

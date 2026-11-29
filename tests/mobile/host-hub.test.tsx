@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import React from 'react';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   NavigationProvider,
@@ -19,7 +20,11 @@ import {
   clearRecaptchaSafely,
   executePhoneOtpConfirmation,
 } from '../../mobile/src/components/host/HostVerificationGate';
-import { HostEventForm, validateHostEventDraft } from '../../mobile/src/components/host/HostEventForm';
+import {
+  HostEventForm,
+  validateHostEventDraft,
+  getDropdownQuestionOptions,
+} from '../../mobile/src/components/host/HostEventForm';
 import {
   validateEventImageFile,
   isHostStorageUrl,
@@ -482,6 +487,379 @@ describe('R5 — Android Host Hub, Verification, Creation, Editing & Ownership',
       expect(() => clearRecaptchaSafely(recaptchaRef)).not.toThrow();
       expect(clearSpy).toHaveBeenCalledTimes(1);
       expect(recaptchaRef.current).toBeNull();
+    });
+  });
+
+  describe('6. Phase R4-D: Discrete Dropdown Option Editor', () => {
+    it('supports discrete options[] arrays and legacy optionsText consistently in validation helpers', () => {
+      const baseDraft = {
+        mode: 'create' as const,
+        hostDisplayName: 'Host One',
+        title: 'Dropdown Intake Clinic',
+        description: 'Testing discrete dropdown options',
+        placeName: 'Room 201',
+        latStr: '23.81',
+        lngStr: '90.41',
+        timezone: 'Asia/Dhaka',
+        youtubeUrl: '',
+        eventMode: 'LIVE_QUEUE' as const,
+        operatingDays: [1, 2],
+        startTime: '09:00',
+        endTime: '17:00',
+        capacityPerSlot: 1,
+        advanceBookingDays: 7,
+        serviceTimeMins: 10,
+      };
+
+      expect(
+        getDropdownQuestionOptions({ options: ['  Walk-in  ', '', ' Priority '] })
+      ).toEqual(['Walk-in', 'Priority']);
+
+      expect(
+        getDropdownQuestionOptions({ optionsText: 'Billing, Support , ' })
+      ).toEqual(['Billing', 'Support']);
+
+      expect(
+        validateHostEventDraft({
+          ...baseDraft,
+          intakeQuestions: [
+            { id: 'q1', type: 'DROPDOWN', label: 'Department', required: true, options: ['Only One'] },
+          ],
+        })
+      ).toContain('at least 2 non-empty options');
+
+      expect(
+        validateHostEventDraft({
+          ...baseDraft,
+          intakeQuestions: [
+            {
+              id: 'q1',
+              type: 'DROPDOWN',
+              label: 'Department',
+              required: true,
+              options: ['Alpha', 'alpha'],
+            },
+          ],
+        })
+      ).toContain('duplicate option');
+
+      expect(
+        validateHostEventDraft({
+          ...baseDraft,
+          intakeQuestions: [
+            {
+              id: 'q1',
+              type: 'DROPDOWN',
+              label: 'Department',
+              required: true,
+              options: ['Billing', 'Support'],
+            },
+          ],
+        })
+      ).toBeNull();
+    });
+
+    it('allows adding, rejecting blank/duplicate, reordering, removing, and submitting discrete dropdown options', async () => {
+      type MockDomEl = {
+        nodeType: number;
+        nodeName: string;
+        tagName: string;
+        ownerDocument: unknown;
+        parentNode: MockDomEl | null;
+        parentElement: MockDomEl | null;
+        style: Record<string, unknown>;
+        childNodes: MockDomEl[];
+        options?: MockDomEl[];
+        attributes: Record<string, string>;
+        nodeValue?: string;
+        value?: string;
+        type?: string;
+        __eventListeners: Record<string, Array<(ev?: unknown) => void>>;
+        addEventListener: (event: string, h: (ev?: unknown) => void) => void;
+        removeEventListener: (event: string, h: (ev?: unknown) => void) => void;
+        dispatchEvent: (ev?: Record<string, unknown>) => boolean;
+        click: () => void;
+        appendChild: (c: MockDomEl) => MockDomEl;
+        removeChild: (c: MockDomEl) => MockDomEl;
+        insertBefore: (c: MockDomEl, r?: MockDomEl | null) => MockDomEl;
+        setAttribute: (k: string, v: string) => void;
+        removeAttribute: (k: string) => void;
+        getAttribute: (k: string) => string | null;
+      };
+      const mkEl = (tag: string, doc: unknown): MockDomEl => {
+        const children: MockDomEl[] = [];
+        const attrs: Record<string, string> = {};
+        const listeners: Record<string, Array<(ev?: unknown) => void>> = {};
+        const el: MockDomEl = {
+          nodeType: 1,
+          nodeName: tag.toUpperCase(),
+          tagName: tag.toUpperCase(),
+          ownerDocument: doc,
+          parentNode: null,
+          parentElement: null,
+          style: {},
+          childNodes: children,
+          options: children,
+          attributes: attrs,
+          __eventListeners: listeners,
+          addEventListener: (e, h) => {
+            (listeners[e] ||= []).push(h);
+          },
+          removeEventListener: (e, h) => {
+            if (listeners[e]) listeners[e] = listeners[e].filter((x) => x !== h);
+          },
+          dispatchEvent: (evObj) => {
+            const ev = evObj || { type: 'click' };
+            if (!ev.target) ev.target = el;
+            ev.preventDefault = ev.preventDefault || (() => {});
+            ev.stopPropagation = ev.stopPropagation || (() => {});
+            return true;
+          },
+          click: () => el.dispatchEvent({ type: 'click' }),
+          appendChild: (c) => {
+            c.parentNode = c.parentElement = el;
+            children.push(c);
+            return c;
+          },
+          removeChild: (c) => {
+            const i = children.indexOf(c);
+            if (i !== -1) children.splice(i, 1);
+            return c;
+          },
+          insertBefore: (c, ref) => {
+            c.parentNode = c.parentElement = el;
+            const i = ref ? children.indexOf(ref) : -1;
+            if (i === -1) children.push(c);
+            else children.splice(i, 0, c);
+            return c;
+          },
+          setAttribute: (k, v) => {
+            attrs[k] = String(v);
+            if (k === 'type') el.type = String(v);
+            if (k === 'value' && el.value === undefined) el.value = String(v);
+          },
+          removeAttribute: (k) => delete attrs[k],
+          getAttribute: (k) => attrs[k] ?? null,
+        };
+        return el;
+      };
+      const mockDoc = {
+        nodeType: 9,
+        nodeName: '#document',
+        defaultView: globalThis,
+        activeElement: null,
+        createElement: (tag: string) => mkEl(tag, mockDoc),
+        createElementNS: (_ns: string, tag: string) => mkEl(tag, mockDoc),
+        createTextNode: (text: string): MockDomEl => ({
+          ...mkEl('#text', mockDoc),
+          nodeType: 3,
+          nodeName: '#text',
+          tagName: '#TEXT',
+          nodeValue: text,
+        }),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+      const g = globalThis as unknown as Record<string, unknown>;
+      const prevDoc = g.document;
+      const prevWin = g.window;
+      const prevAct = g.IS_REACT_ACT_ENVIRONMENT;
+      const prevNode = g.Node;
+      const prevEl = g.Element;
+      const prevHtmlEl = g.HTMLElement;
+      const prevIframe = g.HTMLIFrameElement;
+      class MockNode {}
+      class MockElement extends MockNode {}
+      class MockHTMLElement extends MockElement {}
+      class MockHTMLIFrameElement extends MockHTMLElement {}
+      g.Node = MockNode;
+      g.Element = MockElement;
+      g.HTMLElement = MockHTMLElement;
+      g.HTMLIFrameElement = MockHTMLIFrameElement;
+      g.window = globalThis;
+      g.document = mockDoc;
+      g.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const findEl = (node: unknown, pred: (e: MockDomEl) => boolean): MockDomEl | null => {
+        if (!node || typeof node !== 'object') return null;
+        const el = node as MockDomEl;
+        if (el.nodeType === 1 && pred(el)) return el;
+        for (const c of el.childNodes || []) {
+          const hit = findEl(c, pred);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const collectText = (node: unknown): string => {
+        if (!node || typeof node !== 'object') return '';
+        const el = node as MockDomEl & { textContent?: string };
+        if (el.nodeType === 3) return el.nodeValue || '';
+        const own = typeof el.textContent === 'string' ? el.textContent : '';
+        const children = (el.childNodes || []).map(collectText).filter(Boolean).join(' ');
+        return [own, children].filter(Boolean).join(' ');
+      };
+      const getProps = (el: MockDomEl): Record<string, unknown> => {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+        return key ? ((el as unknown as Record<string, unknown>)[key] as Record<string, unknown>) : {};
+      };
+
+      vi.spyOn(authModule, 'useAuth').mockReturnValue({
+        user: { uid: 'uid_owner_1', isAnonymous: false, displayName: 'Host Ada' } as never,
+        loading: false,
+        isAnonymous: false,
+      } as never);
+
+      const onSubmitCreate = vi.fn().mockResolvedValue(undefined);
+      const container = mockDoc.createElement('div');
+      const root = createRoot(container as unknown as HTMLElement);
+
+      try {
+        await act(async () => {
+          root.render(<HostEventForm mode="create" onSubmitCreate={onSubmitCreate} />);
+        });
+
+        // Fill required basic fields so we can submit at the end
+        const setById = (id: string, value: string) => {
+          const el = findEl(container, (e) => e.getAttribute('id') === id);
+          (getProps(el!).onChange as (ev: { target: { value: string } }) => void)({
+            target: { value },
+          });
+        };
+        await act(async () => {
+          setById('host-event-title', 'Triage Queue');
+          setById('host-event-description', 'Testing dropdown intake');
+          setById('host-place-name', 'Main Lobby');
+        });
+
+        // Add intake question & switch it to DROPDOWN
+        const addQBtn = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'add-intake-question-btn'
+        );
+        await act(async () => {
+          (getProps(addQBtn!).onClick as () => void)();
+        });
+
+        const promptInput = findEl(
+          container,
+          (e) => e.getAttribute('placeholder') === 'Question prompt'
+        );
+        const typeSelect = findEl(container, (e) => e.tagName === 'SELECT' && getProps(e).value === 'TEXT');
+        await act(async () => {
+          (getProps(promptInput!).onChange as (ev: { target: { value: string } }) => void)({
+            target: { value: 'Service Desk' },
+          });
+          (getProps(typeSelect!).onChange as (ev: { target: { value: string } }) => void)({
+            target: { value: 'DROPDOWN' },
+          });
+        });
+
+        expect(
+          findEl(container, (e) => e.getAttribute('data-testid') === 'dropdown-options-editor-0')
+        ).not.toBeNull();
+
+        const typeOptionDraft = async (val: string) => {
+          const input = findEl(
+            container,
+            (e) => e.getAttribute('data-testid') === 'dropdown-option-input-0'
+          );
+          await act(async () => {
+            (getProps(input!).onChange as (ev: { target: { value: string } }) => void)({
+              target: { value: val },
+            });
+          });
+        };
+        const clickAddOption = async () => {
+          const btn = findEl(
+            container,
+            (e) => e.getAttribute('data-testid') === 'add-dropdown-option-btn-0'
+          );
+          await act(async () => {
+            (getProps(btn!).onClick as () => void)();
+          });
+        };
+
+        // Blank option is blocked with inline error
+        await typeOptionDraft('   ');
+        await clickAddOption();
+        expect(
+          collectText(findEl(container, (e) => e.getAttribute('data-testid') === 'dropdown-option-error-0'))
+        ).toContain('blank');
+
+        // Add Alpha (click), Beta (Enter key), Gamma (click)
+        await typeOptionDraft('Alpha');
+        await clickAddOption();
+
+        await typeOptionDraft('Beta');
+        const inputEl = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'dropdown-option-input-0'
+        );
+        await act(async () => {
+          (getProps(inputEl!).onKeyDown as (ev: { key: string; preventDefault: () => void }) => void)({
+            key: 'Enter',
+            preventDefault: () => {},
+          });
+        });
+
+        await typeOptionDraft('Gamma');
+        await clickAddOption();
+
+        // Duplicate option (case-insensitive) is blocked
+        await typeOptionDraft('alpha');
+        await clickAddOption();
+        expect(
+          collectText(findEl(container, (e) => e.getAttribute('data-testid') === 'dropdown-option-error-0'))
+        ).toContain('already in the list');
+
+        // Reorder: move Gamma (index 2) up once -> [Alpha, Gamma, Beta], then remove Alpha (index 0) -> [Gamma, Beta]
+        const moveUpGamma = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'move-option-up-0-2'
+        );
+        await act(async () => {
+          (getProps(moveUpGamma!).onClick as () => void)();
+        });
+        expect(
+          collectText(findEl(container, (e) => e.getAttribute('data-testid') === 'dropdown-option-row-0-1'))
+        ).toContain('Gamma');
+
+        const removeAlpha = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'remove-option-0-0'
+        );
+        await act(async () => {
+          (getProps(removeAlpha!).onClick as () => void)();
+        });
+
+        // Submit create form -> intakeSchema delivers exact discrete options order ['Gamma', 'Beta']
+        const form = findEl(container, (e) => e.getAttribute('data-testid') === 'host-event-form');
+        await act(async () => {
+          await (getProps(form!).onSubmit as (ev: { preventDefault: () => void }) => Promise<void>)({
+            preventDefault: () => {},
+          });
+        });
+
+        expect(onSubmitCreate).toHaveBeenCalledTimes(1);
+        expect(onSubmitCreate.mock.calls[0][0].intakeSchema).toEqual([
+          expect.objectContaining({
+            type: 'DROPDOWN',
+            label: 'Service Desk',
+            options: ['Gamma', 'Beta'],
+          }),
+        ]);
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        g.document = prevDoc;
+        g.window = prevWin;
+        g.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        g.Node = prevNode;
+        g.Element = prevEl;
+        g.HTMLElement = prevHtmlEl;
+        g.HTMLIFrameElement = prevIframe;
+      }
     });
   });
 });

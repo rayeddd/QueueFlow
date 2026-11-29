@@ -8,6 +8,7 @@ import {
   Sparkles,
   AlertCircle,
   RotateCcw,
+  RefreshCw,
   Loader2,
   List,
   Map as MapIcon,
@@ -22,13 +23,18 @@ import {
   type DiscoveryEventItem,
 } from '../lib/api';
 import { EVENT_CATEGORIES } from '../lib/categories';
-import { useOptionalNavigation } from '../context/NavigationContext';
+import {
+  useOptionalNavigation,
+  type ExploreFilterState,
+  type ExploreModeFilter,
+  type ExploreViewMode,
+} from '../context/NavigationContext';
 import { EventCard } from '../components/events/EventCard';
 import { EventCardSkeleton } from '../components/events/EventCardSkeleton';
 import { ActiveTicketBanner } from '../components/events/ActiveTicketBanner';
 import { MobileDiscoveryMap } from '../components/events/MobileDiscoveryMap';
 
-type ModeFilter = 'ALL' | 'WALK_IN' | 'APPOINTMENT';
+type ModeFilter = ExploreModeFilter;
 
 const PAGE_SIZE = 12;
 
@@ -37,8 +43,10 @@ export interface DiscoveryState {
   nextCursor: string | null;
   loading: boolean;
   isLoadingMore: boolean;
+  isRefreshing?: boolean;
   error: string | null;
   loadMoreError: string | null;
+  refreshError?: string | null;
 }
 
 export const initialState: DiscoveryState = {
@@ -46,14 +54,19 @@ export const initialState: DiscoveryState = {
   nextCursor: null,
   loading: true,
   isLoadingMore: false,
+  isRefreshing: false,
   error: null,
   loadMoreError: null,
+  refreshError: null,
 };
 
 export type DiscoveryAction =
   | { type: 'RESET_FOR_CATEGORY' }
   | { type: 'INITIAL_SUCCESS'; payload: { events: DiscoveryEventItem[]; nextCursor: string | null } }
   | { type: 'INITIAL_ERROR'; payload: { error: string } }
+  | { type: 'REFRESH_START' }
+  | { type: 'REFRESH_SUCCESS'; payload: { events: DiscoveryEventItem[]; nextCursor: string | null } }
+  | { type: 'REFRESH_ERROR'; payload: { error: string } }
   | { type: 'LOAD_MORE_START' }
   | { type: 'LOAD_MORE_SUCCESS'; payload: { events: DiscoveryEventItem[]; nextCursor: string | null } }
   | { type: 'LOAD_MORE_ERROR'; payload: { error: string } };
@@ -65,8 +78,10 @@ export function discoveryReducer(state: DiscoveryState, action: DiscoveryAction)
         ...state,
         loading: true,
         isLoadingMore: false,
+        isRefreshing: false,
         error: null,
         loadMoreError: null,
+        refreshError: null,
         events: [],
         nextCursor: null,
       };
@@ -74,7 +89,9 @@ export function discoveryReducer(state: DiscoveryState, action: DiscoveryAction)
       return {
         ...state,
         loading: false,
+        isRefreshing: false,
         error: null,
+        refreshError: null,
         events: action.payload.events,
         nextCursor: action.payload.nextCursor,
       };
@@ -82,7 +99,33 @@ export function discoveryReducer(state: DiscoveryState, action: DiscoveryAction)
       return {
         ...state,
         loading: false,
+        isRefreshing: false,
         error: action.payload.error,
+        refreshError: null,
+      };
+    case 'REFRESH_START':
+      return {
+        ...state,
+        isRefreshing: true,
+        refreshError: null,
+      };
+    case 'REFRESH_SUCCESS':
+      return {
+        ...state,
+        loading: false,
+        isRefreshing: false,
+        isLoadingMore: false,
+        error: null,
+        loadMoreError: null,
+        refreshError: null,
+        events: action.payload.events,
+        nextCursor: action.payload.nextCursor,
+      };
+    case 'REFRESH_ERROR':
+      return {
+        ...state,
+        isRefreshing: false,
+        refreshError: action.payload.error,
       };
     case 'LOAD_MORE_START':
       return {
@@ -114,7 +157,7 @@ export interface ExploreScreenProps {
   initialSearchQuery?: string;
   initialCategory?: string;
   initialMode?: ModeFilter;
-  initialViewMode?: 'list' | 'map';
+  initialViewMode?: ExploreViewMode;
 }
 
 export const ExploreScreen: FC<ExploreScreenProps> = ({
@@ -130,23 +173,76 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
     ...initialStateOverride,
   });
 
-  // Filters
-  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
-  const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
-  const [selectedMode, setSelectedMode] = useState<ModeFilter>(initialMode);
-  const [viewMode, setViewMode] = useState<'list' | 'map'>(initialViewMode);
+  // Filters & view mode (persisted in NavigationContext when mounted inside NavigationProvider)
+  const [localFilters, setLocalFilters] = useState<ExploreFilterState>({
+    searchQuery: initialSearchQuery,
+    selectedCategory: initialCategory,
+    selectedMode: initialMode,
+    viewMode: initialViewMode,
+  });
   const [refreshIndex, setRefreshIndex] = useState(0);
+
+  const hasPersistedFilters = Boolean(nav?.exploreFilters && nav?.setExploreFilters);
+  const activeFilters = hasPersistedFilters ? nav!.exploreFilters : localFilters;
+  const { searchQuery, selectedCategory, selectedMode, viewMode } = activeFilters;
+
+  const updateFilters = (patch: Partial<ExploreFilterState>) => {
+    if (nav?.setExploreFilters) {
+      nav.setExploreFilters(patch);
+    } else {
+      setLocalFilters((prev) => ({ ...prev, ...patch }));
+    }
+  };
+
+  const setSearchQuery = (value: string) => updateFilters({ searchQuery: value });
+  const setSelectedCategory = (value: string) => updateFilters({ selectedCategory: value });
+  const setSelectedMode = (value: ModeFilter) => updateFilters({ selectedMode: value });
+  const setViewMode = (value: ExploreViewMode) => updateFilters({ viewMode: value });
 
   // Concurrency & Stale request protection
   const requestIdRef = useRef(0);
   const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const refreshAbortRef = useRef<AbortController | null>(null);
+  const isRefreshingRef = useRef(Boolean(initialStateOverride?.isRefreshing));
+  const skipInitialFetchRef = useRef(initialStateOverride?.loading === false);
+  const seededNavPropsRef = useRef(false);
+
+  // Sync optional initial props once when mounted in NavigationProvider with default filters
+  useEffect(() => {
+    if (!nav?.exploreFilters || !nav?.setExploreFilters || seededNavPropsRef.current) return;
+    seededNavPropsRef.current = true;
+    const hasCustomInitialProps =
+      initialSearchQuery !== '' ||
+      initialCategory !== '' ||
+      initialMode !== 'ALL' ||
+      initialViewMode !== 'list';
+    const current = nav.exploreFilters;
+    const isDefault =
+      current.searchQuery === '' &&
+      current.selectedCategory === '' &&
+      current.selectedMode === 'ALL' &&
+      current.viewMode === 'list';
+    if (hasCustomInitialProps && isDefault) {
+      nav.setExploreFilters({
+        searchQuery: initialSearchQuery,
+        selectedCategory: initialCategory,
+        selectedMode: initialMode,
+        viewMode: initialViewMode,
+      });
+    }
+  }, [nav, initialSearchQuery, initialCategory, initialMode, initialViewMode]);
 
   // Fetch initial page whenever category or refresh index changes
   useEffect(() => {
-    if (initialStateOverride?.loading === false) {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
       return;
     }
     loadMoreAbortRef.current?.abort();
+    refreshAbortRef.current?.abort();
+    refreshAbortRef.current = null;
+    isRefreshingRef.current = false;
+
     const abortController = new AbortController();
     const currentRequestId = ++requestIdRef.current;
 
@@ -160,7 +256,7 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
           signal: abortController.signal,
         });
 
-        if (currentRequestId === requestIdRef.current) {
+        if (!abortController.signal.aborted && currentRequestId === requestIdRef.current) {
           dispatch({
             type: 'INITIAL_SUCCESS',
             payload: {
@@ -187,6 +283,9 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
     return () => {
       abortController.abort();
       loadMoreAbortRef.current?.abort();
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
+      isRefreshingRef.current = false;
     };
   }, [selectedCategory, refreshIndex]);
 
@@ -240,10 +339,80 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
     setRefreshIndex((prev) => prev + 1);
   };
 
+  const handleRefresh = async () => {
+    if (state.loading || isRefreshingRef.current || state.isRefreshing) {
+      return;
+    }
+
+    if (state.error && state.events.length === 0) {
+      handleRetry();
+      return;
+    }
+
+    isRefreshingRef.current = true;
+    loadMoreAbortRef.current?.abort();
+    refreshAbortRef.current?.abort();
+    const abortController = new AbortController();
+    refreshAbortRef.current = abortController;
+    const currentRequestId = ++requestIdRef.current;
+
+    dispatch({ type: 'REFRESH_START' });
+
+    try {
+      const result = await fetchDiscoveryEvents({
+        category: selectedCategory || undefined,
+        limit: PAGE_SIZE,
+        signal: abortController.signal,
+      });
+
+      if (abortController.signal.aborted || currentRequestId !== requestIdRef.current) {
+        return;
+      }
+
+      dispatch({
+        type: 'REFRESH_SUCCESS',
+        payload: {
+          events: result.items,
+          nextCursor: result.nextCursor,
+        },
+      });
+    } catch (err: unknown) {
+      if (abortController.signal.aborted || currentRequestId !== requestIdRef.current) {
+        return;
+      }
+      dispatch({
+        type: 'REFRESH_ERROR',
+        payload: {
+          error: err instanceof Error ? err.message : 'Failed to refresh events.',
+        },
+      });
+    } finally {
+      if (refreshAbortRef.current === abortController) {
+        refreshAbortRef.current = null;
+        isRefreshingRef.current = false;
+      }
+    }
+  };
+
   const handleResetFilters = () => {
-    setSearchQuery('');
-    setSelectedCategory('');
-    setSelectedMode('ALL');
+    const hasFilterChanges =
+      searchQuery !== '' || selectedCategory !== '' || selectedMode !== 'ALL';
+    if (!hasFilterChanges && !state.error && !state.refreshError) {
+      return;
+    }
+
+    const categoryWasAlreadyDefault = selectedCategory === '';
+    updateFilters({
+      searchQuery: '',
+      selectedCategory: '',
+      selectedMode: 'ALL',
+    });
+
+    // Updating selectedCategory to '' already triggers the category effect;
+    // bump refreshIndex when category was already default so active filters/errors still refetch cleanly.
+    if (categoryWasAlreadyDefault) {
+      setRefreshIndex((prev) => prev + 1);
+    }
   };
 
   // Client-side text search and strict operating mode filtering
@@ -496,6 +665,20 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
               </button>
             )}
 
+            <button
+              type="button"
+              data-testid="explore-refresh-btn"
+              onClick={handleRefresh}
+              disabled={state.loading || Boolean(state.isRefreshing)}
+              aria-label={state.isRefreshing ? 'Refreshing queues' : 'Refresh queues'}
+              className="min-h-[36px] px-2.5 py-1 rounded-xl bg-[#131127] border border-white/10 hover:border-cyan-500/30 text-xs font-semibold text-slate-300 hover:text-cyan-300 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${state.isRefreshing ? 'animate-spin text-cyan-400' : ''}`}
+              />
+              <span>{state.isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+
             <div
               data-testid="view-mode-toggle"
               className="inline-flex p-0.5 bg-[#131127] border border-white/10 rounded-xl"
@@ -531,6 +714,27 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Non-destructive refresh error banner */}
+        {state.refreshError && !state.error && (
+          <div
+            role="alert"
+            data-testid="explore-refresh-error"
+            className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/25 text-xs text-red-200"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+              <span className="truncate">{state.refreshError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="shrink-0 font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* State 1: Initial Loading Skeletons */}
         {state.loading ? (

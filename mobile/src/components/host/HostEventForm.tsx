@@ -1,4 +1,4 @@
-import { useState, useRef, type FC, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useRef, useEffect, type FC, type FormEvent, type ChangeEvent } from 'react';
 import {
   Image as ImageIcon,
   Upload,
@@ -11,6 +11,9 @@ import {
   Plus,
   Loader2,
   AlertTriangle,
+  ChevronUp,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -29,7 +32,10 @@ import {
 } from '../../lib/events';
 import {
   uploadEventImage,
+  deleteEventImage,
   validateEventImageFile,
+  isHostStorageUrl,
+  type UploadEventImageHandle,
 } from '../../lib/event-images';
 import { parseYouTubeUrl } from '../../lib/youtube';
 import { parseCoordinateStrings } from '../../lib/maps';
@@ -45,7 +51,21 @@ export interface IntakeQuestionDraft {
   type: 'TEXT' | 'DROPDOWN';
   label: string;
   required: boolean;
-  optionsText: string;
+  options?: string[];
+  /** Legacy comma-separated representation retained for test/helper compatibility */
+  optionsText?: string;
+}
+
+export function getDropdownQuestionOptions(
+  question: Pick<IntakeQuestionDraft, 'options' | 'optionsText'>
+): string[] {
+  if (Array.isArray(question.options)) {
+    return question.options.map((s) => s.trim()).filter(Boolean);
+  }
+  return (question.optionsText ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 export interface HostEventFormProps {
@@ -161,10 +181,7 @@ export function validateHostEventDraft(params: {
         return `Intake question labels must be ${MAX_QUESTION_LABEL_LENGTH} characters or less.`;
       }
       if (q.type === 'DROPDOWN') {
-        const opts = q.optionsText
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
+        const opts = getDropdownQuestionOptions(q);
         if (opts.length < MIN_DROPDOWN_OPTIONS) {
           return `Dropdown question "${q.label.trim()}" requires at least ${MIN_DROPDOWN_OPTIONS} non-empty options.`;
         }
@@ -264,6 +281,8 @@ export const HostEventForm: FC<HostEventFormProps> = ({
 
   // Intake questions (create only)
   const [intakeQuestions, setIntakeQuestions] = useState<IntakeQuestionDraft[]>([]);
+  const [optionDraftByQuestion, setOptionDraftByQuestion] = useState<Record<string, string>>({});
+  const [optionErrorByQuestion, setOptionErrorByQuestion] = useState<Record<string, string | null>>({});
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -394,9 +413,88 @@ export const HostEventForm: FC<HostEventFormProps> = ({
         type: 'TEXT',
         label: '',
         required: false,
+        options: [],
         optionsText: '',
       },
     ]);
+  };
+
+  const addDropdownOption = (questionId: string) => {
+    const raw = optionDraftByQuestion[questionId] ?? '';
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setOptionErrorByQuestion((prev) => ({
+        ...prev,
+        [questionId]: 'Option cannot be blank.',
+      }));
+      return;
+    }
+    if (trimmed.length > MAX_DROPDOWN_OPTION_LENGTH) {
+      setOptionErrorByQuestion((prev) => ({
+        ...prev,
+        [questionId]: `Options must be ${MAX_DROPDOWN_OPTION_LENGTH} characters or less.`,
+      }));
+      return;
+    }
+
+    const target = intakeQuestions.find((q) => q.id === questionId);
+    if (!target) return;
+    const existing = getDropdownQuestionOptions(target);
+    if (existing.length >= MAX_DROPDOWN_OPTIONS) {
+      setOptionErrorByQuestion((prev) => ({
+        ...prev,
+        [questionId]: `You can add at most ${MAX_DROPDOWN_OPTIONS} options.`,
+      }));
+      return;
+    }
+    if (existing.some((opt) => opt.toLowerCase() === trimmed.toLowerCase())) {
+      setOptionErrorByQuestion((prev) => ({
+        ...prev,
+        [questionId]: `"${trimmed}" is already in the list.`,
+      }));
+      return;
+    }
+
+    const nextOptions = [...existing, trimmed];
+    setIntakeQuestions((prev) =>
+      prev.map((q) =>
+        q.id === questionId
+          ? { ...q, options: nextOptions, optionsText: nextOptions.join(', ') }
+          : q
+      )
+    );
+    setOptionDraftByQuestion((prev) => ({ ...prev, [questionId]: '' }));
+    setOptionErrorByQuestion((prev) => ({ ...prev, [questionId]: null }));
+  };
+
+  const removeDropdownOption = (questionId: string, optionIndex: number) => {
+    setIntakeQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== questionId) return q;
+        const nextOptions = getDropdownQuestionOptions(q).filter((_, i) => i !== optionIndex);
+        return { ...q, options: nextOptions, optionsText: nextOptions.join(', ') };
+      })
+    );
+    setOptionErrorByQuestion((prev) => ({ ...prev, [questionId]: null }));
+  };
+
+  const moveDropdownOption = (
+    questionId: string,
+    optionIndex: number,
+    direction: -1 | 1
+  ) => {
+    setIntakeQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id !== questionId) return q;
+        const current = getDropdownQuestionOptions(q);
+        const targetIndex = optionIndex + direction;
+        if (targetIndex < 0 || targetIndex >= current.length) return q;
+        const nextOptions = [...current];
+        const [moved] = nextOptions.splice(optionIndex, 1);
+        nextOptions.splice(targetIndex, 0, moved);
+        return { ...q, options: nextOptions, optionsText: nextOptions.join(', ') };
+      })
+    );
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -490,10 +588,7 @@ export const HostEventForm: FC<HostEventFormProps> = ({
           required: q.required,
           ...(q.type === 'DROPDOWN'
             ? {
-                options: q.optionsText
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean),
+                options: getDropdownQuestionOptions(q),
               }
             : {}),
         }));
@@ -1032,9 +1127,19 @@ export const HostEventForm: FC<HostEventFormProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setIntakeQuestions((prev) => prev.filter((item) => item.id !== q.id))
-                      }
+                      onClick={() => {
+                        setIntakeQuestions((prev) => prev.filter((item) => item.id !== q.id));
+                        setOptionDraftByQuestion((prev) => {
+                          const next = { ...prev };
+                          delete next[q.id];
+                          return next;
+                        });
+                        setOptionErrorByQuestion((prev) => {
+                          const next = { ...prev };
+                          delete next[q.id];
+                          return next;
+                        });
+                      }}
                       className="text-xs text-rose-300 hover:text-rose-200 px-2 py-1"
                     >
                       Remove
@@ -1085,21 +1190,130 @@ export const HostEventForm: FC<HostEventFormProps> = ({
                       Required
                     </label>
                   </div>
-                  {q.type === 'DROPDOWN' && (
-                    <input
-                      type="text"
-                      value={q.optionsText}
-                      onChange={(e) =>
-                        setIntakeQuestions((prev) =>
-                          prev.map((item) =>
-                            item.id === q.id ? { ...item, optionsText: e.target.value } : item
-                          )
-                        )
-                      }
-                      placeholder="Comma-separated options (e.g. Option A, Option B)"
-                      className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0B0A1A] border border-white/10 text-xs text-white"
-                    />
-                  )}
+                  {q.type === 'DROPDOWN' && (() => {
+                    const dropdownOptions = getDropdownQuestionOptions(q);
+                    const draftOption = optionDraftByQuestion[q.id] ?? '';
+                    const optionError = optionErrorByQuestion[q.id] ?? null;
+                    const atLimit = dropdownOptions.length >= MAX_DROPDOWN_OPTIONS;
+
+                    return (
+                      <div
+                        className="space-y-2 pt-1"
+                        data-testid={`dropdown-options-editor-${idx}`}
+                      >
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span>
+                            Options ({dropdownOptions.length}/{MAX_DROPDOWN_OPTIONS})
+                          </span>
+                          <span>Min {MIN_DROPDOWN_OPTIONS}</span>
+                        </div>
+
+                        {dropdownOptions.length > 0 && (
+                          <ul
+                            className="space-y-1.5"
+                            aria-label={`Dropdown options for question ${idx + 1}`}
+                          >
+                            {dropdownOptions.map((opt, optIdx) => (
+                              <li
+                                key={`${q.id}-opt-${opt}`}
+                                data-testid={`dropdown-option-row-${idx}-${optIdx}`}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#0B0A1A] border border-white/10"
+                              >
+                                <span className="text-xs text-white truncate flex-1">
+                                  {optIdx + 1}. {opt}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-testid={`move-option-up-${idx}-${optIdx}`}
+                                    disabled={optIdx === 0}
+                                    onClick={() => moveDropdownOption(q.id, optIdx, -1)}
+                                    aria-label={`Move option ${opt} up`}
+                                    className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                                  >
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`move-option-down-${idx}-${optIdx}`}
+                                    disabled={optIdx === dropdownOptions.length - 1}
+                                    onClick={() => moveDropdownOption(q.id, optIdx, 1)}
+                                    aria-label={`Move option ${opt} down`}
+                                    className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                                  >
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`remove-option-${idx}-${optIdx}`}
+                                    onClick={() => removeDropdownOption(q.id, optIdx)}
+                                    aria-label={`Remove option ${opt}`}
+                                    className="p-1.5 rounded-lg text-rose-300 hover:text-rose-200 hover:bg-rose-500/10"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={draftOption}
+                            disabled={atLimit}
+                            maxLength={MAX_DROPDOWN_OPTION_LENGTH}
+                            data-testid={`dropdown-option-input-${idx}`}
+                            aria-label={`New option for question ${idx + 1}`}
+                            onChange={(e) => {
+                              setOptionDraftByQuestion((prev) => ({
+                                ...prev,
+                                [q.id]: e.target.value,
+                              }));
+                              if (optionError) {
+                                setOptionErrorByQuestion((prev) => ({
+                                  ...prev,
+                                  [q.id]: null,
+                                }));
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                addDropdownOption(q.id);
+                              }
+                            }}
+                            placeholder={
+                              atLimit
+                                ? `Maximum ${MAX_DROPDOWN_OPTIONS} options reached`
+                                : 'Add an option (e.g. Option A)'
+                            }
+                            className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-[#0B0A1A] border border-white/10 text-xs text-white disabled:opacity-50"
+                          />
+                          <button
+                            type="button"
+                            disabled={atLimit}
+                            data-testid={`add-dropdown-option-btn-${idx}`}
+                            onClick={() => addDropdownOption(q.id)}
+                            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-xs font-semibold hover:bg-cyan-500/25 disabled:opacity-40 shrink-0"
+                          >
+                            Add Option
+                          </button>
+                        </div>
+
+                        {optionError && (
+                          <p
+                            role="alert"
+                            data-testid={`dropdown-option-error-${idx}`}
+                            className="text-[11px] text-rose-300"
+                          >
+                            {optionError}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>

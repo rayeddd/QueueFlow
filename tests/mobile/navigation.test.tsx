@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import React from 'react';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as mobileApi from '../../mobile/src/lib/api';
 import {
   transitionTab,
   transitionPushRoute,
@@ -722,6 +724,349 @@ describe('Task 10.4.5 Stage 3: Mobile Navigation Shell & View Routing', () => {
       expect(minimizeApp).toHaveBeenCalledTimes(1);
 
       cleanup();
+    });
+  });
+
+  describe('Phase R4-D: Explore Filter Persistence Across Route Pushes', () => {
+    it('preserves exploreFilters across pushRoute, popRoute, replaceRoute, tab switch, and resets on active explore tab tap', () => {
+      const customFilters = {
+        searchQuery: 'cardiology',
+        selectedCategory: 'CLINIC',
+        selectedMode: 'WALK_IN' as const,
+        viewMode: 'map' as const,
+      };
+      let state: NavigationState = {
+        activeTab: 'explore',
+        activeDetail: null,
+        tabStacks: createEmptyTabStacks(),
+        exploreFilters: customFilters,
+      };
+
+      // Push event detail & pop back -> filters preserved
+      state = transitionPushRoute(state, { name: 'event-detail', eventId: 'evt-cardio' });
+      expect(state.exploreFilters).toEqual(customFilters);
+
+      state = transitionReplaceRoute(state, { name: 'ai-chat' });
+      expect(state.exploreFilters).toEqual(customFilters);
+
+      state = transitionPopRoute(state);
+      expect(state.exploreFilters).toEqual(customFilters);
+
+      // Switch to activity tab and return to explore -> filters still preserved
+      state = transitionTab(state, 'activity');
+      expect(state.exploreFilters).toEqual(customFilters);
+      state = transitionTab(state, 'explore');
+      expect(state.exploreFilters).toEqual(customFilters);
+
+      // Tapping already-active explore tab intentionally resets to default filters & root
+      state = transitionPushRoute(state, { name: 'event-detail', eventId: 'evt-cardio' });
+      state = transitionTab(state, 'explore');
+      expect(state.tabStacks?.explore).toEqual([]);
+      expect(state.exploreFilters).toBeUndefined();
+    });
+
+    it('persists ExploreScreen search, category, and mode across Explore -> EventDetail -> Back in NavigationProvider', async () => {
+      type MockDomEl = {
+        nodeType: number;
+        nodeName: string;
+        tagName: string;
+        ownerDocument: unknown;
+        parentNode: MockDomEl | null;
+        parentElement: MockDomEl | null;
+        style: Record<string, unknown>;
+        childNodes: MockDomEl[];
+        attributes: Record<string, string>;
+        nodeValue?: string;
+        value?: string;
+        type?: string;
+        __eventListeners: Record<string, Array<(ev?: unknown) => void>>;
+        addEventListener: (event: string, h: (ev?: unknown) => void) => void;
+        removeEventListener: (event: string, h: (ev?: unknown) => void) => void;
+        dispatchEvent: (ev?: Record<string, unknown>) => boolean;
+        click: () => void;
+        appendChild: (c: MockDomEl) => MockDomEl;
+        removeChild: (c: MockDomEl) => MockDomEl;
+        insertBefore: (c: MockDomEl, r?: MockDomEl | null) => MockDomEl;
+        setAttribute: (k: string, v: string) => void;
+        removeAttribute: (k: string) => void;
+        getAttribute: (k: string) => string | null;
+      };
+      const mkEl = (tag: string, doc: unknown): MockDomEl => {
+        const children: MockDomEl[] = [];
+        const attrs: Record<string, string> = {};
+        const listeners: Record<string, Array<(ev?: unknown) => void>> = {};
+        const el: MockDomEl = {
+          nodeType: 1,
+          nodeName: tag.toUpperCase(),
+          tagName: tag.toUpperCase(),
+          ownerDocument: doc,
+          parentNode: null,
+          parentElement: null,
+          style: {},
+          childNodes: children,
+          attributes: attrs,
+          __eventListeners: listeners,
+          addEventListener: (e, h) => {
+            (listeners[e] ||= []).push(h);
+          },
+          removeEventListener: (e, h) => {
+            if (listeners[e]) listeners[e] = listeners[e].filter((x) => x !== h);
+          },
+          dispatchEvent: (evObj) => {
+            const ev = evObj || { type: 'click' };
+            if (!ev.target) ev.target = el;
+            ev.preventDefault = ev.preventDefault || (() => {});
+            ev.stopPropagation = ev.stopPropagation || (() => {});
+            return true;
+          },
+          click: () => el.dispatchEvent({ type: 'click' }),
+          appendChild: (c) => {
+            c.parentNode = c.parentElement = el;
+            children.push(c);
+            return c;
+          },
+          removeChild: (c) => {
+            const i = children.indexOf(c);
+            if (i !== -1) children.splice(i, 1);
+            return c;
+          },
+          insertBefore: (c, ref) => {
+            c.parentNode = c.parentElement = el;
+            const i = ref ? children.indexOf(ref) : -1;
+            if (i === -1) children.push(c);
+            else children.splice(i, 0, c);
+            return c;
+          },
+          setAttribute: (k, v) => {
+            attrs[k] = String(v);
+            if (k === 'type') el.type = String(v);
+            if (k === 'value' && el.value === undefined) el.value = String(v);
+          },
+          removeAttribute: (k) => delete attrs[k],
+          getAttribute: (k) => attrs[k] ?? null,
+        };
+        return el;
+      };
+      const mockDoc = {
+        nodeType: 9,
+        nodeName: '#document',
+        defaultView: globalThis,
+        activeElement: null,
+        createElement: (tag: string) => mkEl(tag, mockDoc),
+        createElementNS: (_ns: string, tag: string) => mkEl(tag, mockDoc),
+        createTextNode: (text: string): MockDomEl => ({
+          ...mkEl('#text', mockDoc),
+          nodeType: 3,
+          nodeName: '#text',
+          tagName: '#TEXT',
+          nodeValue: text,
+        }),
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+      const g = globalThis as unknown as Record<string, unknown>;
+      const prevDoc = g.document;
+      const prevWin = g.window;
+      const prevAct = g.IS_REACT_ACT_ENVIRONMENT;
+      const prevNode = g.Node;
+      const prevEl = g.Element;
+      const prevHtmlEl = g.HTMLElement;
+      const prevIframe = g.HTMLIFrameElement;
+      class MockNode {}
+      class MockElement extends MockNode {}
+      class MockHTMLElement extends MockElement {}
+      class MockHTMLIFrameElement extends MockHTMLElement {}
+      g.Node = MockNode;
+      g.Element = MockElement;
+      g.HTMLElement = MockHTMLElement;
+      g.HTMLIFrameElement = MockHTMLIFrameElement;
+      g.window = globalThis;
+      g.document = mockDoc;
+      g.IS_REACT_ACT_ENVIRONMENT = true;
+
+      const findEl = (node: unknown, pred: (e: MockDomEl) => boolean): MockDomEl | null => {
+        if (!node || typeof node !== 'object') return null;
+        const el = node as MockDomEl;
+        if (el.nodeType === 1 && pred(el)) return el;
+        for (const c of el.childNodes || []) {
+          const hit = findEl(c, pred);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      const getProps = (el: MockDomEl): Record<string, unknown> => {
+        const key = Object.keys(el).find((k) => k.startsWith('__reactProps$'));
+        return key ? ((el as unknown as Record<string, unknown>)[key] as Record<string, unknown>) : {};
+      };
+
+      vi.spyOn(mobileApi, 'fetchDiscoveryEvents').mockResolvedValue({
+        items: [
+          {
+            id: 'evt-clinic-1',
+            title: 'City Dental Clinic',
+            hostDisplayName: 'Dental Host',
+            description: 'General checkups',
+            category: 'CLINIC',
+            status: 'ACTIVE',
+            coverImageUrl: null,
+            youtubeVideoUrl: null,
+            supportedModes: ['LIVE_QUEUE'],
+            location: { placeName: 'Room 101' },
+            schedule: { type: 'WEEKLY', timezone: 'UTC' },
+            ratingMetrics: { average: 4.5, count: 4 },
+            createdAt: '2026-11-01T00:00:00.000Z',
+          },
+        ],
+        nextCursor: null,
+        count: 1,
+      });
+
+      const Harness = () => {
+        const nav = useNavigation();
+        if (nav.currentRoute?.name === 'event-detail') {
+          return (
+            <div data-testid="mock-event-detail">
+              <button
+                type="button"
+                data-testid="mock-back-btn"
+                onClick={() => nav.popRoute()}
+              >
+                Back
+              </button>
+            </div>
+          );
+        }
+        return (
+          <div>
+            <ExploreScreen />
+            <button
+              type="button"
+              data-testid="mock-push-detail"
+              onClick={() => nav.pushRoute({ name: 'event-detail', eventId: 'evt-clinic-1' })}
+            >
+              Open Detail
+            </button>
+            <button
+              type="button"
+              data-testid="mock-reselect-explore"
+              onClick={() => nav.selectTab('explore')}
+            >
+              Explore Tab
+            </button>
+          </div>
+        );
+      };
+
+      const container = mockDoc.createElement('div');
+      const root = createRoot(container as unknown as HTMLElement);
+
+      try {
+        await act(async () => {
+          root.render(
+            <NavigationProvider>
+              <Harness />
+            </NavigationProvider>
+          );
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        // Apply search query, category, and mode on ExploreScreen
+        const search = findEl(container, (e) => e.getAttribute('id') === 'mobile-event-search');
+        await act(async () => {
+          (getProps(search!).onChange as (ev: { target: { value: string } }) => void)({
+            target: { value: 'Dental' },
+          });
+        });
+        const clinicPill = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'category-filter-clinic'
+        );
+        await act(async () => {
+          (getProps(clinicPill!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        const walkinPill = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'mode-filter-walkin'
+        );
+        await act(async () => {
+          (getProps(walkinPill!).onClick as () => void)();
+        });
+
+        // Push EventDetail (unmounts ExploreScreen)
+        const pushBtn = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'mock-push-detail'
+        );
+        await act(async () => {
+          (getProps(pushBtn!).onClick as () => void)();
+        });
+        expect(findEl(container, (e) => e.getAttribute('data-testid') === 'mock-event-detail')).not.toBeNull();
+        expect(findEl(container, (e) => e.getAttribute('id') === 'mobile-event-search')).toBeNull();
+
+        // Pop back to Explore (remounts ExploreScreen) -> filters MUST still be preserved
+        const backBtn = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'mock-back-btn'
+        );
+        await act(async () => {
+          (getProps(backBtn!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        const restoredSearch = findEl(
+          container,
+          (e) => e.getAttribute('id') === 'mobile-event-search'
+        );
+        const restoredClinicPill = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'category-filter-clinic'
+        );
+        const restoredWalkinPill = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'mode-filter-walkin'
+        );
+        expect(restoredSearch?.value).toBe('Dental');
+        expect(restoredClinicPill?.getAttribute('aria-selected')).toBe('true');
+        expect(String(restoredWalkinPill?.getAttribute('class') ?? '')).toContain('bg-cyan-500');
+
+        // Tapping active Explore tab intentionally resets filters back to defaults
+        const tabBtn = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'mock-reselect-explore'
+        );
+        await act(async () => {
+          (getProps(tabBtn!).onClick as () => void)();
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        const clearedSearch = findEl(
+          container,
+          (e) => e.getAttribute('id') === 'mobile-event-search'
+        );
+        const clearedClinicPill = findEl(
+          container,
+          (e) => e.getAttribute('data-testid') === 'category-filter-clinic'
+        );
+        expect(clearedSearch?.value).toBe('');
+        expect(clearedClinicPill?.getAttribute('aria-selected')).toBe('false');
+      } finally {
+        await act(async () => {
+          root.unmount();
+        });
+        g.document = prevDoc;
+        g.window = prevWin;
+        g.IS_REACT_ACT_ENVIRONMENT = prevAct;
+        g.Node = prevNode;
+        g.Element = prevEl;
+        g.HTMLElement = prevHtmlEl;
+        g.HTMLIFrameElement = prevIframe;
+        vi.restoreAllMocks();
+      }
     });
   });
 });

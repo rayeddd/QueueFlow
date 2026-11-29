@@ -34,10 +34,38 @@ export interface DetailView {
 
 export type TabStacks = Record<NavTab, AppRoute[]>;
 
+export type ExploreModeFilter = 'ALL' | 'WALK_IN' | 'APPOINTMENT';
+export type ExploreViewMode = 'list' | 'map';
+
+export interface ExploreFilterState {
+  searchQuery: string;
+  selectedCategory: string;
+  selectedMode: ExploreModeFilter;
+  viewMode: ExploreViewMode;
+}
+
+export const DEFAULT_EXPLORE_FILTERS: ExploreFilterState = {
+  searchQuery: '',
+  selectedCategory: '',
+  selectedMode: 'ALL',
+  viewMode: 'list',
+};
+
+export function areExploreFiltersDefault(filters?: ExploreFilterState): boolean {
+  if (!filters) return true;
+  return (
+    filters.searchQuery === '' &&
+    filters.selectedCategory === '' &&
+    filters.selectedMode === 'ALL' &&
+    filters.viewMode === 'list'
+  );
+}
+
 export interface NavigationState {
   activeTab: NavTab;
   activeDetail: DetailView | null;
   tabStacks?: TabStacks;
+  exploreFilters?: ExploreFilterState;
 }
 
 export interface NavigationContextValue {
@@ -45,7 +73,14 @@ export interface NavigationContextValue {
   activeDetail: DetailView | null;
   currentRoute: AppRoute | null;
   tabStacks: TabStacks;
+  exploreFilters: ExploreFilterState;
   selectTab: (tab: NavTab) => void;
+  setExploreFilters: (
+    updater:
+      | Partial<ExploreFilterState>
+      | ((prev: ExploreFilterState) => ExploreFilterState)
+  ) => void;
+  resetExploreFilters: () => void;
   openTicketDetail: (eventId: string, ticketId: string) => void;
   openAppointmentDetail: (eventId: string, ticketId: string) => void;
   pushRoute: (route: AppRoute) => void;
@@ -188,10 +223,13 @@ export function transitionTab(state: NavigationState, tab: NavTab): NavigationSt
 
   // Tapping the already-active tab pops it back to its root screen
   if (state.activeTab === tab) {
-    if (currentStack.length === 0 && state.activeDetail === null) {
+    const hasCustomExploreFilters =
+      tab === 'explore' && !areExploreFiltersDefault(state.exploreFilters);
+    if (currentStack.length === 0 && state.activeDetail === null && !hasCustomExploreFilters) {
       return state;
     }
-    return {
+    const nextState: NavigationState = {
+      ...state,
       activeTab: tab,
       activeDetail: null,
       tabStacks: {
@@ -199,11 +237,16 @@ export function transitionTab(state: NavigationState, tab: NavTab): NavigationSt
         [tab]: [],
       },
     };
+    if (tab === 'explore') {
+      delete nextState.exploreFilters;
+    }
+    return nextState;
   }
 
   // Switching to another tab preserves each tab's independent stack
   const top = currentStack[currentStack.length - 1];
   return {
+    ...state,
     activeTab: tab,
     activeDetail: deriveDetailFromTop(top, tab),
     tabStacks: stacks,
@@ -223,6 +266,7 @@ export function transitionPushRoute(state: NavigationState, rawRoute: AppRoute):
 
   const nextStack = [...currentStack, route];
   return {
+    ...state,
     activeTab: state.activeTab,
     activeDetail: deriveDetailFromTop(route, state.activeTab),
     tabStacks: {
@@ -238,6 +282,7 @@ export function transitionPopRoute(state: NavigationState): NavigationState {
   if (currentStack.length === 0) {
     if (state.activeDetail === null) return state;
     return {
+      ...state,
       activeTab: state.activeTab,
       activeDetail: null,
       tabStacks: stacks,
@@ -247,6 +292,7 @@ export function transitionPopRoute(state: NavigationState): NavigationState {
   const nextStack = currentStack.slice(0, -1);
   const nextTop = nextStack[nextStack.length - 1];
   return {
+    ...state,
     activeTab: state.activeTab,
     activeDetail: deriveDetailFromTop(nextTop, state.activeTab),
     tabStacks: {
@@ -265,6 +311,7 @@ export function transitionReplaceRoute(state: NavigationState, rawRoute: AppRout
     currentStack.length === 0 ? [route] : [...currentStack.slice(0, -1), route];
 
   return {
+    ...state,
     activeTab: state.activeTab,
     activeDetail: deriveDetailFromTop(route, state.activeTab),
     tabStacks: {
@@ -281,6 +328,7 @@ export function transitionReturnToTab(state: NavigationState, tab?: NavTab): Nav
     return state;
   }
   return {
+    ...state,
     activeTab: targetTab,
     activeDetail: null,
     tabStacks: {
@@ -324,6 +372,7 @@ export function transitionBack(
     const exploreTop = exploreStack[exploreStack.length - 1];
     return {
       nextState: {
+        ...state,
         activeTab: 'explore',
         activeDetail: deriveDetailFromTop(exploreTop, 'explore'),
         tabStacks: stacks,
@@ -444,6 +493,50 @@ export const NavigationProvider: FC<NavigationProviderProps> = ({
     setNavState((prev) => transitionTab(prev, tab));
   }, []);
 
+  const setExploreFilters = useCallback(
+    (
+      updater:
+        | Partial<ExploreFilterState>
+        | ((prev: ExploreFilterState) => ExploreFilterState)
+    ) => {
+      setNavState((prev) => {
+        const current = prev.exploreFilters ?? DEFAULT_EXPLORE_FILTERS;
+        const next =
+          typeof updater === 'function' ? updater(current) : { ...current, ...updater };
+        if (
+          next.searchQuery === current.searchQuery &&
+          next.selectedCategory === current.selectedCategory &&
+          next.selectedMode === current.selectedMode &&
+          next.viewMode === current.viewMode
+        ) {
+          return prev;
+        }
+        if (areExploreFiltersDefault(next)) {
+          if (!prev.exploreFilters) return prev;
+          const rest = { ...prev };
+          delete rest.exploreFilters;
+          return rest;
+        }
+        return {
+          ...prev,
+          exploreFilters: next,
+        };
+      });
+    },
+    []
+  );
+
+  const resetExploreFilters = useCallback(() => {
+    setNavState((prev) => {
+      if (!prev.exploreFilters || areExploreFiltersDefault(prev.exploreFilters)) {
+        return prev;
+      }
+      const rest = { ...prev };
+      delete rest.exploreFilters;
+      return rest;
+    });
+  }, []);
+
   const openTicketDetail = useCallback((eventId: string, ticketId: string) => {
     setNavState((prev) => transitionOpenTicket(prev, eventId, ticketId));
   }, []);
@@ -513,7 +606,10 @@ export const NavigationProvider: FC<NavigationProviderProps> = ({
         activeDetail: navState.activeDetail,
         currentRoute,
         tabStacks: stacks,
+        exploreFilters: navState.exploreFilters ?? DEFAULT_EXPLORE_FILTERS,
         selectTab,
+        setExploreFilters,
+        resetExploreFilters,
         openTicketDetail,
         openAppointmentDetail,
         pushRoute,
