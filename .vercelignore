@@ -1,0 +1,18 @@
+# Mobile / Android / Capacitor application
+mobile/
+
+# Test suites (mobile tests import files from mobile/)
+tests/
+
+# Local IDE files and TypeScript build cache
+.idea/
+tsconfig.tsbuildinfo
+
+# Non-runtime project documentation and database assets
+docs/
+database/
+
+# Root-level development scripts not required by the Next.js deployment
+generate_erd.py
+rebuild_conversations.py
+
