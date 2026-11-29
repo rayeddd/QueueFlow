@@ -32,6 +32,8 @@ import {
   validateEventImageFile,
 } from '../../lib/event-images';
 import { parseYouTubeUrl } from '../../lib/youtube';
+import { parseCoordinateStrings } from '../../lib/maps';
+import { MobileLocationPickerMap } from './MobileLocationPickerMap';
 import type {
   CreateEventInput,
   UpdateEventInput,
@@ -764,6 +766,16 @@ export const HostEventForm: FC<HostEventFormProps> = ({
             className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#0B0A1A] border border-white/10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
           />
         </div>
+
+        <MobileLocationPickerMap
+          value={parseCoordinateStrings(latStr, lngStr)}
+          onChange={(coords) => {
+            setLatStr(coords ? String(coords.lat) : '');
+            setLngStr(coords ? String(coords.lng) : '');
+          }}
+          placeName={placeName}
+          disabled={isSubmitting}
+        />
 
         <div className="grid grid-cols-2 gap-2">
           <div className="space-y-1">

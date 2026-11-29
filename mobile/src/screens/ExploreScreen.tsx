@@ -9,6 +9,8 @@ import {
   AlertCircle,
   RotateCcw,
   Loader2,
+  List,
+  Map as MapIcon,
 } from 'lucide-react';
 import {
   fetchDiscoveryEvents,
@@ -18,9 +20,11 @@ import {
   type DiscoveryEventItem,
 } from '../lib/api';
 import { EVENT_CATEGORIES } from '../lib/categories';
+import { useOptionalNavigation } from '../context/NavigationContext';
 import { EventCard } from '../components/events/EventCard';
 import { EventCardSkeleton } from '../components/events/EventCardSkeleton';
 import { ActiveTicketBanner } from '../components/events/ActiveTicketBanner';
+import { MobileDiscoveryMap } from '../components/events/MobileDiscoveryMap';
 
 type ModeFilter = 'ALL' | 'WALK_IN' | 'APPOINTMENT';
 
@@ -108,6 +112,7 @@ export interface ExploreScreenProps {
   initialSearchQuery?: string;
   initialCategory?: string;
   initialMode?: ModeFilter;
+  initialViewMode?: 'list' | 'map';
 }
 
 export const ExploreScreen: FC<ExploreScreenProps> = ({
@@ -115,7 +120,9 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
   initialSearchQuery = '',
   initialCategory = '',
   initialMode = 'ALL',
+  initialViewMode = 'list',
 }) => {
+  const nav = useOptionalNavigation();
   const [state, dispatch] = useReducer(discoveryReducer, {
     ...initialState,
     ...initialStateOverride,
@@ -125,6 +132,7 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [selectedMode, setSelectedMode] = useState<ModeFilter>(initialMode);
+  const [viewMode, setViewMode] = useState<'list' | 'map'>(initialViewMode);
   const [refreshIndex, setRefreshIndex] = useState(0);
 
   // Concurrency & Stale request protection
@@ -441,7 +449,7 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
 
       {/* Discovery Results Section */}
       <section aria-label="Discovery Results" className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
             <span>Explore Places &amp; Queues</span>
             {!state.loading && !state.error && (
@@ -451,17 +459,53 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
             )}
           </h2>
 
-          {(searchQuery || selectedCategory || selectedMode !== 'ALL') && (
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              aria-label="Reset all discovery filters"
-              className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-medium transition-colors"
+          <div className="flex items-center gap-2">
+            {(searchQuery || selectedCategory || selectedMode !== 'ALL') && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                aria-label="Reset all discovery filters"
+                className="text-xs text-cyan-400 hover:text-cyan-300 flex items-center gap-1 font-medium transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset filters</span>
+              </button>
+            )}
+
+            <div
+              data-testid="view-mode-toggle"
+              className="inline-flex p-0.5 bg-[#131127] border border-white/10 rounded-xl"
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset filters</span>
-            </button>
-          )}
+              <button
+                type="button"
+                data-testid="toggle-list-view"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>List</span>
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-map-view"
+                aria-pressed={viewMode === 'map'}
+                onClick={() => setViewMode('map')}
+                className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  viewMode === 'map'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <MapIcon className="w-3.5 h-3.5" />
+                <span>Map</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* State 1: Initial Loading Skeletons */}
@@ -511,6 +555,18 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
                 View All Categories
               </button>
             )}
+          </div>
+        ) : viewMode === 'map' ? (
+          /* State 4b: Interactive Map View */
+          <div className="space-y-3" data-testid="discovery-map-view">
+            <MobileDiscoveryMap
+              events={filteredEvents}
+              onSwitchToList={() => setViewMode('list')}
+              onSelectEventDetail={(eventId) =>
+                nav?.pushRoute({ name: 'event-detail', eventId })
+              }
+            />
+            {renderLoadMoreSection()}
           </div>
         ) : filteredEvents.length === 0 ? (
           /* State 4: Filter Empty (Events loaded, but client filter matched 0) */

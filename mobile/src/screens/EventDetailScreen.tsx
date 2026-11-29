@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { QueueFlowLogo } from '../components/brand/QueueFlowLogo';
 import { EventRatingSection } from '../components/ratings/EventRatingSection';
+import { MobileEventVenueMap } from '../components/events/MobileEventVenueMap';
 import { MobileAuthModal } from '../components/auth/MobileAuthModal';
 import { useAuth } from '../context/AuthContext';
 import { useNavigation, type NavTab } from '../context/NavigationContext';
@@ -819,6 +820,7 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
               <p className="text-slate-400">{event.location.address}</p>
             )}
           </div>
+          <MobileEventVenueMap eventId={event.id} location={event.location} />
           {directionsUrl && (
             <a
               href={directionsUrl}
