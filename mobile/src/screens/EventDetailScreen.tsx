@@ -35,6 +35,7 @@ import { EventRatingSection } from '../components/ratings/EventRatingSection';
 import { MobileAuthModal } from '../components/auth/MobileAuthModal';
 import { useAuth } from '../context/AuthContext';
 import { useNavigation, type NavTab } from '../context/NavigationContext';
+import { getMobileFirestore } from '../lib/firebase';
 import {
   fetchEventDetail,
   trpc,

@@ -119,11 +119,7 @@ service cloud.firestore {
         allow update: if isAuthenticated()
           && request.auth.token.firebase.sign_in_provider != 'anonymous'
           && (resource.data.authorId == request.auth.uid || resource.data.userId == request.auth.uid)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'content'])
-          && (
-            (request.resource.data.text != null && isValidCommentText(request.resource.data.text)) ||
-            (request.resource.data.content != null && isValidCommentText(request.resource.data.content))
-          );
+          && isValidCommentUpdate();
 
         allow delete: if isAuthenticated() && (
           (request.auth.token.firebase.sign_in_provider != 'anonymous' && (resource.data.authorId == request.auth.uid || resource.data.userId == request.auth.uid)) ||
