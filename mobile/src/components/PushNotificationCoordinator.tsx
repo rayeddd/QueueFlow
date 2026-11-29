@@ -104,7 +104,7 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
   bannerAutoDismissMs = 6000,
 }) => {
   const { user, loading: authLoading } = useAuth();
-  const { openTicketDetail, openAppointmentDetail, selectTab } = useNavigation();
+  const { openTicketDetail, openAppointmentDetail, pushRoute, selectTab } = useNavigation();
 
   const listenerHandlesRef = useRef<PluginListenerHandle[]>([]);
   const isAttachingRef = useRef<boolean>(false);
@@ -186,10 +186,10 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
         return;
       }
 
-      // Route announcements to attendee activity tab (mobile has no EventDetailScreen)
+      // Route announcements directly to the target event detail screen (fallback to activity if missing eventId)
       if (type === 'ANNOUNCEMENT') {
-        if (eventId && announcementId) {
-          selectTab('activity');
+        if (eventId) {
+          pushRoute({ name: 'event-detail', eventId });
           return;
         }
         selectTab('activity');
@@ -199,7 +199,7 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
       // Safe fallback for malformed or unknown notification types
       selectTab('activity');
     },
-    [openTicketDetail, openAppointmentDetail, selectTab, onActionDispatchedForTest]
+    [openTicketDetail, openAppointmentDetail, pushRoute, selectTab, onActionDispatchedForTest]
   );
 
   // Action callback passed to Capacitor pushNotificationActionPerformed

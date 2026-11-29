@@ -756,7 +756,7 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
   });
 
   describe('4. Announcement Notification Action Routing', () => {
-    it('routes ANNOUNCEMENT notification tap to My Activity tab (no EventDetailScreen exists)', async () => {
+    it('AUD-10: routes ANNOUNCEMENT notification tap with eventId to event-detail route', async () => {
       const harness = renderCoordinator();
       await act(async () => {
         await Promise.resolve();
@@ -778,8 +778,66 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       });
 
       const nav = harness.getNav();
-      expect(nav.activeTab).toBe('activity');
+      expect(nav.currentRoute).toEqual({ name: 'event-detail', eventId: 'evt_keynote' });
       expect(nav.activeDetail).toBeNull();
+
+      harness.unmount();
+    });
+
+    it('AUD-10: routes foreground ANNOUNCEMENT banner tap with eventId to event-detail route', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeNotificationReceived({
+          id: 'notif_ann_fg',
+          title: 'Update: Tech Keynote',
+          body: 'Starting in 5 minutes',
+          data: {
+            type: 'ANNOUNCEMENT',
+            eventId: 'evt_keynote_fg',
+            announcementId: 'ann_fg_1',
+          },
+        });
+      });
+
+      const bannerBtn = harness.findByTestId('foreground-banner-action-button');
+      expect(bannerBtn).not.toBeNull();
+
+      act(() => {
+        bannerBtn!.click();
+      });
+
+      const nav = harness.getNav();
+      expect(nav.currentRoute).toEqual({ name: 'event-detail', eventId: 'evt_keynote_fg' });
+
+      harness.unmount();
+    });
+
+    it('AUD-10: falls back ANNOUNCEMENT tap without eventId to My Activity tab', async () => {
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      act(() => {
+        triggerNativeActionPerformed({
+          actionId: 'tap',
+          notification: {
+            id: 'notif_4_missing',
+            data: {
+              type: 'ANNOUNCEMENT',
+              announcementId: 'ann_orphan',
+            },
+          },
+        });
+      });
+
+      const nav = harness.getNav();
+      expect(nav.activeTab).toBe('activity');
+      expect(nav.currentRoute).toBeNull();
 
       harness.unmount();
     });

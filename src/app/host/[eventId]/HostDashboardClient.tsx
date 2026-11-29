@@ -1496,7 +1496,12 @@ export function HostDashboardContent({
 
               <button
                 onClick={handleCallNext}
-                disabled={callingNext || waitingTickets.length === 0 || sessionData?.status !== "ACTIVE"}
+                disabled={
+                  callingNext ||
+                  waitingTickets.length === 0 ||
+                  calledTickets.length > 0 ||
+                  sessionData?.status !== "ACTIVE"
+                }
                 className="w-full min-h-[44px] py-4 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 disabled:hover:bg-cyan-500 text-black font-bold rounded-xl transition-colors flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(6,182,212,0.3)] disabled:shadow-none"
               >
                 {callingNext ? (
@@ -1509,7 +1514,12 @@ export function HostDashboardContent({
                 )}
               </button>
 
-              {waitingTickets.length === 0 && sessionData?.status === "ACTIVE" && (
+              {calledTickets.length > 0 && sessionData?.status === "ACTIVE" && (
+                <p className="text-xs text-center text-amber-300 mt-4">
+                  Resolve the currently called ticket before calling next.
+                </p>
+              )}
+              {waitingTickets.length === 0 && calledTickets.length === 0 && sessionData?.status === "ACTIVE" && (
                 <p className="text-xs text-center text-slate-500 mt-4">Queue is empty</p>
               )}
             </div>

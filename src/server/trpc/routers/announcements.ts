@@ -185,14 +185,16 @@ export const announcementsRouter = router({
         createdAt: FieldValue.serverTimestamp(),
       });
 
-      // Post-announcement FCM push dispatch to active ticket holders
-      dispatchAnnouncementPush(input.eventId, eventData.title || "QueueFlow", {
-        id: announcementRef.id,
-        content: input.content,
-        authorId: ctx.user.uid,
-      }).catch((err) => {
+      // Post-announcement FCM push dispatch to active ticket holders (awaited non-fatally for serverless reliability)
+      try {
+        await dispatchAnnouncementPush(input.eventId, eventData.title || "QueueFlow", {
+          id: announcementRef.id,
+          content: input.content,
+          authorId: ctx.user.uid,
+        });
+      } catch (err) {
         console.error("Post-announcement push failed:", err);
-      });
+      }
 
       return {
         id: announcementRef.id,

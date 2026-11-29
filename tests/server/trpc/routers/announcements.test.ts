@@ -3,6 +3,16 @@ import { appRouter } from "@/server/trpc/router";
 import { FakeFirestore } from "../../../helpers/fake-firestore";
 import type { AuthenticatedUser } from "@/server/auth/verify-id-token";
 
+const mockDispatchAnnouncementPush = vi.fn().mockResolvedValue(undefined);
+
+vi.mock("@/server/notifications/dispatcher", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/server/notifications/dispatcher")>();
+  return {
+    ...actual,
+    dispatchAnnouncementPush: (...args: unknown[]) => mockDispatchAnnouncementPush(...args),
+  };
+});
+
 let db: FakeFirestore;
 
 vi.mock("@/lib/firebase/admin", () => ({
@@ -101,6 +111,56 @@ describe("announcementsRouter (Phase 9.2 / REQ-03)", () => {
       const storedData = stored.data() as { content: string; metrics: { likeCount: number } } | undefined;
       expect(storedData?.content).toBe("Keynote presentation begins in 15 minutes in Hall A.");
       expect(storedData?.metrics.likeCount).toBe(0);
+    });
+
+    it("AUD-10: awaits announcement push dispatch before returning and remains non-fatal on push error", async () => {
+      const hostCaller = createCaller({
+        uid: HOST_UID,
+        isAnonymous: false,
+      });
+
+      let resolvePush!: () => void;
+      let pushCompleted = false;
+      mockDispatchAnnouncementPush.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolvePush = () => {
+              pushCompleted = true;
+              resolve();
+            };
+          })
+      );
+
+      const postPromise = hostCaller.announcements.post({
+        eventId: EVENT_ID,
+        content: "Session moving to Main Stage.",
+      });
+
+      // Resolve after a tick and ensure post waits for push dispatch
+      await new Promise((r) => setTimeout(r, 15));
+      expect(pushCompleted).toBe(false);
+      resolvePush();
+
+      const posted = await postPromise;
+      expect(pushCompleted).toBe(true);
+      expect(posted.id).toBeDefined();
+      expect(mockDispatchAnnouncementPush).toHaveBeenCalledWith(
+        EVENT_ID,
+        "Tech Innovation Summit",
+        expect.objectContaining({
+          id: posted.id,
+          content: "Session moving to Main Stage.",
+          authorId: HOST_UID,
+        })
+      );
+
+      // Push failure must not fail the mutation response
+      mockDispatchAnnouncementPush.mockRejectedValueOnce(new Error("FCM unavailable"));
+      const resilient = await hostCaller.announcements.post({
+        eventId: EVENT_ID,
+        content: "Second update still persists even if push fails.",
+      });
+      expect(resilient.content).toBe("Second update still persists even if push fails.");
     });
 
     it("rejects empty or whitespace-only announcement content", async () => {

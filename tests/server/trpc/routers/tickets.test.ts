@@ -713,7 +713,10 @@ describe("ticketsRouter.callNext", () => {
       data: () => ({ status: "ACTIVE", queueState: { nextSequence: 2, currentlyServingSequence: 0, activeWaitingCount: 1 } }),
     });
 
-    // 3. Tickets query (next ticket)
+    // 3. Active CALLED ticket check (none)
+    mockGet.mockResolvedValueOnce({ empty: true, docs: [] });
+
+    // 4. Tickets query (next ticket)
     mockGet.mockResolvedValueOnce({
       empty: false,
       docs: [
@@ -743,6 +746,28 @@ describe("ticketsRouter.callNext", () => {
       .rejects.toThrowError("An internal authorization error occurred");
   });
 
+  it("should reject if a ticket is already currently called", async () => {
+    const authFn = vi.fn().mockResolvedValue(undefined);
+    const caller = createCaller("host-user-1", authFn);
+
+    mockGet.mockResolvedValueOnce({
+      exists: true,
+      data: () => ({ status: "ACTIVE", supportedModes: ["LIVE_QUEUE"], schedule: { timezone: "UTC" } }),
+    });
+    mockGet.mockResolvedValueOnce({
+      exists: true,
+      data: () => ({ status: "ACTIVE", queueState: { currentlyServingSequence: 1 } }),
+    });
+    mockGet.mockResolvedValueOnce({
+      empty: false,
+      docs: [{ id: "called-1", data: () => ({ status: "CALLED" }) }],
+    });
+
+    await expect(caller.tickets.callNext({ eventId: "event-1" }))
+      .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
   it("should reject if queue empty", async () => {
     const authFn = vi.fn().mockResolvedValue(undefined);
     const caller = createCaller("host-user-1", authFn);
@@ -755,6 +780,7 @@ describe("ticketsRouter.callNext", () => {
       exists: true,
       data: () => ({ status: "ACTIVE" }),
     });
+    mockGet.mockResolvedValueOnce({ empty: true, docs: [] });
     // empty queue
     mockGet.mockResolvedValueOnce({
       empty: true,

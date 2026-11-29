@@ -1078,8 +1078,26 @@ export const ticketsRouter = router({
         }
         const sessionData = sessionSnap.data()!;
 
-        // 3. Find the oldest WAITING ticket
+        // 3. Enforce single active CALLED ticket per session before advancing
         const ticketsRef = eventRef.collection("tickets");
+        const calledTicketQuery = ticketsRef
+          .where("sessionId", "==", sessionId)
+          .where("status", "==", "CALLED")
+          .limit(1);
+        const calledTicketSnap = await transaction.get(calledTicketQuery);
+
+        if (
+          !calledTicketSnap.empty ||
+          (sessionData.queueState?.currentlyServingSequence ?? 0) > 0
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Please complete, skip, or mark no-show for the currently called ticket before calling next.",
+          });
+        }
+
+        // 4. Find the oldest WAITING ticket
         const nextTicketQuery = ticketsRef
           .where("sessionId", "==", sessionId)
           .where("status", "==", "WAITING")
@@ -2069,6 +2087,30 @@ async function resolveCalledTicket(
       ? eventRef.collection("sessions").doc(ticketData.sessionId)
       : null;
     const sessionSnap = sessionRef ? await transaction.get(sessionRef) : null;
+    const calledSnap = ticketData.sessionId
+      ? await transaction.get(
+          eventRef
+            .collection("tickets")
+            .where("sessionId", "==", ticketData.sessionId)
+            .where("status", "==", "CALLED")
+            .orderBy("queueData.tokenSequence", "asc")
+        )
+      : null;
+
+    // Only genuine CALLED -> COMPLETED transitions record anonymized service telemetry
+    const telemetryRef =
+      targetStatus === "COMPLETED" ? eventRef.collection("telemetry").doc("service") : null;
+    const telemetrySnap = telemetryRef ? await transaction.get(telemetryRef) : null;
+
+    const remainingCalled = (calledSnap?.docs ?? [])
+      .filter((doc) => doc.id !== ticketId)
+      .sort(
+        (a, b) =>
+          ((a.data()?.queueData?.tokenSequence as number | undefined) ?? Number.MAX_SAFE_INTEGER) -
+          ((b.data()?.queueData?.tokenSequence as number | undefined) ?? Number.MAX_SAFE_INTEGER)
+      );
+    const nextServingSequence =
+      (remainingCalled[0]?.data()?.queueData?.tokenSequence as number | undefined) ?? 0;
 
     // Perform writes:
     transaction.update(ticketRef, {
@@ -2082,7 +2124,7 @@ async function resolveCalledTicket(
       transaction.update(sessionRef, {
         queueState: {
           ...queueState,
-          currentlyServingSequence: 0,
+          currentlyServingSequence: nextServingSequence,
         },
       });
     }

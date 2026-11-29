@@ -1,4 +1,12 @@
-import { useState, useEffect, useCallback, type FC, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, useRef, type FC, type FormEvent } from 'react';
+import {
+  collection,
+  query,
+  orderBy,
+  limit,
+  onSnapshot,
+  type Unsubscribe,
+} from 'firebase/firestore';
 import {
   ArrowLeft,
   Users,
@@ -47,6 +55,22 @@ export interface EventDetailScreenProps {
 
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const COMMENT_MAX_LENGTH = 500;
+
+function extractCreatedAtIso(value: unknown): string {
+  if (value && typeof value === 'object') {
+    const maybeTimestamp = value as { toDate?: () => Date };
+    if (typeof maybeTimestamp.toDate === 'function') {
+      return maybeTimestamp.toDate().toISOString();
+    }
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value;
+  }
+  return new Date().toISOString();
+}
 
 function formatTabLabel(tab: NavTab): string {
   switch (tab) {
@@ -119,7 +143,10 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  const loadAll = useCallback(async (signal?: AbortSignal) => {
+  // Cache authenticated caller reactions across real-time announcement snapshots
+  const userReactionsRef = useRef<Map<string, 'LIKE' | 'DISLIKE' | null>>(new Map());
+
+  const loadEvent = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     setImageError(false);
@@ -129,47 +156,6 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
       if (signal?.aborted) return;
       setEvent(detail);
       setLoading(false);
-
-      // Load social feeds in parallel once event exists
-      setAnnouncementsLoading(true);
-      setAnnouncementsError(null);
-      setCommentsLoading(true);
-      setCommentsError(null);
-
-      await Promise.all([
-        user
-          ? trpc.tickets.getMyActiveTicket
-              .query({ eventId: detail.id })
-              .then((res) => {
-                if (!signal?.aborted) setActiveTicket(res);
-              })
-              .catch(() => {
-                if (!signal?.aborted) setActiveTicket(null);
-              })
-          : Promise.resolve(),
-        trpc.announcements.list
-          .query({ eventId: detail.id, limit: 20 })
-          .then((res) => {
-            if (!signal?.aborted) setAnnouncements(res.announcements || []);
-          })
-          .catch(() => {
-            if (!signal?.aborted) setAnnouncementsError('Unable to load announcements right now.');
-          })
-          .finally(() => {
-            if (!signal?.aborted) setAnnouncementsLoading(false);
-          }),
-        trpc.comments.list
-          .query({ eventId: detail.id, limit: 50 })
-          .then((res) => {
-            if (!signal?.aborted) setComments(res.comments || []);
-          })
-          .catch(() => {
-            if (!signal?.aborted) setCommentsError('Unable to load comments right now.');
-          })
-          .finally(() => {
-            if (!signal?.aborted) setCommentsLoading(false);
-          }),
-      ]);
     } catch (err: unknown) {
       if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       setEvent(null);
@@ -180,9 +166,259 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadAll(controller.signal);
+    setEvent(null);
+    setActiveTicket(null);
+    setAnnouncements([]);
+    setComments([]);
+    userReactionsRef.current.clear();
+    void loadEvent(controller.signal);
     return () => controller.abort();
-  }, [loadAll]);
+  }, [loadEvent]);
+
+  // Keep active ticket indicator synchronized with both loaded event and current user identity
+  useEffect(() => {
+    const targetEventId = event?.id;
+    const currentUid = user?.uid;
+    if (!targetEventId || !currentUid) {
+      setActiveTicket(null);
+      return;
+    }
+
+    let isCancelled = false;
+    trpc.tickets.getMyActiveTicket
+      .query({ eventId: targetEventId })
+      .then((res) => {
+        if (!isCancelled) setActiveTicket(res);
+      })
+      .catch(() => {
+        if (!isCancelled) setActiveTicket(null);
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [event?.id, user?.uid]);
+
+  // Real-time announcements listener with safe one-shot tRPC fallback
+  useEffect(() => {
+    const targetEventId = event?.id;
+    if (!targetEventId) return;
+
+    let isCancelled = false;
+    let unsubscribe: Unsubscribe | undefined;
+    let fallbackTriggered = false;
+
+    const runFallbackFetch = () => {
+      if (isCancelled || fallbackTriggered) return;
+      fallbackTriggered = true;
+      setAnnouncementsLoading(true);
+      trpc.announcements.list
+        .query({ eventId: targetEventId, limit: 20 })
+        .then((res) => {
+          if (isCancelled) return;
+          const items = res.announcements || [];
+          items.forEach((a) => userReactionsRef.current.set(a.id, a.userReaction));
+          setAnnouncements(items);
+          setAnnouncementsError(null);
+        })
+        .catch(() => {
+          if (!isCancelled) setAnnouncementsError('Unable to load announcements right now.');
+        })
+        .finally(() => {
+          if (!isCancelled) setAnnouncementsLoading(false);
+        });
+    };
+
+    setAnnouncementsLoading(true);
+    setAnnouncementsError(null);
+
+    try {
+      const firestore = getMobileFirestore();
+      if (!firestore) {
+        runFallbackFetch();
+      } else {
+        const annQuery = query(
+          collection(firestore, `events/${targetEventId}/announcements`),
+          orderBy('createdAt', 'desc'),
+          limit(20)
+        );
+
+        unsubscribe = onSnapshot(
+          annQuery,
+          (snapshot) => {
+            if (isCancelled) return;
+            setAnnouncements((prev) => {
+              const prevReactions = new Map<string, 'LIKE' | 'DISLIKE' | null>();
+              prev.forEach((item) => prevReactions.set(item.id, item.userReaction));
+
+              return snapshot.docs.map((docSnap) => {
+                const data = docSnap.data();
+                const metrics = data.metrics || {};
+                const cached = userReactionsRef.current.get(docSnap.id);
+                const resolvedReaction =
+                  cached !== undefined ? cached : (prevReactions.get(docSnap.id) ?? null);
+
+                return {
+                  id: docSnap.id,
+                  eventId: targetEventId,
+                  authorId: data.authorId || '',
+                  authorDisplayName: data.authorDisplayName || 'Event Host',
+                  content: data.content || data.text || '',
+                  metrics: {
+                    likeCount: Math.max(0, Number(metrics.likeCount) || 0),
+                    dislikeCount: Math.max(0, Number(metrics.dislikeCount) || 0),
+                  },
+                  userReaction: resolvedReaction,
+                  createdAt: extractCreatedAtIso(data.createdAt),
+                };
+              });
+            });
+            setAnnouncementsError(null);
+            setAnnouncementsLoading(false);
+          },
+          () => {
+            runFallbackFetch();
+          }
+        );
+      }
+    } catch {
+      runFallbackFetch();
+    }
+
+    return () => {
+      isCancelled = true;
+      if (unsubscribe) {
+        try {
+          unsubscribe();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
+  }, [event?.id]);
+
+  // Hydrate per-user announcement reaction state when registered auth resolves or changes
+  useEffect(() => {
+    const targetEventId = event?.id;
+    userReactionsRef.current.clear();
+
+    if (!targetEventId || !user?.uid || isAnonymous) {
+      setAnnouncements((prev) => prev.map((a) => ({ ...a, userReaction: null })));
+      return;
+    }
+
+    let isCancelled = false;
+    trpc.announcements.list
+      .query({ eventId: targetEventId, limit: 20 })
+      .then((res) => {
+        if (isCancelled) return;
+        const reactionMap = new Map<string, 'LIKE' | 'DISLIKE' | null>();
+        (res.announcements || []).forEach((a) => {
+          userReactionsRef.current.set(a.id, a.userReaction);
+          reactionMap.set(a.id, a.userReaction);
+        });
+        setAnnouncements((prev) =>
+          prev.map((a) => ({
+            ...a,
+            userReaction: reactionMap.get(a.id) ?? userReactionsRef.current.get(a.id) ?? null,
+          }))
+        );
+      })
+      .catch(() => {
+        // Non-fatal: real-time counts remain active
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [event?.id, user?.uid, isAnonymous]);
+
+  // Real-time comments listener with safe one-shot tRPC fallback
+  useEffect(() => {
+    const targetEventId = event?.id;
+    if (!targetEventId) return;
+
+    let isCancelled = false;
+    let unsubscribe: Unsubscribe | undefined;
+    let fallbackTriggered = false;
+
+    const runFallbackFetch = () => {
+      if (isCancelled || fallbackTriggered) return;
+      fallbackTriggered = true;
+      setCommentsLoading(true);
+      trpc.comments.list
+        .query({ eventId: targetEventId, limit: 50 })
+        .then((res) => {
+          if (isCancelled) return;
+          setComments(res.comments || []);
+          setCommentsError(null);
+        })
+        .catch(() => {
+          if (!isCancelled) setCommentsError('Unable to load comments right now.');
+        })
+        .finally(() => {
+          if (!isCancelled) setCommentsLoading(false);
+        });
+    };
+
+    setCommentsLoading(true);
+    setCommentsError(null);
+
+    try {
+      const firestore = getMobileFirestore();
+      if (!firestore) {
+        runFallbackFetch();
+      } else {
+        const commentsQuery = query(
+          collection(firestore, `events/${targetEventId}/comments`),
+          orderBy('createdAt', 'asc'),
+          limit(50)
+        );
+
+        unsubscribe = onSnapshot(
+          commentsQuery,
+          (snapshot) => {
+            if (isCancelled) return;
+            const items: EventCommentItem[] = snapshot.docs.map((docSnap) => {
+              const data = docSnap.data();
+              const resolvedText = data.content || data.text || '';
+              return {
+                id: docSnap.id,
+                eventId: targetEventId,
+                userId: data.userId || data.authorId || '',
+                authorId: data.authorId || data.userId || '',
+                authorDisplayName: data.authorDisplayName || 'QueueFlow User',
+                authorUsername: data.authorUsername || null,
+                content: resolvedText,
+                text: resolvedText,
+                createdAt: extractCreatedAtIso(data.createdAt),
+                isHost: Boolean(data.isHost),
+              };
+            });
+            setComments(items);
+            setCommentsError(null);
+            setCommentsLoading(false);
+          },
+          () => {
+            runFallbackFetch();
+          }
+        );
+      }
+    } catch {
+      runFallbackFetch();
+    }
+
+    return () => {
+      isCancelled = true;
+      if (unsubscribe) {
+        try {
+          unsubscribe();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
+  }, [event?.id]);
 
   const handleReact = async (announcementId: string, type: 'LIKE' | 'DISLIKE') => {
     if (!user || isAnonymous) {
@@ -198,6 +434,7 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
         announcementId,
         type,
       });
+      userReactionsRef.current.set(updated.announcementId, updated.userReaction);
       setAnnouncements((prev) =>
         prev.map((a) =>
           a.id === updated.announcementId
@@ -228,7 +465,7 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
         eventId,
         content: trimmed,
       });
-      setComments((prev) => [...prev, created]);
+      setComments((prev) => (prev.some((c) => c.id === created.id) ? prev : [...prev, created]));
       setCommentInput('');
     } catch (err: unknown) {
       setCommentSubmitError(
@@ -293,7 +530,7 @@ export const EventDetailScreen: FC<EventDetailScreenProps> = ({
           <div className="flex flex-col gap-2 pt-1">
             <button
               type="button"
-              onClick={() => void loadAll()}
+              onClick={() => void loadEvent()}
               className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/30 text-cyan-200 text-xs font-semibold flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-4 h-4" />

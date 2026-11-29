@@ -338,13 +338,18 @@ describe("QueueFlow Phase 4.7 — Stage 4: Host Dashboard Authentication & Owner
       });
     });
 
-    it("callNext: allows authoritative host, rejects unauthorized user with FORBIDDEN", async () => {
+    it("callNext: allows authoritative host once active called ticket is resolved, rejects unauthorized user with FORBIDDEN", async () => {
       const nonHostCaller = createServerCaller(NON_HOST_UID);
       await expect(
         nonHostCaller.tickets.callNext({ eventId: "evt-101" })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
       const hostCaller = createServerCaller(HOST_UID);
+      await expect(
+        hostCaller.tickets.callNext({ eventId: "evt-101" })
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+      await hostCaller.tickets.completeTicket({ eventId: "evt-101", ticketId: "tkt-called" });
       const res = await hostCaller.tickets.callNext({ eventId: "evt-101" });
       expect(res.ticketId).toBe("tkt-waiting");
       expect(res.displayToken).toBe("A2");

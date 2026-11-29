@@ -326,7 +326,7 @@ describe("Phase 10 — Task 10.3: FCM Dispatcher & Queue Proximity Push", () => 
         categories: { announcements: true },
       });
 
-      // Active tickets
+      // Active tickets (queue + appointment BOOKED / CHECKED_IN)
       db.seed(`events/${EVENT_ID}/tickets/t1`, {
         status: "WAITING",
         attendee: { userId: attendee1Id },
@@ -334,6 +334,19 @@ describe("Phase 10 — Task 10.3: FCM Dispatcher & Queue Proximity Push", () => 
       db.seed(`events/${EVENT_ID}/tickets/t2`, {
         status: "CALLED",
         attendee: { userId: attendee2Id },
+      });
+      const bookedUid = "attendee_booked_appt";
+      const bookedToken = "token_booked_appt";
+      db.seed(`device_installations/${hashDeviceToken(bookedToken)}`, {
+        token: bookedToken,
+        tokenHash: hashDeviceToken(bookedToken),
+        userId: bookedUid,
+        categories: { announcements: true },
+      });
+      db.seed(`events/${EVENT_ID}/tickets/t_booked`, {
+        status: "BOOKED",
+        type: "APPOINTMENT",
+        attendee: { userId: bookedUid },
       });
       // Ticket belonging to host should be ignored
       db.seed(`events/${EVENT_ID}/tickets/t_host`, {
@@ -358,8 +371,8 @@ describe("Phase 10 — Task 10.3: FCM Dispatcher & Queue Proximity Push", () => 
       expect(mockSendEachForMulticast).toHaveBeenCalledTimes(1);
       const callArgs = mockSendEachForMulticast.mock.calls[0][0];
 
-      // Should target both active attendees and deduplicate
-      expect(callArgs.tokens.sort()).toEqual([token1, token2].sort());
+      // Should target queue + BOOKED appointment attendees and deduplicate
+      expect(callArgs.tokens.sort()).toEqual([token1, token2, bookedToken].sort());
       expect(callArgs.notification.title).toBe("📢 Update: Tech Expo 2026");
       // Must be truncated to 120 chars max (117 chars + "...")
       expect(callArgs.notification.body.length).toBeLessThanOrEqual(120);

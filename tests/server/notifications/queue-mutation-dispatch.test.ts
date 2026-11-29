@@ -289,4 +289,53 @@ describe("Phase 10 — Task 10.3: Queue Mutations Proximity Dispatch Integration
     );
     expect(t1Calls.length).toBe(0);
   });
+
+  it("AUD-02 end-to-end: updatePreferences without token disables and re-enables callNext FCM dispatch", async () => {
+    // Seed 2 waiting tickets for Bob and Charlie
+    db.seed(`events/${EVENT_ID}/tickets/t1`, {
+      sessionId: SESSION_ID,
+      status: "WAITING",
+      attendee: { userId: ATTENDEE_1, name: "Bob" },
+      queueData: { tokenSequence: 1, displayToken: "A1" },
+      highestPushedTier: 2,
+    });
+    db.seed(`events/${EVENT_ID}/tickets/t2`, {
+      sessionId: SESSION_ID,
+      status: "WAITING",
+      attendee: { userId: ATTENDEE_2, name: "Charlie" },
+      queueData: { tokenSequence: 2, displayToken: "A2" },
+      highestPushedTier: 0,
+    });
+
+    // 1. Bob disables queueProximity from Preferences UI (without passing raw FCM token)
+    await caller(ATTENDEE_1).notifications.updatePreferences({
+      categories: { queueProximity: false, announcements: true, appointmentReminders: true },
+    });
+
+    // Call Next calls Bob -> Bob must NOT receive CALLED push, while opted-in Charlie advances to index 0 (NEXT)
+    await caller(HOST_UID).tickets.callNext({ eventId: EVENT_ID });
+    const firstCallTokens = mockSendEachForMulticast.mock.calls.flatMap(
+      (c: unknown[]) => (c[0] as { tokens: string[] }).tokens
+    );
+    expect(firstCallTokens).not.toContain(TOKEN_1);
+    expect(firstCallTokens).toEqual([TOKEN_2]);
+
+    mockSendEachForMulticast.mockClear();
+
+    // Complete t1 (Bob) before calling next per AUD-08 single active CALLED invariant
+    await caller(HOST_UID).tickets.completeTicket({ eventId: EVENT_ID, ticketId: "t1" });
+
+    // 2. Charlie disables queueProximity, then re-enables it before being called -> CALLED push must deliver
+    await caller(ATTENDEE_2).notifications.updatePreferences({
+      categories: { queueProximity: false, announcements: true, appointmentReminders: true },
+    });
+    await caller(ATTENDEE_2).notifications.updatePreferences({
+      categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+    });
+
+    await caller(HOST_UID).tickets.callNext({ eventId: EVENT_ID });
+    expect(mockSendEachForMulticast).toHaveBeenCalledTimes(1);
+    expect(mockSendEachForMulticast.mock.calls[0][0].tokens).toEqual([TOKEN_2]);
+    expect(mockSendEachForMulticast.mock.calls[0][0].data.type).toBe("CALLED");
+  });
 });

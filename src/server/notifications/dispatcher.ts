@@ -67,8 +67,13 @@ export async function sendPushNotificationToUsers(
 
       for (const doc of querySnap.docs) {
         const data = doc.data();
-        // Check category preferences
-        if (data?.token && data.categories?.[category] !== false) {
+        if (!data?.token) continue;
+        // Authoritative user preferences take precedence over installation copies; fallback to installation categories
+        const userCategories = userPrefMap.get(data.userId);
+        const isEnabled = userCategories
+          ? userCategories[category] !== false
+          : data.categories?.[category] !== false;
+        if (isEnabled) {
           tokenDocs.push({
             token: data.token,
             tokenHash: doc.id,
@@ -351,12 +356,12 @@ export async function dispatchAnnouncementPush(
   const { adminFirestore } = getFirebaseAdmin();
 
   try {
-    // 1. Query active tickets for this event
+    // 1. Query active tickets (including booked appointments) for this event
     const ticketsSnap = await adminFirestore
       .collection("events")
       .doc(eventId)
       .collection("tickets")
-      .where("status", "in", ["WAITING", "NEXT", "CALLED", "CHECKED_IN"])
+      .where("status", "in", ["WAITING", "NEXT", "CALLED", "BOOKED", "CHECKED_IN"])
       .get();
 
     // 2. Collect unique recipient user IDs (excluding the host)
