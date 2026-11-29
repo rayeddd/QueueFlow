@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { appRouter } from "@/server/trpc/router";
+import { _resetAllRateLimitsForTesting, RATE_LIMIT_POLICIES } from "@/server/rate-limit";
 
 vi.mock("@/lib/firebase/admin", () => ({
   getFirebaseAdmin: vi.fn(),
@@ -25,6 +26,8 @@ describe("ticketsRouter.joinQueue", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.ticketsJoin.namespace);
 
     mockGet = vi.fn();
     mockSet = vi.fn();
@@ -76,10 +79,12 @@ describe("ticketsRouter.joinQueue", () => {
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const createCaller = (uid: string, authHostFn?: any) => {
+  const createCaller = (uid: string, authHostFn?: any, options?: { ip?: string; isAnonymous?: boolean }) => {
     return appRouter.createCaller({
-      user: { uid },
-      req: new Request("http://localhost"),
+      user: { uid, isAnonymous: options?.isAnonymous },
+      req: new Request("http://localhost", {
+        headers: options?.ip ? { "x-vercel-forwarded-for": options.ip } : undefined,
+      }),
       _authorizeEventHost: authHostFn,
     });
   };
@@ -130,6 +135,149 @@ describe("ticketsRouter.joinQueue", () => {
       })
     );
     expect(mockUpdate).toHaveBeenCalled();
+  });
+
+  it("AUD-15b: trims attendee name and phone, rejects whitespace-only names, and preserves optional phone semantics", async () => {
+    const caller = createCaller("test-user-trim");
+
+    // Whitespace-only name is rejected before touching Firestore
+    await expect(
+      caller.tickets.joinQueue({ eventId: "event-1", name: "   " })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mockRunTransaction).not.toHaveBeenCalled();
+
+    // Valid name/phone with outer whitespace are persisted trimmed
+    mockGet
+      .mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+        }),
+      })
+      .mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          queueState: { nextSequence: 1, activeWaitingCount: 0 },
+          effectiveQueueConfig: { tokenPrefix: "A" },
+        }),
+      })
+      .mockResolvedValueOnce({ empty: true });
+
+    await caller.tickets.joinQueue({
+      eventId: "event-1",
+      name: "  Ada  ",
+      phone: "  +1 555-0100  ",
+    });
+
+    expect(mockSet).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        attendee: {
+          userId: "test-user-trim",
+          name: "Ada",
+          phone: "+1 555-0100",
+        },
+      })
+    );
+
+    // Whitespace-only phone normalizes to null cleanly
+    mockGet
+      .mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          supportedModes: ["LIVE_QUEUE"],
+          schedule: { timezone: "UTC" },
+        }),
+      })
+      .mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          status: "ACTIVE",
+          queueState: { nextSequence: 2, activeWaitingCount: 1 },
+          effectiveQueueConfig: { tokenPrefix: "A" },
+        }),
+      })
+      .mockResolvedValueOnce({ empty: true });
+
+    await caller.tickets.joinQueue({
+      eventId: "event-2",
+      name: "Grace",
+      phone: "   ",
+    });
+
+    expect(mockSet).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        attendee: {
+          userId: "test-user-trim",
+          name: "Grace",
+          phone: null,
+        },
+      })
+    );
+  });
+
+  it("AUD-12a: throttles abusive UID bursts (including anonymous guests) without blocking shared-NAT classmates", async () => {
+    vi.stubEnv("VERCEL", "1");
+    const sharedNatIp = "198.51.100.42";
+    const noisyAnon = createCaller("anon-noisy-uid", undefined, {
+      ip: sharedNatIp,
+      isAnonymous: true,
+    });
+
+    // User can retry failed requests or join up to uidLimit (15) cleanly
+    for (let i = 0; i < RATE_LIMIT_POLICIES.ticketsJoin.uidLimit; i++) {
+      mockGet.mockResolvedValueOnce({ exists: false });
+      await expect(
+        noisyAnon.tickets.joinQueue({ eventId: `missing-${i}`, name: "Guest" })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+
+    // 16th call for same anonymous UID triggers TOO_MANY_REQUESTS
+    await expect(
+      noisyAnon.tickets.joinQueue({ eventId: "event-1", name: "Guest" })
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+
+    // Even after 5 blocked retries from noisy UID, distinct classmates behind the same university NAT IP
+    // can still join without hitting an aggressive low IP cap
+    for (let extra = 0; extra < 5; extra++) {
+      await expect(
+        noisyAnon.tickets.joinQueue({ eventId: "event-1", name: "Guest" })
+      ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+    }
+
+    const peerCount = RATE_LIMIT_POLICIES.ticketsJoin.ipLimit - RATE_LIMIT_POLICIES.ticketsJoin.uidLimit;
+    for (let u = 0; u < peerCount; u++) {
+      const classmate = createCaller(`classmate-uid-${u}`, undefined, {
+        ip: sharedNatIp,
+        isAnonymous: u % 2 === 0,
+      });
+      mockGet.mockResolvedValueOnce({ exists: false });
+      await expect(
+        classmate.tickets.joinQueue({ eventId: "event-1", name: "Student" })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+
+    // Only after full shared ipLimit (120) is reached is a brand-new UID on that IP throttled
+    const overflowPeer = createCaller("classmate-overflow", undefined, { ip: sharedNatIp });
+    await expect(
+      overflowPeer.tickets.joinQueue({ eventId: "event-1", name: "Student" })
+    ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+
+    // Without Vercel/trusted proxy (IP === "unknown"), >120 distinct authenticated UIDs still never starve one another
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.ticketsJoin.namespace);
+    for (let u = 0; u < RATE_LIMIT_POLICIES.ticketsJoin.ipLimit + 10; u++) {
+      const caller = createCaller(`docker-uid-${u}`, undefined, { isAnonymous: u % 2 === 0 });
+      mockGet.mockResolvedValueOnce({ exists: false });
+      await expect(
+        caller.tickets.joinQueue({ eventId: "event-1", name: "Guest" })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
   });
 
   it("should reject if event does not support LIVE_QUEUE", async () => {
@@ -635,6 +783,8 @@ describe("ticketsRouter.callNext", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.ticketsJoin.namespace);
 
     mockGet = vi.fn();
     mockSet = vi.fn();
@@ -689,10 +839,12 @@ describe("ticketsRouter.callNext", () => {
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const createCaller = (uid: string, authHostFn?: any) => {
+  const createCaller = (uid: string, authHostFn?: any, options?: { ip?: string; isAnonymous?: boolean }) => {
     return appRouter.createCaller({
-      user: { uid },
-      req: new Request("http://localhost"),
+      user: { uid, isAnonymous: options?.isAnonymous },
+      req: new Request("http://localhost", {
+        headers: options?.ip ? { "x-vercel-forwarded-for": options.ip } : undefined,
+      }),
       _authorizeEventHost: authHostFn,
     });
   };
@@ -799,6 +951,8 @@ describe("ticketsRouter.getWaitPosition", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.ticketsJoin.namespace);
 
     mockGet = vi.fn();
     const mockQueryObj = {

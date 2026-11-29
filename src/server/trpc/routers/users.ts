@@ -4,8 +4,178 @@ import { z } from "zod";
 import { FieldValue } from "firebase-admin/firestore";
 import { router, publicProcedure, protectedProcedure } from "../trpc";
 import { updateProfileSchema, type UserProfile } from "@/lib/auth/profile-schema";
-import { validateUsername, usernameZodSchema } from "@/lib/auth/username";
+import { validateUsername, normalizeUsername, usernameZodSchema } from "@/lib/auth/username";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
+import {
+  RATE_LIMIT_POLICIES,
+  enforceTrpcRateLimit,
+  extractClientIp,
+} from "@/server/rate-limit";
+
+type UsernameAction =
+  | { kind: "preserve" }
+  | { kind: "release" }
+  | { kind: "claim"; trimmed: string; normalized: string };
+
+/**
+ * Resolves the stored normalized username on a user document, falling back to legacy `username`.
+ */
+function resolveStoredNormalizedUsername(
+  userData: FirebaseFirestore.DocumentData | undefined
+): string | null {
+  if (!userData) return null;
+  if (typeof userData.normalizedUsername === "string" && userData.normalizedUsername.trim()) {
+    return normalizeUsername(userData.normalizedUsername);
+  }
+  if (typeof userData.username === "string" && userData.username.trim()) {
+    return normalizeUsername(userData.username);
+  }
+  return null;
+}
+
+/**
+ * Shared transactional helper keeping /users/{uid} and /usernames/{normalized} atomic and consistent.
+ * Performs all Firestore reads before issuing any writes.
+ */
+async function executeAtomicProfileMutation(params: {
+  adminFirestore: FirebaseFirestore.Firestore;
+  uid: string;
+  usernameAction: UsernameAction;
+  buildInitialUserDoc: () => {
+    displayName: string;
+    email: string;
+    phoneNumber: string | null;
+  };
+  existingUpdates?: (existingData: FirebaseFirestore.DocumentData) => Record<string, unknown>;
+}): Promise<{
+  displayName: string;
+  email: string;
+  phoneNumber: string | null;
+  username: string | null;
+  createdAtIso: string;
+  nowIso: string;
+}> {
+  const { adminFirestore, uid, usernameAction, buildInitialUserDoc, existingUpdates } = params;
+  const userRef = adminFirestore.collection("users").doc(uid);
+
+  return adminFirestore.runTransaction(async (tx) => {
+    const nowIso = new Date().toISOString();
+
+    // 1. Complete ALL transaction reads before any write
+    const userSnap = await tx.get(userRef);
+    const existingData = userSnap.exists ? userSnap.data()! : undefined;
+    const currentNorm = resolveStoredNormalizedUsername(existingData);
+
+    const targetRef =
+      usernameAction.kind === "claim"
+        ? adminFirestore.collection("usernames").doc(usernameAction.normalized)
+        : null;
+    const targetSnap = targetRef ? await tx.get(targetRef) : null;
+
+    if (
+      usernameAction.kind === "claim" &&
+      targetSnap?.exists &&
+      targetSnap.data()?.uid !== uid
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Username is already taken.",
+      });
+    }
+
+    const shouldReadOldRegistry =
+      Boolean(currentNorm) &&
+      (usernameAction.kind === "release" ||
+        (usernameAction.kind === "claim" && currentNorm !== usernameAction.normalized));
+    const oldRef = shouldReadOldRegistry
+      ? adminFirestore.collection("usernames").doc(currentNorm!)
+      : null;
+    const oldSnap = oldRef ? await tx.get(oldRef) : null;
+
+    // 2. Compute authoritative post-transaction user fields
+    let finalUsername: string | null = (existingData?.username as string | null) ?? null;
+    let finalNormalized: string | null = currentNorm;
+    if (usernameAction.kind === "release") {
+      finalUsername = null;
+      finalNormalized = null;
+    } else if (usernameAction.kind === "claim") {
+      finalUsername = usernameAction.trimmed;
+      finalNormalized = usernameAction.normalized;
+    }
+
+    // 3. Issue ALL writes after reads complete
+    if (
+      oldRef &&
+      oldSnap?.exists &&
+      (!oldSnap.data()?.uid || oldSnap.data()?.uid === uid)
+    ) {
+      tx.delete(oldRef);
+    }
+
+    if (targetRef && usernameAction.kind === "claim") {
+      tx.set(targetRef, {
+        uid,
+        createdAt: targetSnap?.exists
+          ? (targetSnap.data()?.createdAt ?? FieldValue.serverTimestamp())
+          : FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (userSnap.exists && existingData) {
+      const updates: Record<string, unknown> = {
+        ...(existingUpdates ? existingUpdates(existingData) : {}),
+        ...(usernameAction.kind !== "preserve"
+          ? { username: finalUsername, normalizedUsername: finalNormalized }
+          : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      tx.update(userRef, updates);
+
+      const resolvedDisplayName =
+        typeof updates.displayName === "string"
+          ? updates.displayName
+          : ((existingData.displayName as string) ?? "User");
+      const resolvedEmail =
+        typeof existingData.email === "string"
+          ? existingData.email
+          : buildInitialUserDoc().email;
+      const resolvedPhoneNumber =
+        updates.phoneNumber !== undefined
+          ? (updates.phoneNumber as string | null)
+          : ((existingData.phoneNumber as string | null) ?? null);
+      const resolvedCreatedAtIso = formatTimestamp(existingData.createdAt) ?? nowIso;
+
+      return {
+        displayName: resolvedDisplayName,
+        email: resolvedEmail,
+        phoneNumber: resolvedPhoneNumber,
+        username: finalUsername,
+        createdAtIso: resolvedCreatedAtIso,
+        nowIso,
+      };
+    }
+
+    const initDoc = buildInitialUserDoc();
+    tx.set(userRef, {
+      displayName: initDoc.displayName,
+      email: initDoc.email,
+      phoneNumber: initDoc.phoneNumber,
+      username: finalUsername,
+      normalizedUsername: finalNormalized,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      displayName: initDoc.displayName,
+      email: initDoc.email,
+      phoneNumber: initDoc.phoneNumber,
+      username: finalUsername,
+      createdAtIso: nowIso,
+      nowIso,
+    };
+  });
+}
 
 /**
  * Normalizes Firestore timestamps, Date instances, or strings into ISO strings.
@@ -41,6 +211,12 @@ export const usersRouter = router({
   checkUsernameAvailability: publicProcedure
     .input(z.object({ username: z.string() }))
     .query(async ({ ctx, input }) => {
+      enforceTrpcRateLimit({
+        ...RATE_LIMIT_POLICIES.usernameCheck,
+        uid: ctx.user?.uid ?? null,
+        clientIp: extractClientIp(ctx.req),
+      });
+
       const validation = validateUsername(input.username);
       if (!validation.valid) {
         return {

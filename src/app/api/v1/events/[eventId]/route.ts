@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { getYouTubeWatchUrl } from "@/lib/events/youtube";
+import { checkRestRateLimit, RATE_LIMIT_POLICIES } from "@/server/rate-limit";
 
 function isAllowedOrigin(origin: string | null): boolean {
   if (!origin) return false;
@@ -42,6 +43,9 @@ export async function GET(
 ) {
   const origin = req.headers.get("origin");
   const corsHeaders = getCorsHeaders(origin);
+
+  const limited = checkRestRateLimit(req, corsHeaders, RATE_LIMIT_POLICIES.eventDetail);
+  if (limited) return limited;
 
   try {
     const { eventId } = await params;

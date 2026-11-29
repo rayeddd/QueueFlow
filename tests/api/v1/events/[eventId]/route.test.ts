@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { GET, OPTIONS } from '@/app/api/v1/events/[eventId]/route';
 import { NextRequest } from 'next/server';
+import { _resetAllRateLimitsForTesting, RATE_LIMIT_POLICIES } from '@/server/rate-limit';
 
 vi.mock('@/lib/firebase/admin', () => ({
   getFirebaseAdmin: vi.fn(),
@@ -15,6 +16,8 @@ describe('GET /api/v1/events/[eventId]', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.eventDetail.namespace);
 
     mockDocGet = vi.fn();
     mockDoc = vi.fn().mockReturnValue({ get: mockDocGet });
@@ -305,5 +308,47 @@ describe('GET /api/v1/events/[eventId]', () => {
     });
     const badRes = await OPTIONS(badReq);
     expect(badRes.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  it('enforces rate limiting with 429, Retry-After, CORS headers, and leaves OPTIONS unthrottled', async () => {
+    vi.stubEnv('VERCEL', '1');
+    const ip = '198.51.100.201';
+    for (let i = 0; i < RATE_LIMIT_POLICIES.eventDetail.ipLimit; i++) {
+      mockDocGet.mockResolvedValueOnce({
+        exists: true,
+        id: 'evt_rl',
+        data: () => ({ title: 'RL Event', status: 'ACTIVE', category: 'CLINIC', hostDisplayName: 'Host' }),
+      });
+      const res = await GET(
+        new NextRequest(new URL('/api/v1/events/evt_rl', 'http://localhost'), {
+          headers: { origin: 'https://localhost', 'x-vercel-forwarded-for': ip },
+        }),
+        { params: Promise.resolve({ eventId: 'evt_rl' }) }
+      );
+      expect(res.status).toBe(200);
+    }
+
+    const blocked = await GET(
+      new NextRequest(new URL('/api/v1/events/evt_rl', 'http://localhost'), {
+        headers: {
+          origin: 'https://localhost',
+          'x-vercel-forwarded-for': ip,
+          'x-forwarded-for': '203.0.113.55',
+        },
+      }),
+      { params: Promise.resolve({ eventId: 'evt_rl' }) }
+    );
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(blocked.headers.get('Access-Control-Allow-Origin')).toBe('https://localhost');
+
+    const preflight = await OPTIONS(
+      new NextRequest(new URL('/api/v1/events/evt_rl', 'http://localhost'), {
+        method: 'OPTIONS',
+        headers: { origin: 'https://localhost', 'x-vercel-forwarded-for': ip },
+      })
+    );
+    expect(preflight.status).toBe(204);
+    vi.unstubAllEnvs();
   });
 });

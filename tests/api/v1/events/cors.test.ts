@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { OPTIONS, GET } from '@/app/api/v1/events/route';
+import { _resetAllRateLimitsForTesting, RATE_LIMIT_POLICIES } from '@/server/rate-limit';
 
 vi.mock('@/lib/firebase/admin', () => ({
   getFirebaseAdmin: vi.fn(),
@@ -14,6 +15,7 @@ describe('REST /api/v1/events CORS Policy', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.eventsList.namespace);
 
     mockGet = vi.fn().mockResolvedValue({
       docs: [],

@@ -5,6 +5,11 @@ import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { FieldValue, type DocumentData, type DocumentReference } from "firebase-admin/firestore";
 import { checkOperatingHours, ensureSession, getSessionDateId } from "@/server/queue/sessions";
 import {
+  RATE_LIMIT_POLICIES,
+  enforceTrpcRateLimit,
+  extractClientIp,
+} from "@/server/rate-limit";
+import {
   isDateEligible,
   getSlotsForDate,
   getEventLocalTime,
@@ -389,12 +394,18 @@ export const ticketsRouter = router({
     .input(
       z.object({
         eventId: z.string().min(1),
-        name: z.string().min(1, "Name is required").max(100),
-        phone: z.string().max(20).optional(),
+        name: z.string().trim().min(1, "Name is required").max(100),
+        phone: z.string().trim().max(20).optional(),
         intakeResponses: intakeResponsesInputSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
+      enforceTrpcRateLimit({
+        ...RATE_LIMIT_POLICIES.ticketsJoin,
+        uid: ctx.user.uid,
+        clientIp: extractClientIp(ctx.req),
+      });
+
       const { eventId, name, phone, intakeResponses } = input;
       const { adminFirestore } = getFirebaseAdmin();
       const uid = ctx.user.uid;
@@ -562,8 +573,8 @@ export const ticketsRouter = router({
         eventId: z.string().min(1),
         dateId: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date format (YYYY-MM-DD)"),
         slotId: z.string().regex(/^\d{4}$/, "Invalid slot format (HHmm)"),
-        name: z.string().min(1, "Name is required").max(100),
-        phone: z.string().max(20).optional(),
+        name: z.string().trim().min(1, "Name is required").max(100),
+        phone: z.string().trim().max(20).optional(),
         email: z.string().email().optional(),
         notes: z.string().max(500).optional(),
         intakeResponses: intakeResponsesInputSchema.optional(),

@@ -785,5 +785,24 @@ describe("Phase 8.2: ticketsRouter.bookAppointment", () => {
         answer: "S12345",
       });
     });
+
+    it("trims name and phone and rejects whitespace-only names on appointment booking", async () => {
+      seedEvent();
+
+      await expect(
+        book("user-blank-name", "0900", "2026-10-26", { name: "   \t  " })
+      ).rejects.toThrow(/Name is required/);
+
+      const trimmedBooking = await book("user-trimmed", "0900", "2026-10-26", {
+        name: "  Alex Morgan  ",
+        phone: "  +1-555-0199  ",
+      });
+      const ticketDoc = db.getData(`${EVENT_PATH}/tickets/${trimmedBooking.ticketId}`);
+      expect(ticketDoc?.attendee).toMatchObject({
+        userId: "user-trimmed",
+        name: "Alex Morgan",
+        phone: "+1-555-0199",
+      });
+    });
   });
 });

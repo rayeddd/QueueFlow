@@ -470,9 +470,6 @@ export interface MobileTRPCClient {
   healthCheck: {
     query: () => Promise<{ status: string }>;
   };
-  protectedCheck: {
-    query: () => Promise<{ uid: string }>;
-  };
   tickets: {
     getMyActiveTicket: {
       query: (input: { eventId: string }) => Promise<ActiveTicketSummary | null>;

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { GET } from '@/app/api/v1/events/route';
+import { GET, OPTIONS } from '@/app/api/v1/events/route';
 import { NextRequest } from 'next/server';
+import { _resetAllRateLimitsForTesting, RATE_LIMIT_POLICIES } from '@/server/rate-limit';
 
 vi.mock('@/lib/firebase/admin', () => ({
   getFirebaseAdmin: vi.fn(),
@@ -20,6 +21,8 @@ describe('GET /api/v1/events', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.eventsList.namespace);
 
     mockGet = vi.fn();
     mockLimit = vi.fn().mockReturnValue({ get: mockGet });
@@ -333,5 +336,71 @@ describe('GET /api/v1/events', () => {
     expect(res.status).toBe(500);
     const json = await res.json();
     expect(json.error).toBe('Internal server error');
+  });
+
+  it('enforces generous shared-NAT rate limit with 429, Retry-After, CORS headers, and never throttles OPTIONS', async () => {
+    vi.stubEnv('VERCEL', '1');
+    const ip = '198.51.100.200';
+    for (let i = 0; i < RATE_LIMIT_POLICIES.eventsList.ipLimit; i++) {
+      mockGet.mockResolvedValueOnce({ docs: [] });
+      const res = await GET(
+        new NextRequest(new URL('/api/v1/events', 'http://localhost'), {
+          headers: { origin: 'https://localhost', 'x-vercel-forwarded-for': ip },
+        })
+      );
+      expect(res.status).toBe(200);
+    }
+
+    // Spoofing a different x-forwarded-for must NOT bypass Vercel client IP throttling
+    const blocked = await GET(
+      new NextRequest(new URL('/api/v1/events', 'http://localhost'), {
+        headers: {
+          origin: 'https://localhost',
+          'x-vercel-forwarded-for': ip,
+          'x-forwarded-for': '203.0.113.199',
+        },
+      })
+    );
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('Retry-After'))).toBeGreaterThan(0);
+    expect(blocked.headers.get('Access-Control-Allow-Origin')).toBe('https://localhost');
+    expect(blocked.headers.get('Vary')).toBe('Origin');
+
+    // OPTIONS preflight must remain unthrottled even after IP is limited
+    const preflight = await OPTIONS(
+      new NextRequest(new URL('/api/v1/events', 'http://localhost'), {
+        method: 'OPTIONS',
+        headers: { origin: 'https://localhost', 'x-vercel-forwarded-for': ip },
+      })
+    );
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('https://localhost');
+
+    // Different verified IP stays unaffected
+    mockGet.mockResolvedValueOnce({ docs: [] });
+    const otherIp = await GET(
+      new NextRequest(new URL('/api/v1/events', 'http://localhost'), {
+        headers: { 'x-vercel-forwarded-for': '203.0.113.77' },
+      })
+    );
+    expect(otherIp.status).toBe(200);
+
+    // Non-Vercel standalone mode without trusted proxy uses shared 'unknown' bucket so public REST stays throttled
+    vi.unstubAllEnvs();
+    for (let j = 0; j < RATE_LIMIT_POLICIES.eventsList.ipLimit; j++) {
+      mockGet.mockResolvedValueOnce({ docs: [] });
+      const ok = await GET(
+        new NextRequest(new URL('/api/v1/events', 'http://localhost'), {
+          headers: { 'x-forwarded-for': `203.0.113.${(j % 250) + 1}` },
+        })
+      );
+      expect(ok.status).toBe(200);
+    }
+    const unknownBlocked = await GET(
+      new NextRequest(new URL('/api/v1/events', 'http://localhost'), {
+        headers: { 'x-forwarded-for': '192.0.2.55' },
+      })
+    );
+    expect(unknownBlocked.status).toBe(429);
   });
 });

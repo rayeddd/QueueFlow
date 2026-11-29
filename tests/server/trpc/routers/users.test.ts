@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { appRouter } from "@/server/trpc/router";
 import { FakeFirestore } from "../../../helpers/fake-firestore";
 import type { AuthenticatedUser } from "@/server/auth/verify-id-token";
+import { _resetAllRateLimitsForTesting, RATE_LIMIT_POLICIES } from "@/server/rate-limit";
 
 vi.mock("@/lib/firebase/admin", () => ({
   getFirebaseAdmin: vi.fn(),
@@ -16,6 +17,8 @@ describe("users router (Phase 4.7 — Stage 1: Profile Schema & Storage)", () =>
   };
 
   beforeEach(() => {
+    vi.unstubAllEnvs();
+    _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.usernameCheck.namespace);
     db = new FakeFirestore();
     mockAdminAuth = {
       getUser: vi.fn(async (uid: string) => ({
@@ -38,10 +41,12 @@ describe("users router (Phase 4.7 — Stage 1: Profile Schema & Storage)", () =>
     });
   });
 
-  const createCaller = (user: AuthenticatedUser | null) =>
+  const createCaller = (user: AuthenticatedUser | null, ip?: string) =>
     appRouter.createCaller({
       user,
-      req: new Request("http://localhost"),
+      req: new Request("http://localhost", {
+        headers: ip ? { "x-vercel-forwarded-for": ip } : undefined,
+      }),
     });
 
   /* -------------------------------------------------------------------------- */
@@ -475,6 +480,50 @@ describe("users router (Phase 4.7 — Stage 1: Profile Schema & Storage)", () =>
           normalized: "my_own_name",
           isCurrent: true,
         });
+      });
+
+      it("AUD-12a: enforces per-UID and shared-NAT per-IP throttling with TOO_MANY_REQUESTS", async () => {
+        vi.stubEnv("VERCEL", "1");
+        const sharedIp = "203.0.113.150";
+        const authedCaller = createCaller({ uid: "uid-typing-1", isAnonymous: false }, sharedIp);
+
+        for (let i = 0; i < RATE_LIMIT_POLICIES.usernameCheck.uidLimit; i++) {
+          const res = await authedCaller.users.checkUsernameAvailability({
+            username: `candidate_${i}`,
+          });
+          expect(res.available).toBe(true);
+        }
+
+        await expect(
+          authedCaller.users.checkUsernameAvailability({ username: "candidate_overflow" })
+        ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+
+        // Remaining unauthenticated IP capacity on shared NAT still works cleanly
+        const publicCaller = createCaller(null, sharedIp);
+        const remainingIp =
+          RATE_LIMIT_POLICIES.usernameCheck.ipLimit - RATE_LIMIT_POLICIES.usernameCheck.uidLimit;
+        for (let j = 0; j < remainingIp; j++) {
+          const res = await publicCaller.users.checkUsernameAvailability({
+            username: `public_handle_${j}`,
+          });
+          expect(res.available).toBe(true);
+        }
+
+        await expect(
+          publicCaller.users.checkUsernameAvailability({ username: "public_overflow" })
+        ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+
+        // Without Vercel/trusted proxy (IP === "unknown"), unauthenticated calls remain capped at ipLimit
+        vi.unstubAllEnvs();
+        _resetAllRateLimitsForTesting(RATE_LIMIT_POLICIES.usernameCheck.namespace);
+        const unauthDocker = createCaller(null);
+        for (let k = 0; k < RATE_LIMIT_POLICIES.usernameCheck.ipLimit; k++) {
+          const res = await unauthDocker.users.checkUsernameAvailability({ username: `anon_u_${k}` });
+          expect(res.available).toBe(true);
+        }
+        await expect(
+          unauthDocker.users.checkUsernameAvailability({ username: "anon_u_overflow" })
+        ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
       });
     });
 

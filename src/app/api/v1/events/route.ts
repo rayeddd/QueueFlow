@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFirebaseAdmin } from "@/lib/firebase/admin";
 import { getYouTubeWatchUrl } from "@/lib/events/youtube";
+import { checkRestRateLimit, RATE_LIMIT_POLICIES } from "@/server/rate-limit";
 import { z } from "zod";
 
 function isAllowedOrigin(origin: string | null): boolean {
@@ -47,6 +48,9 @@ const querySchema = z.object({
 export async function GET(req: NextRequest) {
   const origin = req.headers.get("origin");
   const corsHeaders = getCorsHeaders(origin);
+
+  const limited = checkRestRateLimit(req, corsHeaders, RATE_LIMIT_POLICIES.eventsList);
+  if (limited) return limited;
 
   // Read searchParams outside the try-catch block.
   // Next.js throws an internal bailout error here during static prerendering to switch to dynamic rendering.
