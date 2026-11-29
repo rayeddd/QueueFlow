@@ -23,12 +23,18 @@ import {
 } from '../lib/api';
 
 export const HostHubScreen: FC = () => {
-  const { user, loading: authLoading, isAnonymous } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    isAnonymous,
+    verificationStatus: sharedVerification,
+    refreshVerificationStatus,
+  } = useAuth();
   const { pushRoute } = useNavigation();
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const [events, setEvents] = useState<HostedEventItem[]>([]);
-  const [verification, setVerification] = useState<VerificationStatusResult | null>(null);
+  const [localVerification, setLocalVerification] = useState<VerificationStatusResult | null>(null);
   const [loadingData, setLoadingData] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -39,28 +45,33 @@ export const HostHubScreen: FC = () => {
     setLoadingData(true);
     setLoadError(null);
     try {
+      const verificationPromise =
+        typeof refreshVerificationStatus === 'function'
+          ? refreshVerificationStatus().catch(() => null)
+          : trpc.users.getVerificationStatus.query().catch(() => null);
       const [hostedList, verifStatus] = await Promise.all([
         trpc.events.listHosted.query(),
-        trpc.users.getVerificationStatus.query().catch(() => null),
+        verificationPromise,
       ]);
       setEvents(hostedList);
-      setVerification(verifStatus);
+      setLocalVerification(verifStatus ?? null);
     } catch (err: unknown) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load your hosted events.');
     } finally {
       setLoadingData(false);
     }
-  }, [isRegistered]);
+  }, [isRegistered, refreshVerificationStatus]);
 
   useEffect(() => {
     if (isRegistered) {
       void loadHostHub();
     } else {
       setEvents([]);
-      setVerification(null);
+      setLocalVerification(null);
     }
   }, [isRegistered, loadHostHub]);
 
+  const verification = sharedVerification ?? localVerification;
   const isVerifiedHost = Boolean(verification?.emailVerified && verification?.phoneVerified);
 
   return (

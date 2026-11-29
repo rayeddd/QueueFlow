@@ -12,10 +12,17 @@ import {
 } from '../lib/api';
 
 export const HostCreateEventScreen: FC = () => {
-  const { user, isAnonymous, loading: authLoading } = useAuth();
+  const {
+    user,
+    isAnonymous,
+    loading: authLoading,
+    verificationStatus: sharedVerification,
+    refreshVerificationStatus,
+    reloadUser,
+  } = useAuth();
   const { goBack, replaceRoute } = useNavigation();
 
-  const [verification, setVerification] = useState<VerificationStatusResult | null>(null);
+  const [localVerification, setLocalVerification] = useState<VerificationStatusResult | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [refreshingStatus, setRefreshingStatus] = useState(false);
@@ -23,33 +30,47 @@ export const HostCreateEventScreen: FC = () => {
 
   const isRegistered = Boolean(user && !isAnonymous);
 
-  const fetchStatus = useCallback(async (isManualRefresh = false) => {
-    if (!isRegistered) {
-      setLoadingStatus(false);
-      return;
-    }
-    if (isManualRefresh) {
-      setRefreshingStatus(true);
-    } else {
-      setLoadingStatus(true);
-    }
-    setStatusError(null);
-    try {
-      const status = await trpc.users.getVerificationStatus.query();
-      setVerification(status);
-    } catch (err: unknown) {
-      setStatusError(
-        err instanceof Error ? err.message : 'Unable to verify host eligibility right now.'
-      );
-    } finally {
-      setLoadingStatus(false);
-      setRefreshingStatus(false);
-    }
-  }, [isRegistered]);
+  const fetchStatus = useCallback(
+    async (
+      isManualRefresh = false,
+      options?: { reloadAuth?: boolean }
+    ): Promise<VerificationStatusResult | undefined> => {
+      if (!isRegistered) {
+        setLoadingStatus(false);
+        return undefined;
+      }
+      if (isManualRefresh) {
+        setRefreshingStatus(true);
+      } else {
+        setLoadingStatus(true);
+      }
+      setStatusError(null);
+      try {
+        const reloadAuth = options?.reloadAuth ?? isManualRefresh;
+        const status =
+          typeof refreshVerificationStatus === 'function'
+            ? await refreshVerificationStatus({ reloadAuth })
+            : await trpc.users.getVerificationStatus.query();
+        setLocalVerification(status);
+        return status ?? undefined;
+      } catch (err: unknown) {
+        setStatusError(
+          err instanceof Error ? err.message : 'Unable to verify host eligibility right now.'
+        );
+        return undefined;
+      } finally {
+        setLoadingStatus(false);
+        setRefreshingStatus(false);
+      }
+    },
+    [isRegistered, refreshVerificationStatus]
+  );
 
   useEffect(() => {
     void fetchStatus(false);
   }, [fetchStatus]);
+
+  const verification = sharedVerification ?? localVerification;
 
   const handleCreate = async (input: CreateEventInput) => {
     const result = await trpc.events.create.mutate(input);
@@ -154,8 +175,11 @@ export const HostCreateEventScreen: FC = () => {
       {!isVerified ? (
         <HostVerificationGate
           status={verification}
-          onRefreshStatus={() => fetchStatus(true)}
+          onRefreshStatus={() => fetchStatus(true, { reloadAuth: false })}
           refreshing={refreshingStatus}
+          currentUid={user?.uid ?? null}
+          isAnonymous={isAnonymous}
+          reloadUser={reloadUser}
         />
       ) : (
         <HostEventForm

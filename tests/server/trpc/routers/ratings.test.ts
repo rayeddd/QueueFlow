@@ -903,14 +903,29 @@ describe("ratingsRouter (Phase 9.3 / REQ-07)", () => {
       const page1 = await publicCaller.ratings.listReviews({ eventId: EVENT_ID, limit: 1 });
       const cursor = page1.nextCursor!;
 
-      // Tamper last character of valid base64url ciphertext/tag
-      const tamperedChar = cursor.endsWith("A") ? "B" : "A";
-      const tamperedCursor = cursor.slice(0, -1) + tamperedChar;
+      // Flip real bits in the decoded ciphertext and GCM auth tag (avoid mutating unused trailing base64url padding bits)
+      const ciphertextTamperedBytes = Buffer.from(cursor, "base64url");
+      ciphertextTamperedBytes[ciphertextTamperedBytes.length - 1] ^= 0x01;
+      const tamperedCiphertextCursor = ciphertextTamperedBytes.toString("base64url");
       await expect(
         publicCaller.ratings.listReviews({
           eventId: EVENT_ID,
           limit: 1,
-          cursor: tamperedCursor,
+          cursor: tamperedCiphertextCursor,
+        })
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Invalid reviews cursor.",
+      });
+
+      const tagTamperedBytes = Buffer.from(cursor, "base64url");
+      tagTamperedBytes[12] ^= 0x01;
+      const tamperedTagCursor = tagTamperedBytes.toString("base64url");
+      await expect(
+        publicCaller.ratings.listReviews({
+          eventId: EVENT_ID,
+          limit: 1,
+          cursor: tamperedTagCursor,
         })
       ).rejects.toMatchObject({
         code: "BAD_REQUEST",

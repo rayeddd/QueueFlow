@@ -23,11 +23,13 @@ import {
   trpc,
   type MobileUserProfile,
   type MobileUpdateProfileInput,
+  type VerificationStatusResult,
 } from '../lib/api';
 import { validateUsername, normalizeUsername } from '../../../src/lib/auth/username';
 import { updateProfileSchema } from '../../../src/lib/auth/profile-schema';
 import { PushNotificationCard } from '../components/PushNotificationCard';
 import { NotificationPreferencesCard } from '../components/NotificationPreferencesCard';
+import { AccountVerificationSection } from '../components/AccountVerificationSection';
 import { MobileAuthModal } from '../components/auth/MobileAuthModal';
 
 interface UsernameCheckState {
@@ -36,7 +38,15 @@ interface UsernameCheckState {
 }
 
 export const ProfileScreen: FC = () => {
-  const { user, isAnonymous, signOutUser, loading } = useAuth();
+  const {
+    user,
+    isAnonymous,
+    signOutUser,
+    loading,
+    verificationStatus: sharedVerification,
+    refreshVerificationStatus,
+    reloadUser,
+  } = useAuth();
   const { selectTab, openTicketDetail } = useNavigation();
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -46,6 +56,11 @@ export const ProfileScreen: FC = () => {
   const [profile, setProfile] = useState<MobileUserProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+
+  // Authoritative verification state (synced with AuthContext when available)
+  const [localVerification, setLocalVerification] = useState<VerificationStatusResult | null>(null);
+  const [loadingVerification, setLoadingVerification] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
 
   // Editing form state
   const [isEditing, setIsEditing] = useState(false);
@@ -61,6 +76,7 @@ export const ProfileScreen: FC = () => {
   const savingRef = useRef(false);
   const profileReqSeqRef = useRef(0);
   const usernameReqSeqRef = useRef(0);
+  const verifReqSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -116,6 +132,56 @@ export const ProfileScreen: FC = () => {
     setUsernameState({ status: 'idle' });
     void fetchProfile();
   }, [fetchProfile]);
+
+  const fetchVerification = useCallback(
+    async (reloadAuth = false): Promise<VerificationStatusResult | undefined> => {
+      if (!user?.uid || isAnonymous) {
+        setLocalVerification(null);
+        setVerificationError(null);
+        setLoadingVerification(false);
+        return undefined;
+      }
+
+      const hasApiQuery =
+        typeof (trpc.users as { getVerificationStatus?: { query?: unknown } })
+          ?.getVerificationStatus?.query === 'function';
+      if (!hasApiQuery && typeof refreshVerificationStatus !== 'function') {
+        setLoadingVerification(false);
+        return undefined;
+      }
+
+      const reqId = ++verifReqSeqRef.current;
+      setLoadingVerification(true);
+      setVerificationError(null);
+
+      try {
+        const status =
+          typeof refreshVerificationStatus === 'function'
+            ? await refreshVerificationStatus({ reloadAuth })
+            : await trpc.users.getVerificationStatus.query();
+        if (!isMountedRef.current || reqId !== verifReqSeqRef.current) return undefined;
+        setLocalVerification(status ?? null);
+        return status ?? undefined;
+      } catch (err: unknown) {
+        if (!isMountedRef.current || reqId !== verifReqSeqRef.current) return undefined;
+        setVerificationError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to load verification status.'
+        );
+        return undefined;
+      } finally {
+        if (isMountedRef.current && reqId === verifReqSeqRef.current) {
+          setLoadingVerification(false);
+        }
+      }
+    },
+    [user?.uid, isAnonymous, refreshVerificationStatus]
+  );
+
+  useEffect(() => {
+    void fetchVerification(false);
+  }, [fetchVerification]);
 
   // Debounced advisory username availability check (300ms, stale-response safe)
   useEffect(() => {
@@ -284,6 +350,10 @@ export const ProfileScreen: FC = () => {
 
   const displayedName = profile?.displayName || user?.displayName || 'QueueFlow Member';
   const displayedEmail = profile?.email || user?.email;
+  const activeVerification = sharedVerification ?? localVerification;
+  const isHostEligible = Boolean(
+    activeVerification?.emailVerified && activeVerification?.phoneVerified
+  );
 
   return (
     <div className="space-y-5">
@@ -696,6 +766,68 @@ export const ProfileScreen: FC = () => {
                 </div>
               </div>
             )}
+
+            {loadingVerification && !activeVerification ? (
+              <div
+                data-testid="profile-verification-loading"
+                className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5 flex items-center gap-2.5 text-xs text-slate-400"
+              >
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                <span>Checking verification status...</span>
+              </div>
+            ) : verificationError && !activeVerification ? (
+              <div
+                role="alert"
+                data-testid="profile-verification-error"
+                className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-3 text-xs text-rose-300"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span className="truncate">{verificationError}</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="profile-verification-retry-btn"
+                  onClick={() => void fetchVerification(false)}
+                  className="shrink-0 min-h-[36px] px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-rose-200 font-semibold flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : activeVerification ? (
+              <div
+                data-testid="profile-verification-section"
+                className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Account Verification
+                  </span>
+                  <span
+                    data-testid="profile-host-eligibility-badge"
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                      isHostEligible
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                    }`}
+                  >
+                    {isHostEligible ? 'Host Eligible' : 'Verification Needed'}
+                  </span>
+                </div>
+
+                <AccountVerificationSection
+                  status={activeVerification}
+                  onRefreshStatus={() => fetchVerification(false)}
+                  refreshing={loadingVerification}
+                  recaptchaContainerId="profile-phone-recaptcha"
+                  variant="profile"
+                  currentUid={user?.uid ?? null}
+                  isAnonymous={isAnonymous}
+                  reloadUser={reloadUser}
+                />
+              </div>
+            ) : null}
 
             <div className="pt-1">
               <button

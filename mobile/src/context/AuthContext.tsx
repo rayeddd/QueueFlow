@@ -18,6 +18,7 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { getMobileFirebaseClient } from '../lib/firebase';
+import { trpc, type VerificationStatusResult } from '../lib/api';
 import {
   unregisterPushNotifications,
   restorePushRegistrationIfGranted,
@@ -36,6 +37,15 @@ export interface AuthContextValue {
   error: string | null;
   isAnonymous: boolean;
   isAuthenticated: boolean;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
+  verifiedPhoneNumber?: string | null;
+  verificationStatus?: VerificationStatusResult | null;
+  setVerificationStatus?: (status: VerificationStatusResult | null) => void;
+  reloadUser?: () => Promise<FirebaseUser | null>;
+  refreshVerificationStatus?: (options?: {
+    reloadAuth?: boolean;
+  }) => Promise<VerificationStatusResult | null>;
   signInAnonymously: () => Promise<FirebaseUser>;
   ensureAnonymousUser: () => Promise<FirebaseUser>;
   signInWithEmail: (email: string, password: string) => Promise<FirebaseUser>;
@@ -70,6 +80,27 @@ export function formatAuthError(err: unknown): string {
       return 'Invalid email or password.';
     case 'auth/email-already-in-use':
       return 'This email is already in use by an existing account.';
+    case 'auth/credential-already-in-use':
+      return 'This phone number is already linked to another account. Please use a different number.';
+    case 'auth/provider-already-linked':
+      return 'A phone number is already verified on this account.';
+    case 'auth/invalid-phone-number':
+      return 'Please enter a valid phone number in international E.164 format (e.g. +15551234567).';
+    case 'auth/missing-phone-number':
+      return 'Phone number is required.';
+    case 'auth/invalid-verification-code':
+      return 'Invalid verification code. Please check the 6-digit code and try again.';
+    case 'auth/code-expired':
+    case 'auth/session-expired':
+      return 'Verification session expired. Please request a new SMS code.';
+    case 'auth/captcha-check-failed':
+      return 'reCAPTCHA verification failed. Please retry or complete verification on the web if WebView verification is blocked.';
+    case 'auth/unauthorized-domain':
+      return 'Phone verification is not authorized for this app origin in Firebase Auth settings. Verify localhost in Firebase Console or verify your phone on the web.';
+    case 'auth/quota-exceeded':
+      return 'SMS verification quota exceeded. Please try again later.';
+    case 'auth/requires-recent-login':
+      return 'For security, please sign out and sign in again before linking a phone number.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters long.';
     case 'auth/too-many-requests':
@@ -86,6 +117,8 @@ export function formatAuthError(err: unknown): string {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [verificationStatus, setVerificationStatus] =
+    useState<VerificationStatusResult | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -340,6 +373,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  // Clear stale verification cache on sign-out, guest transition, or account switch
+  useEffect(() => {
+    setVerificationStatus(null);
+  }, [user?.uid, user?.isAnonymous]);
+
+  const reloadUser = useCallback(async (): Promise<FirebaseUser | null> => {
+    const { auth } = getMobileFirebaseClient();
+    const currentUser = auth?.currentUser;
+    if (!currentUser) return null;
+
+    if (typeof currentUser.reload === 'function') {
+      await currentUser.reload();
+    }
+
+    const refreshedUser = auth.currentUser ?? currentUser;
+    if (typeof refreshedUser.getIdToken === 'function') {
+      try {
+        await refreshedUser.getIdToken(true);
+      } catch (tokenErr) {
+        console.warn('[QueueFlow Mobile] Failed to force-refresh ID token after reload:', tokenErr);
+      }
+    }
+
+    // Clone with prototype preserved so React triggers re-renders on updated flags
+    const proto = Object.getPrototypeOf(refreshedUser) as object | null;
+    const userClone = Object.assign(proto ? Object.create(proto) : {}, refreshedUser) as FirebaseUser;
+    setUser(userClone);
+    return userClone;
+  }, []);
+
+  const refreshVerificationStatus = useCallback(
+    async (options?: { reloadAuth?: boolean }): Promise<VerificationStatusResult | null> => {
+      const { auth } = getMobileFirebaseClient();
+      const currentUser = auth?.currentUser;
+      if (!currentUser || currentUser.isAnonymous) {
+        setVerificationStatus(null);
+        return null;
+      }
+
+      const expectedUid = currentUser.uid;
+      if (options?.reloadAuth) {
+        try {
+          await reloadUser();
+        } catch {
+          // Backend getVerificationStatus checks Firebase Admin directly
+        }
+      }
+
+      const status = await trpc.users.getVerificationStatus.query();
+      if ((auth?.currentUser?.uid ?? null) === expectedUid) {
+        setVerificationStatus(status);
+      }
+      return status;
+    },
+    [reloadUser]
+  );
+
   const getIdToken = useCallback(async (forceRefresh = false): Promise<string | null> => {
     const { auth } = getMobileFirebaseClient();
     if (!auth?.currentUser) return null;
@@ -351,6 +441,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const emailVerified = Boolean(
+    verificationStatus?.emailVerified ?? user?.emailVerified ?? false
+  );
+  const verifiedPhoneNumber =
+    verificationStatus?.phoneNumber ?? user?.phoneNumber ?? null;
+  const phoneVerified = Boolean(
+    verificationStatus?.phoneVerified ??
+      (verifiedPhoneNumber && verifiedPhoneNumber.trim().length > 0)
+  );
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -358,6 +458,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       error,
       isAnonymous: Boolean(user?.isAnonymous),
       isAuthenticated: Boolean(user && !user.isAnonymous),
+      emailVerified,
+      phoneVerified,
+      verifiedPhoneNumber,
+      verificationStatus,
+      setVerificationStatus,
+      reloadUser,
+      refreshVerificationStatus,
       signInAnonymously,
       ensureAnonymousUser,
       signInWithEmail,
@@ -370,6 +477,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       user,
       loading,
       error,
+      emailVerified,
+      phoneVerified,
+      verifiedPhoneNumber,
+      verificationStatus,
+      reloadUser,
+      refreshVerificationStatus,
       signInAnonymously,
       ensureAnonymousUser,
       signInWithEmail,
