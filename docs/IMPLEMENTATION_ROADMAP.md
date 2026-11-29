@@ -69,12 +69,12 @@ This document is the single source of truth for implementation progress and what
   * *Status*: `[x]`
   * *Deliverable*: Token decoding/verification code.
   * *Acceptance*: Logic exists and passes static checks.
-* [ ] **2.4** Environment-variable documentation and secret handling.
-  * *Status*: `[ ]`
+* [~] **2.4** Environment-variable documentation and secret handling.
+  * *Status*: `[~]` *(R4-A updated `.env.example` with optional `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` and `NEXT_PUBLIC_FIREBASE_VAPID_KEY`; startup parsing remains unverified under 2.4)*
   * *Deliverable*: Env configuration template and loading validation.
   * *Acceptance*: `.env.example` documents required keys, and the application safely parses them at startup.
 * [x] **2.5** Firestore security rules and indexes definition.
-  * *Status*: `[x]`
+  * *Status*: `[x]` *(Note: Phase `R4-A` added `__name__ DESCENDING` to the all-categories `events` index in `firestore.indexes.json` locally; live Firebase deployment of updated index remains pending `Phase R5`)*
   * *Deliverable*: `firestore.rules` and `firestore.indexes.json` deployed.
   * *Acceptance*: Security rules define event-scoped authorization, ticket PII protection, and hybrid comment access. Rules compiled with 0 errors and deployed alongside composite indexes to Firebase project `queueflow-6e2cb` via Firebase CLI. Admin SDK database access verified.
 * [ ] **2.6** Event-scoped host authorization enforcement.
@@ -95,26 +95,26 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Tests confirm rules reject unauthorized document reads/writes against a real or emulated project.
 
 ## Phase 3 — Application shell and design system
-* [ ] **3.1** Global layout, typography, colors, theme, responsive behavior, and reusable components.
-  * *Status*: `[ ]`
+* [x] **3.1** Global layout, typography, colors, theme, responsive behavior, and reusable components.
+  * *Status*: `[x]` *(Tailwind CSS v4 active across Web & Mobile)*
   * *Reqs*: REQ-16
   * *Deliverable*: Root layout and Tailwind configuration.
   * *Acceptance*: Layout shell renders using the approved Next.js structure and CSS framework.
-* [ ] **3.2** Navigation, loading states, empty states, error states, and accessible interactions.
-  * *Status*: `[ ]`
+* [~] **3.2** Navigation, loading states, empty states, error states, and accessible interactions.
+  * *Status*: `[~]` *(Implemented locally incl. root Web/Mobile error boundaries and `R4-D` Explore polish; live `Phase R5` verification open)*
   * *Deliverable*: Shared UI components.
   * *Acceptance*: Navigational elements and loading fallbacks are visible and screen-reader accessible.
-* [ ] **3.3** Approved dark-mode-first visual style.
-  * *Status*: `[ ]`
+* [x] **3.3** Approved dark-mode-first visual style.
+  * *Status*: `[x]`
   * *Deliverable*: Global theming.
   * *Acceptance*: Design visually matches the indigo/cyan, glassmorphism UI/UX specification.
-* [ ] **3.4** Performance and reduced-motion considerations.
-  * *Status*: `[ ]`
+* [~] **3.4** Performance and reduced-motion considerations.
+  * *Status*: `[~]` *(Web `framer-motion` + `reducedMotion="user"` verified in `Stage 3F.1`; Mobile `framer-motion` parity deferred to `Phase R6`)*
   * *Reqs*: REQ-15
   * *Deliverable*: Framer Motion setup.
   * *Acceptance*: Interface animations run smoothly and respect the user's `prefers-reduced-motion` OS setting.
-* [ ] **3.5** Preserve approved UI/UX decisions.
-  * *Status*: `[ ]`
+* [x] **3.5** Preserve approved UI/UX decisions.
+  * *Status*: `[x]`
   * *Deliverable*: Design review.
   * *Acceptance*: Frontend implementation strictly implements existing UI decisions without unapproved deviations.
 
@@ -399,46 +399,46 @@ This document is the single source of truth for implementation progress and what
       * *Known Capacitor Implementation Detail*: Capacitor 8's `Bridge` caches `'denied'` in `PluginPermStates.xml` and `PushNotificationsPlugin.requestPermissions()` returns early when already granted; while `checkPermissions()` accurately returns `'granted'` when permission is granted, that stale cached entry is not automatically cleared by Android Settings permission toggles (implementation detail in Capacitor Android, not a QueueFlow defect).
 
 ## Phase 11 — Generative AI
-* [ ] **11.1** AI assistant interface and backend route.
-  * *Status*: `[ ]`
+* [~] **11.1** AI assistant interface and backend route.
+  * *Status*: `[~]` *(Implemented locally in `R3-A`; live Gemini/OpenAI provider & APK verification pending `Phase R5`)*
   * *Reqs*: REQ-23
   * *Deliverable*: Chat UI and secure route handler.
   * *Acceptance*: User can submit a message and receive an AI response.
-* [ ] **11.2** Server-side API key handling.
-  * *Status*: `[ ]`
+* [~] **11.2** Server-side API key handling.
+  * *Status*: `[~]` *(Implemented locally & secret-scanned clean; live Vercel/provider key validation pending `Phase R5`)*
   * *Deliverable*: Node.js environment usage.
   * *Acceptance*: API keys are not exposed in client-side bundles.
-* [ ] **11.3** Input validation, rate limiting, safe error handling, and usage controls.
-  * *Status*: `[ ]`
+* [~] **11.3** Input validation, rate limiting, safe error handling, and usage controls.
+  * *Status*: `[~]` *(Implemented locally in `R3-A`/`R4-B`/`R4-B.1`; live throttling & emulator rules verification pending `Phase R5`)*
   * *Deliverable*: Protection logic.
   * *Acceptance*: Excessive requests from a single client are rejected.
-* [ ] **11.4** QueueFlow-specific contextual assistance.
-  * *Status*: `[ ]`
+* [~] **11.4** QueueFlow-specific contextual assistance.
+  * *Status*: `[~]` *(Implemented locally via `src/server/ai/context.ts`, `memory.ts`, and `prompt.ts`; live QA pending `Phase R5`)*
   * *Deliverable*: System prompt engineering.
   * *Acceptance*: AI relies on provided event/queue context to answer questions.
-* [ ] **11.5** Clear distinction between actual database-backed answers and general AI-generated advice.
-  * *Status*: `[ ]`
+* [~] **11.5** Clear distinction between actual database-backed answers and general AI-generated advice.
+  * *Status*: `[~]` *(Implemented locally in `ChatClient.tsx` & `AiChatScreen.tsx`; live QA pending `Phase R5`)*
   * *Deliverable*: Disclaimers/UI styling.
   * *Acceptance*: AI responses are clearly demarcated from authoritative host information.
 
 ## Phase 12 — On-device machine learning
-* [ ] **12.1** TensorFlow.js wait-time prediction model and pipeline.
-  * *Status*: `[ ]`
+* [~] **12.1** TensorFlow.js wait-time prediction model and pipeline.
+  * *Status*: `[~]` *(Implemented locally in `R3-B` via `ml/features.ts` & `ml/predictor.ts`; live telemetry & WebView verification pending `Phase R5`)*
   * *Reqs*: REQ-12
   * *Deliverable*: Local TFJS prediction logic.
   * *Acceptance*: Inference is demonstrated locally on the user's device without a remote ML server API call.
-* [ ] **12.2** Baseline fallback implementation.
-  * *Status*: `[ ]`
+* [~] **12.2** Baseline fallback implementation.
+  * *Status*: `[~]` *(Tier 1 baseline & Tier 2 Winsorized EWMA verified locally; live telemetry pending `Phase R5`)*
   * *Deliverable*: Cold-start math fallback.
   * *Acceptance*: The baseline fallback works correctly when training examples are insufficient.
-* [ ] **12.3** Model loading, validation, and failure fallback.
-  * *Status*: `[ ]`
+* [~] **12.3** Model loading, validation, and failure fallback.
+  * *Status*: `[~]` *(Holdout gating & fail-safe fallback unit-tested locally; live APK WebView check pending `Phase R5`)*
   * *Deliverable*: Lazy load handling.
   * *Acceptance*: A failure to load the TFJS bundle gracefully reverts to the baseline without breaking the UI.
 
 ## Phase 13 — REST APIs and tRPC
-* [ ] **13.1** Define and verify the tRPC router and protected procedures.
-  * *Status*: `[ ]`
+* [~] **13.1** Define and verify the tRPC router and protected procedures.
+  * *Status*: `[~]` *(R4-B removed `protectedCheck`/`hostCheck` test procedures from production `appRouter`, refactored `src/server/trpc/trpc.test.ts` to test middleware via a local test router, trimmed `tickets.joinQueue` `name`/`phone`, and added best-effort per-instance sliding-window rate limits to `tickets.joinQueue` [`15/60s` UID, `120/60s` IP], `users.checkUsernameAvailability` [`45/60s` UID, `150/60s` IP], and REST `/api/v1/events` [`180/60s` IP] + `/api/v1/events/[eventId]` [`240/60s` IP]; live deployment & distributed rate limiting remain open in `Phase R5`)*
   * *Reqs*: REQ-18
   * *Deliverable*: Server-side tRPC endpoints.
   * *Acceptance*: Typed mutations execute via Next.js server components using the Firebase Admin SDK.
@@ -453,13 +453,13 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: Invalid inputs yield 400 Bad Request; unauthorized calls yield 401/403.
 
 ## Phase 14 — External media and file storage
-* [ ] **14.1** YouTube or other approved external audio/video embedding.
-  * *Status*: `[ ]`
+* [~] **14.1** YouTube or other approved external audio/video embedding.
+  * *Status*: `[~]` *(Web verified in Stage 3F.1; Mobile `youtube.ts` / `EventDetailScreen.tsx` unit-tested locally, live APK playback pending `Phase R5`)*
   * *Reqs*: REQ-09
   * *Deliverable*: Iframe integration.
   * *Acceptance*: Hosted YouTube videos can be played within the event details page.
-* [ ] **14.2** Verify the actual required media playback and storage behavior.
-  * *Status*: `[ ]`
+* [~] **14.2** Verify the actual required media playback and storage behavior.
+  * *Status*: `[~]` *(Web Storage & `R1.1.2` Mobile cleanup mocked/verified locally; live APK Storage & YouTube playback verification pending `Phase R5`)*
   * *Deliverable*: Manual verification evidence.
   * *Acceptance*: Media plays across common browsers; images upload successfully to Firebase Storage.
 
@@ -479,26 +479,26 @@ This document is the single source of truth for implementation progress and what
   * *Acceptance*: The report opens, renders, and displays real QueueFlow data (CSV/JSON export alone is insufficient).
 
 ## Phase 16 — Quality assurance and integration
-* [ ] **16.1** ESLint, TypeScript, production build, and formatting/diff checks.
-  * *Status*: `[ ]`
+* [~] **16.1** ESLint, TypeScript, production build, and formatting/diff checks.
+  * *Status*: `[~]` *(Root & mobile `tsc`, `eslint`, full Vitest, Next & Vite production builds, and `git diff --check` verified locally post-R4; re-verify post-R5 release edits)*
   * *Deliverable*: CI-ready commands.
   * *Acceptance*: `npm run lint` and `npm run build` pass with zero errors.
-* [ ] **16.2** End-to-end critical user journeys.
-  * *Status*: `[ ]`
+* [~] **16.2** End-to-end critical user journeys.
+  * *Status*: `[~]` *(Prior `6.6.x` E2E verified pre-6.8.1; full post-R4 Web/APK/Firebase regression queued for `Phase R5`)*
   * *Deliverable*: Documented E2E validation.
   * *Acceptance*: A user can join, wait, be called, and review an event successfully.
 
 ## Phase 17 — Docker, CI/CD, and deployment
-* [ ] **17.1** Docker/container setup compatible with the chosen Next.js architecture.
-  * *Status*: `[ ]`
+* [~] **17.1** Docker/container setup compatible with the chosen Next.js architecture.
+  * *Status*: `[~]` *(Implemented locally; live/CI remote push open)*
   * *Reqs*: REQ-22
-  * *Deliverable*: Functional Dockerfile.
-  * *Acceptance*: The application builds and serves successfully from within a local Docker container.
-* [ ] **17.2** GitHub Actions for automated checks and build.
-  * *Status*: `[ ]`
+  * *Deliverable*: Multi-stage non-root `Dockerfile`, `.dockerignore`, and env-gated standalone `next.config.ts`.
+  * *Acceptance*: Local `docker build` (`337MB` image, `nextjs` uid `1001`, clean secret scan) and `docker run` serve HTTP `200` on `GET /`.
+* [~] **17.2** GitHub Actions for automated checks and build.
+  * *Status*: `[~]` *(Implemented locally; awaiting authorized push/PR trigger on GitHub)*
   * *Reqs*: REQ-17, REQ-22
-  * *Deliverable*: CI Workflow YAML.
-  * *Acceptance*: A push to GitHub automatically executes lint and build steps.
+  * *Deliverable*: `.github/workflows/ci.yml` (least-privilege `contents: read`, SHA-pinned actions, `validate` + `docker` jobs).
+  * *Acceptance*: YAML syntax verified and all CI parity checks (root & mobile lockfile typechecks/builds, `eslint`, full `vitest`) pass locally; live GitHub runner execution pending push.
 
 ## Phase 18 — Final university requirement audit and handover
 * [ ] **18.1** Map every REQ-01 through REQ-23 to implementation files, test evidence, and demonstration steps.
@@ -527,7 +527,7 @@ These pending policy choices must be addressed by the user before related tasks 
 * **[x] DEC-13 (Canonical Intake Schema & Question Limits — owner-approved)**: Custom intake questions support two field types: `TEXT` and `DROPDOWN`. Question definitions (`IntakeQuestion`) require stable unique IDs, labels (1–120 trimmed characters), required flags, and for `DROPDOWN`, 2–10 unique trimmed options (1–60 characters each). Maximum 10 questions per event. `events.create` persists validated question schemas to `events/{eventId}.intakeSchema` for both `LIVE_QUEUE` and `APPOINTMENT` modes, defaulting to `[]`. Form builder will be implemented in `/host/new` initially; post-creation editing is deferred. Response snapshots (`IntakeResponseSnapshot`: `questionId`, `questionLabel`, `type`, `answer` up to 500 chars) are stored on tickets upon submission in later stages to ensure historical immutability.
 * **[x] BLK-03 (resolved)**: Host dashboard "called tickets" listener (`sessionId ==`, `status ==`, `orderBy calledAt desc` on `events/{id}/tickets`) needed composite index `(sessionId ASC, status ASC, calledAt DESC)`. Added to `firestore.indexes.json` and deployed to `queueflow-6e2cb`; confirmed queryable.
 * **[x] BLK-04 (resolved, found during Session v1 E2E)**: `tickets.joinQueue`'s existing duplicate-ticket check (`attendee.userId ==`, `sessionId ==`, `status in [WAITING, NEXT]`) failed on real Firestore with `FAILED_PRECONDITION` (missing composite index). Added `(attendee.userId ASC, sessionId ASC, status ASC)` on `tickets` (COLLECTION scope) to `firestore.indexes.json` and deployed it. Not in the originally approved index list; it adds no behavior and is required for any join to work.
-* **[?] SEC-01**: Dev-dependency vulnerability: `braces@3.0.3` (high severity) via `eslint-config-next@16.4.0`. Production dependencies have 0 vulnerabilities (`npm audit --omit=dev`). Awaiting upstream Next.js / ESLint patch; breaking downgrades rejected.
+* **[?] SEC-01**: Upstream dependency advisories: root `npm audit --omit=dev` shows 7 low/moderate transitive advisories (`fast-xml-parser`, `gaxios`/`google-gax`/`glob`) with `0` high/critical, plus dev-only advisories (e.g., `braces@3.0.3`); Mobile `npm --prefix mobile audit --omit=dev` has `0` advisories (`@grpc/grpc-js: 1.14.6` override in `R4-A`). Breaking upgrades rejected.
 * **[!] BLK-01 (REQ-20)**: Crystal Reports environment and required deliverable expectations are pending instructor clarification. CSV/JSON export alone is not sufficient evidence.
 * **[!] BLK-02 (REQ-01 / Task 1.2)**: Headless CLI diagram export tooling (e.g., Draw.io CLI / headless mxGraph renderer) is not available in the headless Linux environment. `database/erd/queueflow-erd.drawio` is fully reconciled and well-formed XML; binary PDF re-export (`database/erd/queueflow_erd.drawio.pdf`) requires opening the `.drawio` file in diagrams.net / Draw.io desktop and selecting File > Export as > PDF.
 
@@ -544,19 +544,19 @@ These pending policy choices must be addressed by the user before related tasks 
 | REQ-05 | REQ-05 — Email and Phone Verification | `[x]` Completed | 4.3, 4.4 | Email verification verified in Task 4.3 with send/resend cooldown, reactive refresh, RouteGuard gate, and verifiedProcedure; Phone OTP verification for registered hosts verified in Task 4.4 with linkWithPhoneNumber, RecaptchaVerifier, 60s cooldown, authoritative ID token/Admin SDK verification, fail-closed getVerificationStatus, verifiedHostProcedure on events.create (DEC-10), and RouteGuard requireVerifiedHost gate (49 tests across Tasks 4.3 & 4.4, 604/604 suite pass; live Firebase SMS exchange in sandboxed browser BLOCKED due to container network isolation) |
 | REQ-06 | REQ-06 — Multiple Text Boxes and Dropdown Lists | `[x]` Completed | 5.3 | Custom intake questions with text fields and dropdowns implemented across Stages 1–5: schema persistence, server validation & immutable snapshots, host form builder UI, attendee questionnaire UI, and ticket/dashboard response presentation |
 | REQ-07 | REQ-07 — Interactive Rating | `[x]` Completed | 9.3 | Dedicated ratings router (ratings.getSummary, ratings.submit, ratings.listReviews) with transactional average & count recalculation, server-verified completed-ticket eligibility (anonymous & registered), 1–5 star interactive UI with comment and edit mode, real-time Firestore listeners, public review feed without attendee PII, and discovery card integration (25 tests: 17 server, 8 client; 789/789 suite pass; multi-client browser E2E verified) |
-| REQ-08 | REQ-08 — Pagination | `[x]` Completed | 6.4 | Cursor pagination verified across REST API (/api/v1/events) and Discovery client (/events) with page size 12, nextCursor tracking, deduplication by event ID, filter reset safety, concurrent click prevention, error retry, and Map View marker sync (14 client tests, 16 REST tests) |
-| REQ-09 | REQ-09 — External Audio/Video Playback | `[ ]` Not started | 14.1 | - |
-| REQ-10 | REQ-10 — Google Maps | `[x]` Completed | 6.2 | End-to-end Google Maps integration verified across Stages 1–4: server coordinate schema and atomic validation (Stage 1), host venue location picker at /host/new (Stage 2), discovery List/Map view toggle with dark theme and pins at /events (Stage 3), and event-detail venue map with external directions at /events/[eventId] (Stage 4) |
-| REQ-11 | REQ-11 — Authentication Session | `[x]` Completed | 4.1, 4.2, 4.5 | Firebase Email/Password authentication, token persistence, and guest anonymous session identity verified in Phase 4 (Tasks 4.1, 4.2, 4.5) with AuthProvider, useAuth hook, /auth page, /profile integration, /join/[eventId] guest flow, anonymous account linking with UID preservation, sign-out, and authoritative tRPC Bearer token verification (tests in auth.test.tsx, intake-attendee.test.tsx, and route-guard.test.tsx) |
-| REQ-12 | REQ-12 — On-Device Machine Learning | `[ ]` Not started | 12.1, 12.2 | - |
-| REQ-13 | REQ-13 — Image/File Upload and Cloud Storage | `[x]` Completed | 5.5 | Firebase Cloud Storage rules (storage.rules v2) with path scoping (/events/{userId}/...), max 5 MB limit, image MIME check, safe delete rules, pure client/server validation (image-validation.ts), resumable storage uploads (event-images.ts), server-authoritative ownership enforcement in events.create and events.update, and mobile-first EventImageUploader integrated in event creation and editing (15 client tests, 6 server tests, 670/670 suite pass) |
-| REQ-14 | REQ-14 — Datepicker | `[ ]` Not started | 8.1 | - |
-| REQ-15 | REQ-15 — Animations | `[ ]` Not started | 3.4 | - |
-| REQ-16 | REQ-16 — CSS Framework | `[ ]` Not started | 3.1 | - |
-| REQ-17 | REQ-17 — Modern Development Workflow | `[~]` In progress | 0.1, 17.2 | GitHub initialized; CI/CD pipeline pending |
-| REQ-18 | REQ-18 — GraphQL or Modern API Layer | `[~]` In progress | 13.1 | Core tRPC router, context, and protected procedures implemented and active for events and tickets; formal Task 13.1 sign-off and subsequent domain procedures (e.g., Phase 9 ratings) pending |
-| REQ-19 | REQ-19 — RESTful API | `[x]` Completed | 13.2, 13.3 | Public REST Route Handlers (/api/v1/events and /api/v1/events/[eventId]) with query validation, cursor pagination, category filtering, error boundaries, and coordinates verified across Tasks 13.2 & 13.3 (26 tests) |
-| REQ-20 | REQ-20 — Crystal Reports | `[!]` Blocked | 15.1 - 15.3 | Clarification pending |
-| REQ-21 | REQ-21 — Modern Frontend Framework | `[~]` In progress | 0.1, 3.1 | Next.js initialized; full framework pending |
-| REQ-22 | REQ-22 — Containerization and Deployment Pipeline | `[ ]` Not started | 17.1, 17.2 | - |
-| REQ-23 | REQ-23 — Generative AI | `[ ]` Not started | 11.1 | - |
+| REQ-08 | REQ-08 — Pagination | `[~]` Partially Implemented | 6.4, R4-D | Cursor pagination on REST discovery (`/api/v1/events`), Web `/events`, Mobile `ExploreScreen`, and `ratings.listReviews`; Comments capped without cursor and ticket/event history (`getMyTickets`) unpaginated |
+| REQ-09 | REQ-09 — External Audio/Video Playback | `[~]` Implemented Locally | 14.1, R2 | Web `EventVideoEmbed.tsx` (Stage 3F.1 verified) and Mobile `youtube.ts` / `EventDetailScreen.tsx` (unit-tested; live APK WebView playback pending `Phase R5`) |
+| REQ-10 | REQ-10 — Google Maps | `[~]` Implemented Locally | 6.2, R2-D | Web maps (local E2E verified) and Mobile `MobileDiscoveryMap`, `MobileEventVenueMap`, `MobileLocationPickerMap` (mock-tested; live Android WebView & `https://localhost/*` key restriction pending `Phase R5`) |
+| REQ-11 | REQ-11 — Authentication Session | `[~]` Implemented Locally | 4.1, 4.2, 4.5 | Core Web & Mobile Auth sessions verified (`6.6.2`); post-6.8.1 Mobile push cleanup & verification additions pending rebuilt APK verify; `7.6B`/`DEC-02` open |
+| REQ-12 | REQ-12 — On-Device Machine Learning | `[~]` Implemented Locally | 12.1-12.3, R3-B | Shared 3-tier TFJS predictor (`ml/features.ts`, `ml/predictor.ts`), schema-v2 telemetry, and lazy Web/Mobile integration unit-tested; live telemetry & APK runtime pending `Phase R5` |
+| REQ-13 | REQ-13 — Image/File Upload and Cloud Storage | `[~]` Implemented Locally | 5.5, R1.1.2 | `storage.rules`, Web uploader, and Mobile `HostEventForm` orphan/post-save cleanup mocked/tested; live APK upload/delete verify pending `Phase R5` |
+| REQ-14 | REQ-14 — Datepicker | `[x]` Completed *(tech variance)* | 8.1 | Custom accessible date/slot picker (`AppointmentSlotPicker.tsx`, `BookAppointmentScreen.tsx`) verified in `6.6.2` Production (instead of `react-datepicker`) |
+| REQ-15 | REQ-15 — Animations | `[~]` Partially Implemented | 3.4 | Web `framer-motion` + `reducedMotion="user"` verified (Stage 3F.1); Mobile `framer-motion` parity deferred to `Phase R6` |
+| REQ-16 | REQ-16 — CSS Framework | `[x]` Completed | 3.1 | Tailwind CSS v4 active and verified across Next.js Web and Capacitor Mobile production builds |
+| REQ-17 | REQ-17 — Modern Development Workflow | `[~]` Implemented Locally *(GitHub Trigger Pending Push)* | 0.1, 17.2 | Git on `main`; `.github/workflows/ci.yml` authored with SHA-pinned actions (`v4.4.0`) and `contents: read`, YAML & local CI commands verified |
+| REQ-18 | REQ-18 — GraphQL or Modern API Layer | `[~]` Implemented Locally *(Hardened R4)* | 13.1, R4-B, R4-C.1 | 7 domain routers active; `R4-B` removed test procedures (`AUD-15a`), added `.trim()` (`AUD-15b`) & rate limits (`AUD-12a`); `R4-C.1` fixed literal inference; live deploy pending `Phase R5` |
+| REQ-19 | REQ-19 — RESTful API | `[~]` Implemented Locally *(Rate-Limited R4)* | 13.2, 13.3, R4-B | Core `/api/v1/events*` verified (`6.6.2`); `R4-B`/`R4-B.1` throttling & trusted IP extraction plus `/api/ai/*` pending live `Phase R5` verify |
+| REQ-20 | REQ-20 — Crystal Reports | `[!]` Blocked | 15.1 - 15.3 | Clarification pending (`BLK-01`) |
+| REQ-21 | REQ-21 — Modern Frontend Framework | `[~]` Implemented Locally *(Hardened R4)* | 0.1, 3.1, R4-C | Next.js `16.4.5` + React `19.3.0` + Capacitor `8.6.0` verified locally with root error boundaries (`R4-C`) & `R4-D` Mobile UX; live deploy pending `Phase R5` |
+| REQ-22 | REQ-22 — Containerization and Deployment Pipeline | `[~]` Implemented Locally *(GitHub Trigger Pending Push)* | 17.1, 17.2 | Multi-stage `Dockerfile` + `.dockerignore` + env-gated `next.config.ts` standalone built & booted locally in `R3-C`; post-R4 Docker/GH Actions & Vercel deploy pending |
+| REQ-23 | REQ-23 — Generative AI | `[~]` Implemented Locally | 11.1-11.5, R3-A | Server-side `/api/ai/chat`, `/api/ai/conversations`, `src/server/ai/*`, `ChatClient.tsx`, and `AiChatScreen.tsx` unit-tested locally; live provider & APK check pending `Phase R5` |
