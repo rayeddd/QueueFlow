@@ -83,12 +83,20 @@ export function uploadEventImage(
 export async function deleteEventImage(storagePathOrUrl: string): Promise<boolean> {
   if (!storagePathOrUrl) return false;
   const storage = getMobileStorage();
-  if (!storage) return false;
+  if (!storage) {
+    console.warn('[QueueFlow Mobile] Could not delete event image: Firebase Storage is not configured.');
+    return false;
+  }
   try {
     const storageRef = ref(storage, storagePathOrUrl.trim());
     await deleteObject(storageRef);
     return true;
-  } catch {
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : 'Unknown storage error';
+    console.warn(
+      '[QueueFlow Mobile] Could not delete image from Firebase Storage (may already be removed):',
+      detail
+    );
     return false;
   }
 }

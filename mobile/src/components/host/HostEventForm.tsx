@@ -266,6 +266,42 @@ export const HostEventForm: FC<HostEventFormProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const submittingRef = useRef(false);
+  const activeUploadRef = useRef<UploadEventImageHandle | null>(null);
+  const cancelledHandlesRef = useRef<WeakSet<UploadEventImageHandle>>(new WeakSet());
+  const tempUploadedUrlsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
+  const userUidRef = useRef<string | null>(user?.uid ?? null);
+
+  useEffect(() => {
+    userUidRef.current = user?.uid ?? null;
+  }, [user?.uid]);
+
+  const cleanupOwnedStorageUrl = (url: string | null | undefined) => {
+    const uid = userUidRef.current;
+    if (url && uid && isHostStorageUrl(url, uid)) {
+      void deleteEventImage(url);
+    }
+  };
+
+  const cancelActiveUpload = () => {
+    const active = activeUploadRef.current;
+    if (!active) return;
+    cancelledHandlesRef.current.add(active);
+    activeUploadRef.current = null;
+    active.cancel();
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      cancelActiveUpload();
+      for (const tempUrl of tempUploadedUrlsRef.current) {
+        cleanupOwnedStorageUrl(tempUrl);
+      }
+      tempUploadedUrlsRef.current.clear();
+    };
+  }, []);
 
   const handleImageSelected = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -283,16 +319,61 @@ export const HostEventForm: FC<HostEventFormProps> = ({
       return;
     }
 
+    // Cancel any previous in-flight upload before starting a replacement upload
+    cancelActiveUpload();
+
     setUploadProgress(0);
+    let handle: UploadEventImageHandle | null = null;
     try {
-      const handle = uploadEventImage(user.uid, file, (pct) => setUploadProgress(pct));
+      handle = uploadEventImage(user.uid, file, (pct) => {
+        if (isMountedRef.current && activeUploadRef.current === handle) {
+          setUploadProgress(pct);
+        }
+      });
+      activeUploadRef.current = handle;
       const result = await handle.promise;
+
+      const wasSupersededOrCancelled =
+        !isMountedRef.current ||
+        cancelledHandlesRef.current.has(handle) ||
+        activeUploadRef.current !== handle;
+      if (wasSupersededOrCancelled) {
+        cleanupOwnedStorageUrl(result.downloadUrl);
+        return;
+      }
+
+      activeUploadRef.current = null;
+      // Clean up any uncommitted temporary upload being replaced (saved cover is retained until save succeeds)
+      if (
+        coverImageUrl &&
+        coverImageUrl !== initialEvent?.coverImageUrl &&
+        tempUploadedUrlsRef.current.has(coverImageUrl)
+      ) {
+        cleanupOwnedStorageUrl(coverImageUrl);
+        tempUploadedUrlsRef.current.delete(coverImageUrl);
+      }
+
+      tempUploadedUrlsRef.current.add(result.downloadUrl);
       setCoverImageUrl(result.downloadUrl);
       setCoverImageDirty(true);
       setUploadProgress(null);
     } catch (err: unknown) {
-      setUploadProgress(null);
-      setUploadError(err instanceof Error ? err.message : 'Image upload failed.');
+      const wasIntentionalCancel =
+        handle !== null && cancelledHandlesRef.current.has(handle);
+      const isCurrentHandle = activeUploadRef.current === handle;
+      if (isCurrentHandle) {
+        activeUploadRef.current = null;
+      }
+      if (isMountedRef.current && (isCurrentHandle || activeUploadRef.current === null)) {
+        setUploadProgress(null);
+        if (!wasIntentionalCancel && isCurrentHandle) {
+          setUploadError(err instanceof Error ? err.message : 'Image upload failed.');
+        }
+      }
+    } finally {
+      if (e.target) {
+        e.target.value = '';
+      }
     }
   };
 
@@ -371,6 +452,33 @@ export const HostEventForm: FC<HostEventFormProps> = ({
     setIsSubmitting(true);
     setFormError(null);
 
+    const submitWithCommittedCover = async (runSubmit: () => Promise<void>) => {
+      const submittedCover = coverImageUrl;
+      const wasTempCover = Boolean(submittedCover && tempUploadedUrlsRef.current.has(submittedCover));
+      if (submittedCover && wasTempCover) {
+        // Untrack before submit so synchronous unmount (replaceRoute) never deletes the newly saved cover
+        tempUploadedUrlsRef.current.delete(submittedCover);
+      }
+
+      try {
+        await runSubmit();
+      } catch (err) {
+        if (submittedCover && wasTempCover) {
+          if (isMountedRef.current) {
+            tempUploadedUrlsRef.current.add(submittedCover);
+          } else {
+            cleanupOwnedStorageUrl(submittedCover);
+          }
+        }
+        throw err;
+      }
+
+      for (const staleTempUrl of tempUploadedUrlsRef.current) {
+        cleanupOwnedStorageUrl(staleTempUrl);
+      }
+      tempUploadedUrlsRef.current.clear();
+    };
+
     try {
       if (mode === 'create' && onSubmitCreate) {
         const sanitizedIntake = intakeQuestions.map((q) => ({
@@ -388,32 +496,42 @@ export const HostEventForm: FC<HostEventFormProps> = ({
             : {}),
         }));
 
-        await onSubmitCreate({
-          hostDisplayName: hostDisplayName.trim(),
-          title: title.trim(),
-          description: description.trim(),
-          category,
-          location: locationPayload,
-          timezone: timezone.trim(),
-          coverImageUrl: coverImageUrl ?? null,
-          youtubeVideoUrl: youtubeUrl.trim() || null,
-          mode: eventMode,
-          appointmentConfig: apptConfigPayload,
-          intakeSchema: sanitizedIntake,
-        });
+        await submitWithCommittedCover(() =>
+          onSubmitCreate({
+            hostDisplayName: hostDisplayName.trim(),
+            title: title.trim(),
+            description: description.trim(),
+            category,
+            location: locationPayload,
+            timezone: timezone.trim(),
+            coverImageUrl: coverImageUrl ?? null,
+            youtubeVideoUrl: youtubeUrl.trim() || null,
+            mode: eventMode,
+            appointmentConfig: apptConfigPayload,
+            intakeSchema: sanitizedIntake,
+          })
+        );
       } else if (mode === 'edit' && onSubmitUpdate && initialEvent) {
-        await onSubmitUpdate({
-          eventId: initialEvent.id,
-          title: title.trim(),
-          description: description.trim(),
-          category,
-          location: locationPayload,
-          timezone: timezone.trim(),
-          ...(coverImageDirty ? { coverImageUrl: coverImageUrl ?? null } : {}),
-          youtubeVideoUrl: youtubeUrl.trim() || null,
-          ...(eventMode === 'LIVE_QUEUE' ? { defaultServiceTimeMins: serviceTimeMins } : {}),
-          ...(eventMode === 'APPOINTMENT' ? { appointmentConfig: apptConfigPayload } : {}),
-        });
+        const previousCoverUrl = initialEvent.coverImageUrl ?? null;
+        await submitWithCommittedCover(() =>
+          onSubmitUpdate({
+            eventId: initialEvent.id,
+            title: title.trim(),
+            description: description.trim(),
+            category,
+            location: locationPayload,
+            timezone: timezone.trim(),
+            ...(coverImageDirty ? { coverImageUrl: coverImageUrl ?? null } : {}),
+            youtubeVideoUrl: youtubeUrl.trim() || null,
+            ...(eventMode === 'LIVE_QUEUE' ? { defaultServiceTimeMins: serviceTimeMins } : {}),
+            ...(eventMode === 'APPOINTMENT' ? { appointmentConfig: apptConfigPayload } : {}),
+          })
+        );
+
+        // Only remove the previously persisted cover image AFTER the DB mutation succeeds
+        if (previousCoverUrl && coverImageDirty && coverImageUrl !== previousCoverUrl) {
+          cleanupOwnedStorageUrl(previousCoverUrl);
+        }
       }
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'Failed to save event.');
@@ -550,6 +668,16 @@ export const HostEventForm: FC<HostEventFormProps> = ({
             <button
               type="button"
               onClick={() => {
+                cancelActiveUpload();
+                setUploadProgress(null);
+                if (
+                  coverImageUrl &&
+                  coverImageUrl !== initialEvent?.coverImageUrl &&
+                  tempUploadedUrlsRef.current.has(coverImageUrl)
+                ) {
+                  cleanupOwnedStorageUrl(coverImageUrl);
+                  tempUploadedUrlsRef.current.delete(coverImageUrl);
+                }
                 setCoverImageUrl(null);
                 setCoverImageDirty(true);
               }}
