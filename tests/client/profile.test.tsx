@@ -333,6 +333,38 @@ describe("QueueFlow Phase 4.7 — Stage 5: Attendee Profile Experience", () => {
       expect(omittedPhone.success).toBe(true);
     });
 
+    it("rejects empty-string or malformed contact phone numbers directly in updateProfileSchema while accepting formatted numbers", async () => {
+      const { updateProfileSchema } = await import("@/lib/auth/profile-schema");
+
+      expect(
+        updateProfileSchema.safeParse({
+          displayName: "Valid Name",
+          phoneNumber: "+1 (555) 123-4567",
+        }).success
+      ).toBe(true);
+
+      expect(
+        updateProfileSchema.safeParse({
+          displayName: "Valid Name",
+          phoneNumber: "   ",
+        }).success
+      ).toBe(false);
+
+      expect(
+        updateProfileSchema.safeParse({
+          displayName: "Valid Name",
+          phoneNumber: "not-a-phone!",
+        }).success
+      ).toBe(false);
+
+      expect(
+        updateProfileSchema.safeParse({
+          displayName: "Valid Name",
+          phoneNumber: "12345",
+        }).success
+      ).toBe(false);
+    });
+
     it("validateProfileInput helper trims values and maps empty phone numbers to null", async () => {
       const { validateProfileInput } = await import("@/app/profile/ProfileClient");
 

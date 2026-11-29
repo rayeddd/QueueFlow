@@ -588,5 +588,286 @@ describe("users router (Phase 4.7 — Stage 1: Profile Schema & Storage)", () =>
         expect(db.getData("usernames/temporary_name")).toBeUndefined();
       });
     });
+
+    describe("Phase R2-A / AUD-07: Atomic updateProfile, Data Preservation & Contact Phone Validation", () => {
+      it("1. first-time profile initialization with username preserves email, phoneNumber, timestamps, and registry atomically", async () => {
+        const caller = createCaller({
+          uid: "user-first-init",
+          email: "first@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        const res = await caller.users.updateProfile({
+          displayName: "  First Host  ",
+          phoneNumber: "  +1 (555) 234-5678  ",
+          username: "  First_Host_01  ",
+        });
+
+        expect(res).toMatchObject({
+          uid: "user-first-init",
+          displayName: "First Host",
+          phoneNumber: "+1 (555) 234-5678",
+          username: "First_Host_01",
+          email: "first@queueflow.dev",
+        });
+        expect(res.createdAt).toBeDefined();
+        expect(res.updatedAt).toBeDefined();
+
+        const userDoc = db.getData("users/user-first-init");
+        expect(userDoc).toMatchObject({
+          displayName: "First Host",
+          email: "first@queueflow.dev",
+          phoneNumber: "+1 (555) 234-5678",
+          username: "First_Host_01",
+          normalizedUsername: "first_host_01",
+        });
+        expect(userDoc?.createdAt).toBeDefined();
+        expect(db.getData("usernames/first_host_01")?.uid).toBe("user-first-init");
+      });
+
+      it("2 & 8. preserves email, phoneNumber, createdAt, and unrelated fields when updating displayName or username without phoneNumber", async () => {
+        const createdAtDate = new Date("2026-03-15T10:30:00Z");
+        db.seed("users/user-keep-fields", {
+          displayName: "Original Host",
+          email: "keep@queueflow.dev",
+          phoneNumber: "+15557776655",
+          username: "Original_Handle",
+          normalizedUsername: "original_handle",
+          roleNote: "preserve-unrelated-field",
+          createdAt: { toDate: () => createdAtDate },
+          updatedAt: { toDate: () => createdAtDate },
+        });
+        db.seed("usernames/original_handle", { uid: "user-keep-fields" });
+
+        const caller = createCaller({
+          uid: "user-keep-fields",
+          email: "keep@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        // Update displayName only -> username and phoneNumber preserved
+        const res1 = await caller.users.updateProfile({
+          displayName: "Updated Host Name",
+        });
+        expect(res1).toMatchObject({
+          displayName: "Updated Host Name",
+          username: "Original_Handle",
+          email: "keep@queueflow.dev",
+          phoneNumber: "+15557776655",
+          createdAt: createdAtDate.toISOString(),
+        });
+
+        // Change username while omitting phoneNumber -> must preserve existing phoneNumber in both DB & return value
+        const res2 = await caller.users.updateProfile({
+          displayName: "Updated Host Name 2",
+          username: "Renamed_Handle",
+        });
+        expect(res2).toMatchObject({
+          displayName: "Updated Host Name 2",
+          username: "Renamed_Handle",
+          email: "keep@queueflow.dev",
+          phoneNumber: "+15557776655",
+          createdAt: createdAtDate.toISOString(),
+        });
+
+        const stored = db.getData("users/user-keep-fields");
+        expect(stored?.phoneNumber).toBe("+15557776655");
+        expect(stored?.email).toBe("keep@queueflow.dev");
+        expect(stored?.roleNote).toBe("preserve-unrelated-field");
+        expect(db.getData("usernames/original_handle")).toBeUndefined();
+        expect(db.getData("usernames/renamed_handle")?.uid).toBe("user-keep-fields");
+      });
+
+      it("3 & 4. atomically swaps username on change and releases username on username: null while preserving profile fields", async () => {
+        const createdAtDate = new Date("2026-04-01T00:00:00Z");
+        db.seed("users/user-swap-release", {
+          displayName: "Swap User",
+          email: "swap@queueflow.dev",
+          phoneNumber: "+15553332211",
+          username: "AlphaHandle",
+          normalizedUsername: "alphahandle",
+          createdAt: { toDate: () => createdAtDate },
+          updatedAt: { toDate: () => createdAtDate },
+        });
+        db.seed("usernames/alphahandle", { uid: "user-swap-release" });
+
+        const caller = createCaller({
+          uid: "user-swap-release",
+          email: "swap@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        await caller.users.updateProfile({
+          displayName: "Swap User",
+          username: "BetaHandle",
+        });
+        expect(db.getData("usernames/alphahandle")).toBeUndefined();
+        expect(db.getData("usernames/betahandle")?.uid).toBe("user-swap-release");
+        expect(db.getData("users/user-swap-release")?.normalizedUsername).toBe("betahandle");
+
+        const released = await caller.users.updateProfile({
+          displayName: "Swap User Cleared",
+          username: null,
+        });
+        expect(released).toMatchObject({
+          displayName: "Swap User Cleared",
+          username: null,
+          email: "swap@queueflow.dev",
+          phoneNumber: "+15553332211",
+          createdAt: createdAtDate.toISOString(),
+        });
+        expect(db.getData("usernames/betahandle")).toBeUndefined();
+        const storedAfterRelease = db.getData("users/user-swap-release");
+        expect(storedAfterRelease?.username).toBeNull();
+        expect(storedAfterRelease?.normalizedUsername).toBeNull();
+        expect(storedAfterRelease?.phoneNumber).toBe("+15553332211");
+      });
+
+      it("5. failed update (username collision or tx failure) leaves old username intact and target unclaimed", async () => {
+        db.seed("users/user-fail-test", {
+          displayName: "Fail Tester",
+          email: "fail@queueflow.dev",
+          phoneNumber: "+15550001122",
+          username: "KeepMine",
+          normalizedUsername: "keepmine",
+        });
+        db.seed("usernames/keepmine", { uid: "user-fail-test" });
+        db.seed("users/other-owner", {
+          displayName: "Other Owner",
+          username: "TakenTarget",
+          normalizedUsername: "takentarget",
+        });
+        db.seed("usernames/takentarget", { uid: "other-owner" });
+
+        const caller = createCaller({
+          uid: "user-fail-test",
+          email: "fail@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        await expect(
+          caller.users.updateProfile({
+            displayName: "Should Not Commit",
+            username: "TakenTarget",
+          })
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+
+        expect(db.getData("usernames/keepmine")?.uid).toBe("user-fail-test");
+        expect(db.getData("usernames/takentarget")?.uid).toBe("other-owner");
+        expect(db.getData("users/user-fail-test")?.username).toBe("KeepMine");
+        expect(db.getData("users/user-fail-test")?.displayName).toBe("Fail Tester");
+      });
+
+      it("6. two users concurrently claiming the same username via updateProfile result in 1 success and 1 CONFLICT", async () => {
+        const callerA = createCaller({
+          uid: "user-race-a",
+          email: "a@queueflow.dev",
+          isAnonymous: false,
+        });
+        const callerB = createCaller({
+          uid: "user-race-b",
+          email: "b@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        const [resA, resB] = await Promise.allSettled([
+          callerA.users.updateProfile({ displayName: "Alice", username: "SharedTarget" }),
+          callerB.users.updateProfile({ displayName: "Bob", username: "sharedtarget" }),
+        ]);
+
+        const fulfilled = [resA, resB].filter((r) => r.status === "fulfilled");
+        const rejected = [resA, resB].filter((r) => r.status === "rejected");
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+          code: "CONFLICT",
+        });
+
+        const winnerUid = resA.status === "fulfilled" ? "user-race-a" : "user-race-b";
+        const loserUid = winnerUid === "user-race-a" ? "user-race-b" : "user-race-a";
+        expect(db.getData("usernames/sharedtarget")?.uid).toBe(winnerUid);
+        expect(db.getData(`users/${winnerUid}`)?.normalizedUsername).toBe("sharedtarget");
+        expect(db.getData(`users/${loserUid}`)).toBeUndefined();
+      });
+
+      it("7. concurrent updateProfile (release/swap) vs claimUsername keeps registry and user document consistent", async () => {
+        db.seed("users/user-combo", {
+          displayName: "Combo User",
+          email: "combo@queueflow.dev",
+          username: "StartHandle",
+          normalizedUsername: "starthandle",
+        });
+        db.seed("usernames/starthandle", { uid: "user-combo" });
+
+        const callerSelf = createCaller({
+          uid: "user-combo",
+          email: "combo@queueflow.dev",
+          isAnonymous: false,
+        });
+        const callerRival = createCaller({
+          uid: "user-rival",
+          email: "rival@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        // Concurrent self update (StartHandle -> MiddleHandle) vs rival claim (MiddleHandle)
+        const [selfRes, rivalRes] = await Promise.allSettled([
+          callerSelf.users.updateProfile({ displayName: "Combo Updated", username: "MiddleHandle" }),
+          callerRival.users.claimUsername({ username: "MiddleHandle" }),
+        ]);
+
+        const wins = [selfRes, rivalRes].filter((r) => r.status === "fulfilled");
+        const losses = [selfRes, rivalRes].filter((r) => r.status === "rejected");
+        expect(wins).toHaveLength(1);
+        expect(losses).toHaveLength(1);
+        expect((losses[0] as PromiseRejectedResult).reason).toMatchObject({ code: "CONFLICT" });
+
+        if (selfRes.status === "fulfilled") {
+          expect(db.getData("usernames/starthandle")).toBeUndefined();
+          expect(db.getData("usernames/middlehandle")?.uid).toBe("user-combo");
+          expect(db.getData("users/user-combo")?.normalizedUsername).toBe("middlehandle");
+          expect(db.getData("users/user-rival")).toBeUndefined();
+        } else {
+          // Rival won MiddleHandle; self's StartHandle was never released because self transaction aborted
+          expect(db.getData("usernames/starthandle")?.uid).toBe("user-combo");
+          expect(db.getData("usernames/middlehandle")?.uid).toBe("user-rival");
+          expect(db.getData("users/user-combo")?.normalizedUsername).toBe("starthandle");
+          expect(db.getData("users/user-rival")?.normalizedUsername).toBe("middlehandle");
+        }
+      });
+
+      it("9. accepts formatted contact phone numbers and rejects invalid/malformed phoneNumber inputs", async () => {
+        const caller = createCaller({
+          uid: "user-phone-val",
+          email: "phone@queueflow.dev",
+          isAnonymous: false,
+        });
+
+        const formatted = await caller.users.updateProfile({
+          displayName: "Phone Tester",
+          phoneNumber: "  +1 (555) 123-4567  ",
+        });
+        expect(formatted.phoneNumber).toBe("+1 (555) 123-4567");
+
+        for (const badPhone of [
+          "",
+          "   ",
+          "abc-not-a-phone",
+          "12345",
+          "555+1234567",
+          "+1 " + "9".repeat(30),
+        ]) {
+          await expect(
+            caller.users.updateProfile({
+              displayName: "Phone Tester",
+              phoneNumber: badPhone,
+            })
+          ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        }
+
+        // Valid stored phone stays intact after rejected updates
+        expect(db.getData("users/user-phone-val")?.phoneNumber).toBe("+1 (555) 123-4567");
+      });
+    });
   });
 });

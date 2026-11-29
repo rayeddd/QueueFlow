@@ -110,52 +110,20 @@ export const usersRouter = router({
       const { adminFirestore } = getFirebaseAdmin();
       const targetNormalized = validation.normalized;
       const trimmedUsername = input.username.trim();
-      const userRef = adminFirestore.collection("users").doc(ctx.user.uid);
-      const targetUsernameRef = adminFirestore.collection("usernames").doc(targetNormalized);
 
-      await adminFirestore.runTransaction(async (tx) => {
-        const usernameSnap = await tx.get(targetUsernameRef);
-        if (usernameSnap.exists) {
-          const ownerUid = usernameSnap.data()?.uid;
-          if (ownerUid !== ctx.user.uid) {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "Username is already taken.",
-            });
-          }
-        }
-
-        const userSnap = await tx.get(userRef);
-        const existingData = userSnap.data();
-        const currentNormalized = existingData?.normalizedUsername;
-
-        if (currentNormalized && currentNormalized !== targetNormalized) {
-          const oldUsernameRef = adminFirestore.collection("usernames").doc(currentNormalized);
-          tx.delete(oldUsernameRef);
-        }
-
-        tx.set(targetUsernameRef, {
-          uid: ctx.user.uid,
-          createdAt: FieldValue.serverTimestamp(),
-        });
-
-        if (userSnap.exists) {
-          tx.update(userRef, {
-            username: trimmedUsername,
-            normalizedUsername: targetNormalized,
-            updatedAt: FieldValue.serverTimestamp(),
-          });
-        } else {
-          tx.set(userRef, {
-            displayName: (ctx.user.email ? ctx.user.email.split("@")[0] : null) || "User",
-            email: ctx.user.email || "",
-            phoneNumber: ctx.user.phoneNumber || null,
-            username: trimmedUsername,
-            normalizedUsername: targetNormalized,
-            createdAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          });
-        }
+      await executeAtomicProfileMutation({
+        adminFirestore,
+        uid: ctx.user.uid,
+        usernameAction: {
+          kind: "claim",
+          trimmed: trimmedUsername,
+          normalized: targetNormalized,
+        },
+        buildInitialUserDoc: () => ({
+          displayName: (ctx.user.email ? ctx.user.email.split("@")[0] : null) || "User",
+          email: ctx.user.email || "",
+          phoneNumber: ctx.user.phoneNumber || null,
+        }),
       });
 
       return {
@@ -257,115 +225,60 @@ export const usersRouter = router({
         });
       }
 
-      const { adminFirestore, adminAuth } = getFirebaseAdmin();
-      const userRef = adminFirestore.collection("users").doc(ctx.user.uid);
-      const docSnap = await userRef.get();
-      const nowIso = new Date().toISOString();
-
-      const trimmedDisplayName = input.displayName.trim();
-      const updatePayload: Record<string, unknown> = {
-        displayName: trimmedDisplayName,
-        updatedAt: FieldValue.serverTimestamp(),
-      };
-
-      if (input.phoneNumber !== undefined) {
-        updatePayload.phoneNumber = input.phoneNumber ? input.phoneNumber.trim() : null;
-      }
-
-      let email = ctx.user.email ?? "";
-      let createdAtIso = nowIso;
-      let finalPhoneNumber: string | null = (updatePayload.phoneNumber as string | null) ?? null;
-      let finalUsername: string | null = (docSnap.data()?.username as string | null) ?? null;
-
-      // Handle username update if specified
-      if (input.username !== undefined) {
-        if (input.username === null) {
-          const currentNorm = docSnap.data()?.normalizedUsername;
-          if (currentNorm) {
-            const oldRef = adminFirestore.collection("usernames").doc(currentNorm);
-            await oldRef.delete();
-          }
-          updatePayload.username = null;
-          updatePayload.normalizedUsername = null;
-          finalUsername = null;
-        } else {
-          const validation = validateUsername(input.username);
-          if (!validation.valid) {
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: validation.error || "Invalid username format.",
-            });
-          }
-          const targetNormalized = validation.normalized;
-          const trimmedUsername = input.username.trim();
-          const targetRef = adminFirestore.collection("usernames").doc(targetNormalized);
-
-          await adminFirestore.runTransaction(async (tx) => {
-            const unameSnap = await tx.get(targetRef);
-            if (unameSnap.exists && unameSnap.data()?.uid !== ctx.user.uid) {
-              throw new TRPCError({
-                code: "CONFLICT",
-                message: "Username is already taken.",
-              });
-            }
-
-            const currentSnap = await tx.get(userRef);
-            const currentNorm = currentSnap.data()?.normalizedUsername;
-            if (currentNorm && currentNorm !== targetNormalized) {
-              const oldRef = adminFirestore.collection("usernames").doc(currentNorm);
-              tx.delete(oldRef);
-            }
-
-            tx.set(targetRef, {
-              uid: ctx.user.uid,
-              createdAt: FieldValue.serverTimestamp(),
-            });
-
-            tx.set(
-              userRef,
-              {
-                ...updatePayload,
-                username: trimmedUsername,
-                normalizedUsername: targetNormalized,
-              },
-              { merge: true }
-            );
+      let usernameAction: UsernameAction = { kind: "preserve" };
+      if (input.username === null) {
+        usernameAction = { kind: "release" };
+      } else if (input.username !== undefined) {
+        const validation = validateUsername(input.username);
+        if (!validation.valid) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: validation.error || "Invalid username format.",
           });
-
-          finalUsername = trimmedUsername;
         }
+        usernameAction = {
+          kind: "claim",
+          trimmed: input.username.trim(),
+          normalized: validation.normalized,
+        };
       }
 
-      if (!docSnap.exists) {
-        // Auto-initialize profile document with update payload
+      const { adminFirestore, adminAuth } = getFirebaseAdmin();
+      const trimmedDisplayName = input.displayName.trim();
+
+      let fallbackEmail = ctx.user.email ?? "";
+      if (!fallbackEmail) {
         try {
           const authUser = await adminAuth.getUser(ctx.user.uid);
-          if (authUser.email) email = authUser.email;
+          if (authUser.email) fallbackEmail = authUser.email;
         } catch {
-          // Fallback to token email
+          // Fallback to empty string when Auth lookup unavailable
         }
-
-        await userRef.set({
-          displayName: trimmedDisplayName,
-          email,
-          phoneNumber: finalPhoneNumber,
-          username: finalUsername,
-          normalizedUsername: finalUsername ? validateUsername(finalUsername).normalized : null,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-      } else if (input.username === undefined || input.username === null) {
-        const existing = docSnap.data()!;
-        email = (existing.email as string) ?? email;
-        createdAtIso = formatTimestamp(existing.createdAt) ?? nowIso;
-        if (input.phoneNumber === undefined) {
-          finalPhoneNumber = (existing.phoneNumber as string | null) ?? null;
-        }
-
-        await userRef.set(updatePayload, { merge: true });
       }
 
-      // Synchronize displayName to Firebase Auth
+      const txResult = await executeAtomicProfileMutation({
+        adminFirestore,
+        uid: ctx.user.uid,
+        usernameAction,
+        buildInitialUserDoc: () => ({
+          displayName: trimmedDisplayName,
+          email: fallbackEmail,
+          phoneNumber:
+            input.phoneNumber !== undefined
+              ? input.phoneNumber
+                ? input.phoneNumber.trim()
+                : null
+              : null,
+        }),
+        existingUpdates: () => ({
+          displayName: trimmedDisplayName,
+          ...(input.phoneNumber !== undefined
+            ? { phoneNumber: input.phoneNumber ? input.phoneNumber.trim() : null }
+            : {}),
+        }),
+      });
+
+      // Synchronize displayName to Firebase Auth outside transaction callbacks
       try {
         await adminAuth.updateUser(ctx.user.uid, {
           displayName: trimmedDisplayName,
@@ -376,12 +289,12 @@ export const usersRouter = router({
 
       return {
         uid: ctx.user.uid,
-        displayName: trimmedDisplayName,
-        username: finalUsername,
-        email,
-        phoneNumber: finalPhoneNumber,
-        createdAt: createdAtIso,
-        updatedAt: nowIso,
+        displayName: txResult.displayName,
+        username: txResult.username,
+        email: txResult.email,
+        phoneNumber: txResult.phoneNumber,
+        createdAt: txResult.createdAtIso,
+        updatedAt: txResult.nowIso,
       };
     }),
 
