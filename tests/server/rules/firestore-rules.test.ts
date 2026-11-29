@@ -214,4 +214,13 @@ describe("AUD-03: Firestore Security Rules Comment Update Validation", () => {
       expect(memMatch![1]).toContain("allow read, write: if false;");
     });
   });
+
+  describe("R3-B: Event Telemetry Server-Only Rules", () => {
+    it("denies all direct client SDK reads and writes to events/{eventId}/telemetry/{telemetryId}", () => {
+      const telemetryMatch = rulesText.match(/match \/telemetry\/\{telemetryId\}\s*\{([\s\S]*?)\}/);
+      expect(telemetryMatch).not.toBeNull();
+      expect(telemetryMatch![1]).toContain("allow read, write: if false;");
+    });
+  });
 });
+

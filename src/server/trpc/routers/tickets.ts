@@ -7,9 +7,19 @@ import { checkOperatingHours, ensureSession, getSessionDateId } from "@/server/q
 import {
   isDateEligible,
   getSlotsForDate,
+  getEventLocalTime,
   type EventSchedule,
   type DefaultApptConfig,
 } from "@/lib/appointments/schedule";
+import {
+  createEmptyServiceTelemetry,
+  MAX_RECENT_TELEMETRY_SAMPLES,
+  MAX_VALID_SERVICE_MINS,
+  MIN_VALID_SERVICE_MINS,
+  parseServiceTelemetry,
+  resolveSafeTimezone,
+  TELEMETRY_SCHEMA_VERSION,
+} from "../../../../ml/features";
 import {
   intakeResponsesInputSchema,
   validateAndSnapshotIntakeResponses,
@@ -328,6 +338,52 @@ export const ticketsRouter = router({
 
       const countSnap = await q.count().get();
       return { peopleAhead: countSnap.data().count };
+    }),
+  getServiceTelemetry: protectedProcedure
+    .input(z.object({ eventId: z.string().min(1), ticketId: z.string().min(1).optional() }))
+    .query(async ({ ctx, input }) => {
+      const { adminFirestore } = getFirebaseAdmin();
+      const uid = ctx.user.uid;
+      const eventRef = adminFirestore.collection("events").doc(input.eventId);
+      const eventSnap = await eventRef.get();
+
+      if (!eventSnap.exists) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
+      }
+      const eventData = eventSnap.data()!;
+      const isHost = eventData.hostUserId === uid;
+
+      if (!isHost) {
+        if (input.ticketId) {
+          const ticketSnap = await eventRef.collection("tickets").doc(input.ticketId).get();
+          if (!ticketSnap.exists || ticketSnap.data()?.attendee?.userId !== uid) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Not authorized to access service telemetry for this ticket",
+            });
+          }
+        } else {
+          const attendeeSnap = await eventRef
+            .collection("tickets")
+            .where("attendee.userId", "==", uid)
+            .limit(1)
+            .get();
+          if (attendeeSnap.empty) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Not authorized to access service telemetry for this event",
+            });
+          }
+        }
+      }
+
+      const telemetrySnap = await eventRef.collection("telemetry").doc("service").get();
+      return {
+        telemetry: telemetrySnap.exists
+          ? parseServiceTelemetry(telemetrySnap.data())
+          : createEmptyServiceTelemetry(),
+        timezone: resolveSafeTimezone(eventData.schedule?.timezone),
+      };
     }),
   joinQueue: protectedProcedure
     .input(
@@ -1116,28 +1172,42 @@ export const ticketsRouter = router({
         const nextTicketDoc = nextTicketSnap.docs[0];
         const nextTicketData = nextTicketDoc.data();
 
-        // 4. Note on unresolved policies:
-        // Currently, we transition WAITING straight to CALLED.
-        // We do not auto-complete or skip previously CALLED tickets because that policy (DEC-02, DEC-05, DEC-07)
-        // is unresolved. We merely advance the next ticket in line.
-
-        // 5. Update Ticket
-        transaction.update(nextTicketDoc.ref, {
-          status: "CALLED",
-          calledAt: FieldValue.serverTimestamp(),
-        });
-
-        // 6. Update Session State
+        // Capture remaining session WAITING depth and non-PII service-start timing atomically
+        const callNow = new Date();
+        const eventTimezone = resolveSafeTimezone(eventData.schedule?.timezone);
+        const localCallTime = getEventLocalTime(eventTimezone, callNow);
         const queueState = sessionData.queueState || {
           nextSequence: 1,
           currentlyServingSequence: 0,
           activeWaitingCount: 1,
         };
+        const preCallWaiting =
+          typeof queueState.activeWaitingCount === "number" && queueState.activeWaitingCount > 0
+            ? Math.floor(queueState.activeWaitingCount)
+            : 0;
+        const remainingWaitingCount = Math.max(0, preCallWaiting - 1);
+        const serviceStartedAtMs = callNow.getTime();
 
+        // 5. Update Ticket (single CALLED ticket invariant enforced above)
+        transaction.update(nextTicketDoc.ref, {
+          status: "CALLED",
+          calledAt: FieldValue.serverTimestamp(),
+          serviceContext: {
+            featureVersion: TELEMETRY_SCHEMA_VERSION,
+            queueDepthAtCall: remainingWaitingCount,
+            timeOfDayFractionAtCall: Number((localCallTime.minutes / 1440).toFixed(4)),
+            dayOfWeekFractionAtCall: Number((localCallTime.dayOfWeek / 6).toFixed(4)),
+            timezone: eventTimezone,
+            calledAtEpochMs: serviceStartedAtMs,
+          },
+        });
+
+        // 6. Update Session State (including non-PII activeServiceStartedAtMs)
         const updatedQueueState = {
           ...queueState,
           currentlyServingSequence: nextTicketData.queueData.tokenSequence,
-          activeWaitingCount: Math.max(0, queueState.activeWaitingCount - 1),
+          activeWaitingCount: remainingWaitingCount,
+          activeServiceStartedAtMs: serviceStartedAtMs,
         };
 
         transaction.update(sessionRef, { queueState: updatedQueueState });
@@ -2028,6 +2098,34 @@ export const ticketsRouter = router({
     }),
 });
 
+function toEpochMs(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === "string") {
+    const ms = new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (value && typeof value === "object") {
+    const obj = value as { toMillis?: () => number; toDate?: () => Date; seconds?: unknown; nanoseconds?: unknown };
+    if (typeof obj.toMillis === "function") {
+      const ms = obj.toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof obj.toDate === "function") {
+      const ms = obj.toDate().getTime();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof obj.seconds === "number" && Number.isFinite(obj.seconds)) {
+      const nanos = typeof obj.nanoseconds === "number" && Number.isFinite(obj.nanoseconds) ? obj.nanoseconds : 0;
+      return obj.seconds * 1000 + Math.floor(nanos / 1_000_000);
+    }
+  }
+  return null;
+}
+
 /**
  * Shared transactional helper to resolve a CALLED ticket as COMPLETED, SKIPPED, or NO_SHOW.
  * Enforces:
@@ -2118,13 +2216,105 @@ async function resolveCalledTicket(
       resolvedAt: FieldValue.serverTimestamp(),
     });
 
-    // Update Session: currentlyServingSequence becomes 0
+    if (telemetryRef && telemetrySnap) {
+      const prev = telemetrySnap.exists
+        ? parseServiceTelemetry(telemetrySnap.data())
+        : createEmptyServiceTelemetry();
+
+      const rawContext =
+        ticketData.serviceContext && typeof ticketData.serviceContext === "object"
+          ? (ticketData.serviceContext as Record<string, unknown>)
+          : null;
+
+      // Authoritative Firestore calledAt Timestamp takes precedence; calledAtEpochMs serves as deterministic fallback
+      const calledMs =
+        toEpochMs(ticketData.calledAt) ??
+        (rawContext ? toEpochMs(rawContext.calledAtEpochMs) : null);
+      const resolvedMs = Date.now();
+      const durationMins = calledMs !== null ? (resolvedMs - calledMs) / 60_000 : null;
+
+      const queueDepthAtCall =
+        rawContext && typeof rawContext.queueDepthAtCall === "number" ? rawContext.queueDepthAtCall : null;
+      const timeOfDayFraction =
+        rawContext && typeof rawContext.timeOfDayFractionAtCall === "number"
+          ? rawContext.timeOfDayFractionAtCall
+          : null;
+      const dayOfWeekFraction =
+        rawContext && typeof rawContext.dayOfWeekFractionAtCall === "number"
+          ? rawContext.dayOfWeekFractionAtCall
+          : null;
+
+      const isValidObservation =
+        durationMins !== null &&
+        Number.isFinite(durationMins) &&
+        durationMins >= MIN_VALID_SERVICE_MINS &&
+        durationMins <= MAX_VALID_SERVICE_MINS &&
+        queueDepthAtCall !== null &&
+        Number.isFinite(queueDepthAtCall) &&
+        queueDepthAtCall >= 0 &&
+        timeOfDayFraction !== null &&
+        Number.isFinite(timeOfDayFraction) &&
+        timeOfDayFraction >= 0 &&
+        timeOfDayFraction <= 1 &&
+        dayOfWeekFraction !== null &&
+        Number.isFinite(dayOfWeekFraction) &&
+        dayOfWeekFraction >= 0 &&
+        dayOfWeekFraction <= 1;
+
+      let nextValidCount = prev.validObservationCount;
+      let nextTotalValidMins = prev.totalValidServiceMins;
+      let nextRollingAvg = prev.rollingAvgServiceMins;
+      let nextRecentSamples = prev.recentSamples;
+
+      const sampleVersion =
+        rawContext && typeof rawContext.featureVersion === "number" && Number.isInteger(rawContext.featureVersion)
+          ? rawContext.featureVersion
+          : 1;
+
+      if (isValidObservation && durationMins !== null) {
+        const roundedDuration = Number(durationMins.toFixed(2));
+        nextValidCount += 1;
+        nextTotalValidMins = Number((prev.totalValidServiceMins + roundedDuration).toFixed(2));
+        nextRecentSamples = [
+          ...prev.recentSamples,
+          {
+            d: roundedDuration,
+            q: Math.max(0, Math.round(queueDepthAtCall!)),
+            t: Number(timeOfDayFraction!.toFixed(4)),
+            w: Number(dayOfWeekFraction!.toFixed(4)),
+            v: sampleVersion,
+          },
+        ].slice(-MAX_RECENT_TELEMETRY_SAMPLES);
+        const rollingSum = nextRecentSamples.reduce((acc, s) => acc + s.d, 0);
+        nextRollingAvg = Number((rollingSum / nextRecentSamples.length).toFixed(2));
+      }
+
+      transaction.set(telemetryRef, {
+        schemaVersion: TELEMETRY_SCHEMA_VERSION,
+        completedCount: prev.completedCount + 1,
+        validObservationCount: nextValidCount,
+        totalValidServiceMins: nextTotalValidMins,
+        rollingAvgServiceMins: nextRollingAvg,
+        recentSamples: nextRecentSamples,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Update Session: currentlyServingSequence clears to 0 and clears activeServiceStartedAtMs unless another CALLED ticket remains
     if (sessionRef && sessionSnap && sessionSnap.exists) {
       const queueState = sessionSnap.data()?.queueState || {};
+      const remainingCalledData = remainingCalled[0]?.data();
+      const remainingStartedAtMs =
+        nextServingSequence > 0 && remainingCalledData
+          ? toEpochMs(remainingCalledData.calledAt) ??
+            toEpochMs(remainingCalledData.serviceContext?.calledAtEpochMs) ??
+            null
+          : null;
       transaction.update(sessionRef, {
         queueState: {
           ...queueState,
           currentlyServingSequence: nextServingSequence,
+          activeServiceStartedAtMs: remainingStartedAtMs,
         },
       });
     }

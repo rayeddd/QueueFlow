@@ -13,6 +13,7 @@ import {
   type SessionData,
   type EventSummaryData
 } from "@/components/tickets/TicketView";
+import type { ServiceTelemetryData } from "../../../../../ml/features";
 import {
   playGettingCloserChime,
   playNextInLineChime,
@@ -47,6 +48,7 @@ export default function TicketClient() {
   const [session, setSession] = useState<SessionData | null>(null);
   const [event, setEvent] = useState<EventSummaryData | null>(null);
   const [peopleAhead, setPeopleAhead] = useState<number | null>(null);
+  const [serviceTelemetry, setServiceTelemetry] = useState<ServiceTelemetryData | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -169,6 +171,7 @@ export default function TicketClient() {
             location: eData.location || null,
             status: eData.status,
             defaultQueueConfig: eData.defaultQueueConfig,
+            schedule: eData.schedule?.timezone ? { timezone: eData.schedule.timezone } : undefined,
           });
         }
       },
@@ -238,15 +241,21 @@ export default function TicketClient() {
             clearActiveTicketPointer(eventId);
           }
 
-          // Fetch wait position and evaluate proximity alerts (Tasks 10.1 & 10.2)
+          // Fetch wait position & anonymized telemetry non-fatally and evaluate proximity alerts
           let currentPeopleAhead: number | null = null;
           if (tData.status === "WAITING") {
-            try {
-              const res = await trpc.tickets.getWaitPosition.query({ eventId, ticketId });
-              currentPeopleAhead = res.peopleAhead;
-              setPeopleAhead(res.peopleAhead);
-            } catch (err) {
-              console.error("Failed to fetch wait position:", err);
+            const [posResult, telResult] = await Promise.allSettled([
+              trpc.tickets.getWaitPosition.query({ eventId, ticketId }),
+              trpc.tickets.getServiceTelemetry.query({ eventId, ticketId }),
+            ]);
+            if (posResult.status === "fulfilled") {
+              currentPeopleAhead = posResult.value.peopleAhead;
+              setPeopleAhead(posResult.value.peopleAhead);
+            } else {
+              console.error("Failed to fetch wait position:", posResult.reason);
+            }
+            if (telResult.status === "fulfilled") {
+              setServiceTelemetry(telResult.value.telemetry);
             }
           } else if (tData.status === "NEXT") {
             currentPeopleAhead = 0;
@@ -272,14 +281,20 @@ export default function TicketClient() {
                     effectiveQueueConfig: sData.effectiveQueueConfig,
                   });
 
-                  // Re-query wait position upon session queue state updates
+                  // Re-query wait position & anonymized telemetry upon session queue state updates
                   if (tData.status === "WAITING") {
-                    try {
-                      const res = await trpc.tickets.getWaitPosition.query({ eventId, ticketId });
-                      setPeopleAhead(res.peopleAhead);
-                      evaluateAlerts(res.peopleAhead, tData.status, tData.queueData?.displayToken);
-                    } catch (err) {
-                      console.error("Failed to refresh wait position:", err);
+                    const [posResult, telResult] = await Promise.allSettled([
+                      trpc.tickets.getWaitPosition.query({ eventId, ticketId }),
+                      trpc.tickets.getServiceTelemetry.query({ eventId, ticketId }),
+                    ]);
+                    if (posResult.status === "fulfilled") {
+                      setPeopleAhead(posResult.value.peopleAhead);
+                      evaluateAlerts(posResult.value.peopleAhead, tData.status, tData.queueData?.displayToken);
+                    } else {
+                      console.error("Failed to refresh wait position:", posResult.reason);
+                    }
+                    if (telResult.status === "fulfilled") {
+                      setServiceTelemetry(telResult.value.telemetry);
                     }
                   }
                 }
@@ -383,6 +398,7 @@ export default function TicketClient() {
       session={session}
       event={event}
       peopleAhead={peopleAhead}
+      serviceTelemetry={serviceTelemetry}
       loading={loading}
       error={error}
       cancelling={cancelling}

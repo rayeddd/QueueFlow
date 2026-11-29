@@ -7,11 +7,14 @@ import {
   type LiveTicketSnapshot,
   type LiveSessionSnapshot,
 } from '../lib/ticket-subscriptions';
+import type { ServiceTelemetryData } from '../../../ml/features';
 
 export interface UseLiveTicketResult {
   ticket: LiveTicketSnapshot | null;
   session: LiveSessionSnapshot | null;
   peopleAhead: number | null;
+  serviceTelemetry?: ServiceTelemetryData | null;
+  eventTimezone?: string | null;
   loading: boolean;
   error: string | null;
   isLive: boolean;
@@ -37,6 +40,8 @@ export function useLiveTicket(
   const [ticket, setTicket] = useState<LiveTicketSnapshot | null>(null);
   const [session, setSession] = useState<LiveSessionSnapshot | null>(null);
   const [peopleAhead, setPeopleAhead] = useState<number | null>(null);
+  const [serviceTelemetry, setServiceTelemetry] = useState<ServiceTelemetryData | null>(null);
+  const [eventTimezone, setEventTimezone] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isLive, setIsLive] = useState<boolean>(false);
@@ -49,19 +54,32 @@ export function useLiveTicket(
     const requestId = ++waitPosRequestIdRef.current;
     const targetKey = `${evId}:${tkId}`;
 
-    try {
-      const res = await trpc.tickets.getWaitPosition.query({
+    const telemetryQuery =
+      typeof trpc.tickets.getServiceTelemetry?.query === 'function'
+        ? trpc.tickets.getServiceTelemetry.query({ eventId: evId, ticketId: tkId })
+        : Promise.resolve(null);
+
+    const [posRes, telRes] = await Promise.allSettled([
+      trpc.tickets.getWaitPosition.query({
         eventId: evId,
         ticketId: tkId,
-      });
+      }),
+      telemetryQuery,
+    ]);
 
-      if (requestId === waitPosRequestIdRef.current && activeTicketKeyRef.current === targetKey) {
-        setPeopleAhead(res.peopleAhead);
-      }
-    } catch (err: unknown) {
-      if (requestId === waitPosRequestIdRef.current && activeTicketKeyRef.current === targetKey) {
-        console.warn('[QueueFlow Mobile] Failed to query authoritative wait position:', err);
-      }
+    if (requestId !== waitPosRequestIdRef.current || activeTicketKeyRef.current !== targetKey) {
+      return;
+    }
+
+    if (posRes.status === 'fulfilled') {
+      setPeopleAhead(posRes.value.peopleAhead);
+    } else {
+      console.warn('[QueueFlow Mobile] Failed to query authoritative wait position:', posRes.reason);
+    }
+
+    if (telRes.status === 'fulfilled' && telRes.value) {
+      setServiceTelemetry(telRes.value.telemetry);
+      setEventTimezone(telRes.value.timezone);
     }
   }, []);
 
@@ -153,6 +171,8 @@ export function useLiveTicket(
     ticket,
     session,
     peopleAhead,
+    serviceTelemetry,
+    eventTimezone,
     loading,
     error,
     isLive,

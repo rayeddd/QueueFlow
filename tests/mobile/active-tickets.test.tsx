@@ -1114,4 +1114,129 @@ describe('Task 10.4.5 Stage 4 — Live Queue Ticket Tracking UI', () => {
       expect(genericFormatted).not.toContain('abc');
     });
   });
+
+  describe('Phase R3b: Mobile Adaptive Wait-Time Presentation Consistency', () => {
+    it('renders Configured estimate, Data-adjusted estimate (fast/slow adaptation), and preserves cancellation on mobile TicketDetailScreen', () => {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [
+          {
+            id: 'tkt_ml_1',
+            eventId: 'evt_advising',
+            eventTitle: 'Advising Center',
+            eventCategory: 'EDUCATION',
+            status: 'WAITING',
+            displayToken: '#A-10',
+            tokenSequence: 10,
+            sessionId: '2026-11-28',
+            type: 'LIVE_QUEUE',
+            createdAt: '2026-11-28T10:00:00Z',
+          },
+        ],
+        historyTickets: [],
+        appointments: [],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+
+      // 1) Configured baseline (< 5 observations) with vacant station
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: { id: 'tkt_ml_1', status: 'WAITING', queueData: { tokenSequence: 10, displayToken: '#A-10' } },
+        session: {
+          id: '2026-11-28',
+          status: 'ACTIVE',
+          queueState: { currentlyServingSequence: 0, activeWaitingCount: 5 },
+          effectiveQueueConfig: { defaultServiceTimeMins: 10 },
+        },
+        peopleAhead: 3,
+        serviceTelemetry: { completedCount: 2, validObservationCount: 2, totalValidServiceMins: 20, rollingAvgServiceMins: 10, recentSamples: [] },
+        eventTimezone: 'UTC',
+        loading: false,
+        error: null,
+        isLive: true,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const cfgMarkup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <TicketDetailScreen eventId="evt_advising" ticketId="tkt_ml_1" originatingTab="activity" />
+        </NavigationProvider>
+      );
+      expect(cfgMarkup).toContain('~30 min');
+      expect(cfgMarkup).toContain('Configured estimate');
+      expect(cfgMarkup).toContain('Cancel Queue Ticket');
+
+      // 2) Data-adjusted (6 faster completions + no-show position drop from 3 -> 2)
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: { id: 'tkt_ml_1', status: 'WAITING', queueData: { tokenSequence: 10, displayToken: '#A-10' } },
+        session: {
+          id: '2026-11-28',
+          status: 'ACTIVE',
+          queueState: { currentlyServingSequence: 7, activeWaitingCount: 4 },
+          effectiveQueueConfig: { defaultServiceTimeMins: 10 },
+        },
+        peopleAhead: 2,
+        serviceTelemetry: {
+          completedCount: 6,
+          validObservationCount: 6,
+          totalValidServiceMins: 24,
+          rollingAvgServiceMins: 4,
+          recentSamples: Array.from({ length: 6 }, () => ({ d: 4, q: 3, t: 0.4, w: 0.5 })),
+        },
+        eventTimezone: 'UTC',
+        loading: false,
+        error: null,
+        isLive: true,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const adaptedMarkup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <TicketDetailScreen eventId="evt_advising" ticketId="tkt_ml_1" originatingTab="activity" />
+        </NavigationProvider>
+      );
+      expect(adaptedMarkup).toContain('Data-adjusted estimate');
+      expect(adaptedMarkup).toMatch(/~\d+–\d+ min/);
+      expect(adaptedMarkup).toContain('Cancel Queue Ticket');
+
+      // 3) Conditional active-service timing reduces remaining estimate smoothly as elapsed nears median
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: { id: 'tkt_ml_1', status: 'WAITING', queueData: { tokenSequence: 10, displayToken: '#A-10' } },
+        session: {
+          id: '2026-11-28',
+          status: 'ACTIVE',
+          queueState: {
+            currentlyServingSequence: 7,
+            activeWaitingCount: 4,
+            activeServiceStartedAtMs: Date.now() - 7.6 * 60_000,
+          },
+          effectiveQueueConfig: { defaultServiceTimeMins: 10 },
+        },
+        peopleAhead: 1,
+        serviceTelemetry: {
+          schemaVersion: 2,
+          completedCount: 10,
+          validObservationCount: 10,
+          totalValidServiceMins: 100,
+          rollingAvgServiceMins: 10,
+          recentSamples: Array.from({ length: 10 }, () => ({ d: 10, q: 4, t: 0.4, w: 0.5, v: 2 })),
+        },
+        eventTimezone: 'UTC',
+        loading: false,
+        error: null,
+        isLive: true,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+
+      const conditionalMarkup = renderToStaticMarkup(
+        <NavigationProvider initialTab="activity">
+          <TicketDetailScreen eventId="evt_advising" ticketId="tkt_ml_1" originatingTab="activity" />
+        </NavigationProvider>
+      );
+      expect(conditionalMarkup).toContain('Data-adjusted estimate');
+      expect(conditionalMarkup).toContain('~11–15 min');
+      expect(conditionalMarkup).toContain('Cancel Queue Ticket');
+    });
+  });
 });

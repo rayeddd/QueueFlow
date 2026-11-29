@@ -6,6 +6,7 @@ import {
 } from '@trpc/client';
 import { getMobileFirebaseClient } from './firebase';
 import { validateApiUrl } from './validate-api-url';
+import type { ServiceTelemetryData } from '../../../ml/features';
 
 export interface PublicEventItem {
   id: string;
@@ -484,6 +485,12 @@ export interface MobileTRPCClient {
     };
     getWaitPosition: {
       query: (input: { eventId: string; ticketId: string }) => Promise<{ peopleAhead: number }>;
+    };
+    getServiceTelemetry: {
+      query: (input: { eventId: string; ticketId?: string }) => Promise<{
+        telemetry: ServiceTelemetryData;
+        timezone: string;
+      }>;
     };
     joinQueue: {
       mutate: (input: JoinQueueInput) => Promise<JoinQueueResult>;

@@ -49,6 +49,7 @@ export interface LiveSessionSnapshot {
     nextSequence?: number;
     currentlyServingSequence?: number;
     activeWaitingCount?: number;
+    activeServiceStartedAtMs?: number | null;
   };
   effectiveQueueConfig?: {
     tokenPrefix?: string;

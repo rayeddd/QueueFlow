@@ -16,6 +16,13 @@ import { useLiveTicket } from '../hooks/useLiveTicket';
 import { useMyTickets } from '../hooks/useMyTickets';
 import { trpc } from '../lib/api';
 import { EventRatingSection } from '../components/ratings/EventRatingSection';
+import {
+  getCompatibleTelemetrySamples,
+  parseServiceTelemetry,
+  TFJS_MIN_OBSERVATIONS,
+  type WaitTimePrediction,
+} from '../../../ml/features';
+import { predictAdaptiveWaitTime, predictWaitSynchronously } from '../../../ml/predictor';
 
 interface TicketDetailScreenProps {
   eventId: string;
@@ -69,6 +76,8 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
     ticket,
     session,
     peopleAhead,
+    serviceTelemetry = null,
+    eventTimezone = 'UTC',
     loading: liveLoading,
     error: liveError,
     isLive,
@@ -124,19 +133,89 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
   const isCalled = effectiveStatus === 'CALLED';
   const isTerminal = ['COMPLETED', 'SKIPPED', 'NO_SHOW', 'CANCELLED'].includes(effectiveStatus);
 
-  const serviceTimeMins = session?.effectiveQueueConfig?.defaultServiceTimeMins;
-  let estimatedWaitText: string = 'Unavailable';
-  if (isNext) {
-    estimatedWaitText = 'Imminent';
-  } else if (
+  const serviceTimeMins = session?.effectiveQueueConfig?.defaultServiceTimeMins ?? null;
+  const currentlyServingSeq = session?.queueState?.currentlyServingSequence ?? 0;
+  const activeWaitingCount =
+    typeof session?.queueState?.activeWaitingCount === 'number'
+      ? session.queueState.activeWaitingCount
+      : null;
+  const activeServiceStartedAtMs =
+    typeof session?.queueState?.activeServiceStartedAtMs === 'number'
+      ? session.queueState.activeServiceStartedAtMs
+      : null;
+
+  const syncPrediction = predictWaitSynchronously({
+    eventId,
+    ticketStatus: effectiveStatus,
+    peopleAhead: typeof peopleAhead === 'number' ? peopleAhead : null,
+    currentlyServingSequence: currentlyServingSeq,
+    activeWaitingCount,
+    activeServiceStartedAtMs,
+    configuredServiceTimeMins: serviceTimeMins,
+    timezone: eventTimezone,
+    telemetry: serviceTelemetry,
+  });
+
+  const parsedTelemetry = serviceTelemetry ? parseServiceTelemetry(serviceTelemetry) : null;
+  const compatibleSampleCount = parsedTelemetry
+    ? getCompatibleTelemetrySamples(parsedTelemetry).length
+    : 0;
+  const mlEligibilityKey =
     isWaiting &&
     typeof peopleAhead === 'number' &&
-    typeof serviceTimeMins === 'number' &&
-    serviceTimeMins > 0
-  ) {
-    estimatedWaitText =
-      peopleAhead > 0 ? `~${peopleAhead * serviceTimeMins} min` : `< ${serviceTimeMins} min`;
-  }
+    typeof activeWaitingCount === 'number' &&
+    compatibleSampleCount >= TFJS_MIN_OBSERVATIONS
+      ? `${eventId}|p=${peopleAhead}|w=${activeWaitingCount}|s=${currentlyServingSeq}|a=${activeServiceStartedAtMs ?? ''}|n=${compatibleSampleCount}|t=${serviceTelemetry?.totalValidServiceMins ?? 0}|c=${serviceTimeMins ?? ''}`
+      : null;
+
+  const [mlPredictionState, setMlPredictionState] = useState<{
+    key: string;
+    prediction: WaitTimePrediction;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!mlEligibilityKey) return;
+    let cancelled = false;
+    void predictAdaptiveWaitTime({
+      eventId,
+      ticketStatus: 'WAITING',
+      peopleAhead: typeof peopleAhead === 'number' ? peopleAhead : null,
+      currentlyServingSequence: currentlyServingSeq,
+      activeWaitingCount,
+      activeServiceStartedAtMs,
+      configuredServiceTimeMins: serviceTimeMins,
+      timezone: eventTimezone,
+      telemetry: serviceTelemetry,
+    })
+      .then((prediction) => {
+        if (!cancelled) {
+          setMlPredictionState({ key: mlEligibilityKey, prediction });
+        }
+      })
+      .catch(() => {
+        // Silent recovery: syncPrediction stays active
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mlEligibilityKey,
+    eventId,
+    peopleAhead,
+    currentlyServingSeq,
+    activeWaitingCount,
+    activeServiceStartedAtMs,
+    serviceTimeMins,
+    eventTimezone,
+    serviceTelemetry,
+  ]);
+
+  const effectivePrediction =
+    mlEligibilityKey && mlPredictionState?.key === mlEligibilityKey
+      ? mlPredictionState.prediction
+      : syncPrediction;
+  const estimatedWaitText =
+    effectivePrediction.status === 'UNAVAILABLE' ? 'Unavailable' : effectivePrediction.displayText;
 
   const intakeResponses = Array.isArray(ticket?.intakeResponses) ? ticket.intakeResponses : [];
 
@@ -392,12 +471,22 @@ export const TicketDetailScreen: FC<TicketDetailScreenProps> = ({
               )}
             </div>
 
-            <div
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs"
-              data-testid="ticket-estimated-wait"
-            >
-              <span className="text-slate-400">Est. Wait:</span>
-              <span className="font-semibold text-cyan-300">{estimatedWaitText}</span>
+            <div className="space-y-1">
+              <div
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs"
+                data-testid="ticket-estimated-wait"
+              >
+                <span className="text-slate-400">Est. Wait:</span>
+                <span className="font-semibold text-cyan-300">{estimatedWaitText}</span>
+              </div>
+              {effectivePrediction.sourceLabel && (
+                <p
+                  data-testid="mobile-wait-source-label"
+                  className="text-[10px] text-slate-400"
+                >
+                  {effectivePrediction.sourceLabel} • Approx.
+                </p>
+              )}
             </div>
 
             <div className="flex justify-center pt-0.5">

@@ -251,22 +251,142 @@ describe("Attendee Live Queue & Ticket Detail Experience (Phase 7.7)", () => {
     expect(html).not.toContain("Cancel Ticket &amp; Leave Queue");
   });
 
-  // 8. People-ahead calculation
-  it("renders estimated wait based on service time and people ahead", () => {
-    const html = renderToStaticMarkup(
+  // 8. People-ahead + active service calculation (R3-B policy)
+  it("renders estimated wait incorporating people ahead and active CALLED ticket, or exact baseline when vacant", () => {
+    // baseSession has currentlyServingSequence: 9 (active CALLED ticket), so 4 * 8 = 32 + [2, 8] -> ~34–40 min
+    const htmlWithActive = renderToStaticMarkup(
       <TicketView
         eventId="evt-health"
         ticketId="tkt-001"
         ticket={createTicket("WAITING")}
         session={baseSession}
         event={baseEvent}
-        peopleAhead={4} // 4 people * 8 min = ~32 min
+        peopleAhead={4}
         loading={false}
         error={null}
       />
     );
+    expect(htmlWithActive).toContain("~34–40 min");
+    expect(htmlWithActive).toContain("Configured estimate");
 
-    expect(html).toContain("~32 min");
+    // When station is vacant (currentlyServingSequence: 0), wait reflects strictly 4 * 8 = ~32 min
+    const htmlVacant = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={{ ...baseSession, queueState: { ...baseSession.queueState, currentlyServingSequence: 0 } }}
+        event={baseEvent}
+        peopleAhead={4}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(htmlVacant).toContain("~32 min");
+  });
+
+  // 8b. Tier 2 Data-adjusted & Tier 3 ML-assisted transitions on TicketView
+  it("renders Data-adjusted (5-19 obs) and ML-assisted (override/validated) wait labels cleanly", () => {
+    const samples = Array.from({ length: 8 }, () => ({ d: 4, q: 2, t: 0.4, w: 0.5 }));
+    const dataAdjustedHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={{ ...baseSession, queueState: { ...baseSession.queueState, currentlyServingSequence: 0 } }}
+        event={baseEvent}
+        peopleAhead={4}
+        serviceTelemetry={{
+          completedCount: 8,
+          validObservationCount: 8,
+          totalValidServiceMins: 32,
+          rollingAvgServiceMins: 4,
+          recentSamples: samples,
+        }}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(dataAdjustedHtml).toContain("Data-adjusted estimate");
+    expect(dataAdjustedHtml).toMatch(/~\d+–\d+ min/);
+
+    const mlHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={baseSession}
+        event={baseEvent}
+        peopleAhead={4}
+        waitPredictionOverride={{
+          status: "ESTIMATED",
+          source: "ML_ASSISTED",
+          sourceLabel: "ML-assisted estimate",
+          displayText: "~18–24 min",
+          rangeMins: { min: 18, max: 24, point: 21 },
+          perPersonServiceMins: 4.5,
+          sampleCount: 24,
+          modelValidated: true,
+          activeServiceIncluded: true,
+        }}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(mlHtml).toContain("~18–24 min");
+    expect(mlHtml).toContain("ML-assisted estimate");
+
+    // Conditional elapsed-time active-service awareness shrinks remaining wait when elapsed is near median
+    const tenSampleHistory = Array.from({ length: 10 }, () => ({ d: 10, q: 3, t: 0.4, w: 0.5, v: 2 }));
+    const newlyCalledHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={{
+          ...baseSession,
+          queueState: { ...baseSession.queueState, currentlyServingSequence: 9, activeWaitingCount: 5, activeServiceStartedAtMs: Date.now() - 10_000 },
+        }}
+        event={baseEvent}
+        peopleAhead={1}
+        serviceTelemetry={{
+          schemaVersion: 2,
+          completedCount: 10,
+          validObservationCount: 10,
+          totalValidServiceMins: 100,
+          rollingAvgServiceMins: 10,
+          recentSamples: tenSampleHistory,
+        }}
+        loading={false}
+        error={null}
+      />
+    );
+    const elapsedNearMedianHtml = renderToStaticMarkup(
+      <TicketView
+        eventId="evt-health"
+        ticketId="tkt-001"
+        ticket={createTicket("WAITING")}
+        session={{
+          ...baseSession,
+          queueState: { ...baseSession.queueState, currentlyServingSequence: 9, activeWaitingCount: 5, activeServiceStartedAtMs: Date.now() - 8 * 60_000 },
+        }}
+        event={baseEvent}
+        peopleAhead={1}
+        serviceTelemetry={{
+          schemaVersion: 2,
+          completedCount: 10,
+          validObservationCount: 10,
+          totalValidServiceMins: 100,
+          rollingAvgServiceMins: 10,
+          recentSamples: tenSampleHistory,
+        }}
+        loading={false}
+        error={null}
+      />
+    );
+    expect(newlyCalledHtml).toContain("Data-adjusted estimate");
+    expect(elapsedNearMedianHtml).toContain("Data-adjusted estimate");
+    expect(newlyCalledHtml).not.toEqual(elapsedNearMedianHtml);
   });
 
   // 9. Currently-serving display
