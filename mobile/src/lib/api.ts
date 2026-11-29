@@ -203,6 +203,30 @@ export interface VerificationStatusResult {
   phoneVerified: boolean;
 }
 
+export interface MobileUserProfile {
+  uid: string;
+  displayName: string;
+  username?: string | null;
+  email: string;
+  phoneNumber: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  emailVerified?: boolean;
+}
+
+export interface MobileUpdateProfileInput {
+  displayName: string;
+  phoneNumber?: string | null;
+  username?: string | null;
+}
+
+export interface UsernameAvailabilityResult {
+  available: boolean;
+  normalized: string;
+  isCurrent: boolean;
+  reason?: string;
+}
+
 export interface HostedEventItem {
   id: string;
   title: string;
@@ -578,6 +602,15 @@ export interface MobileTRPCClient {
   users: {
     getVerificationStatus: {
       query: () => Promise<VerificationStatusResult>;
+    };
+    getProfile: {
+      query: () => Promise<MobileUserProfile>;
+    };
+    updateProfile: {
+      mutate: (input: MobileUpdateProfileInput) => Promise<MobileUserProfile>;
+    };
+    checkUsernameAvailability: {
+      query: (input: { username: string }) => Promise<UsernameAvailabilityResult>;
     };
   };
   notifications: {
