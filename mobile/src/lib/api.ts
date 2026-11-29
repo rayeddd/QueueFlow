@@ -148,10 +148,7 @@ export interface JoinQueueInput {
 
 export interface JoinQueueResult {
   ticketId: string;
-  sessionId: string;
   displayToken: string;
-  tokenSequence: number;
-  status: 'WAITING';
 }
 
 export interface BookAppointmentInput {
@@ -496,8 +493,7 @@ export interface MobileTRPCClient {
       mutate: (input: { eventId: string; ticketId: string }) => Promise<{
         ticketId: string;
         status: string;
-        alreadyCancelled?: boolean;
-        sessionId: string | null;
+        alreadyCancelled: boolean;
       }>;
     };
     cancelAppointment: {
@@ -517,28 +513,28 @@ export interface MobileTRPCClient {
       mutate: (input: { eventId: string }) => Promise<{
         sessionId: string;
         status: 'ACTIVE';
-        alreadyStarted?: boolean;
+        message: string;
       }>;
     };
     pauseSession: {
       mutate: (input: { eventId: string }) => Promise<{
         sessionId: string;
         status: 'PAUSED';
-        alreadyPaused?: boolean;
+        message: string;
       }>;
     };
     resumeSession: {
       mutate: (input: { eventId: string }) => Promise<{
         sessionId: string;
         status: 'ACTIVE';
-        alreadyActive?: boolean;
+        message: string;
       }>;
     };
     endSession: {
       mutate: (input: { eventId: string }) => Promise<{
         sessionId: string;
         status: 'ENDED';
-        alreadyEnded?: boolean;
+        message: string;
       }>;
     };
     callNext: {
@@ -546,25 +542,27 @@ export interface MobileTRPCClient {
         ticketId: string;
         displayToken: string;
         tokenSequence: number;
-        status: 'CALLED';
-      } | null>;
+      }>;
     };
     completeTicket: {
       mutate: (input: { eventId: string; ticketId: string }) => Promise<{
         ticketId: string;
         status: 'COMPLETED';
+        alreadyResolved: boolean;
       }>;
     };
     skipTicket: {
       mutate: (input: { eventId: string; ticketId: string }) => Promise<{
         ticketId: string;
         status: 'SKIPPED';
+        alreadyResolved: boolean;
       }>;
     };
     markNoShowTicket: {
       mutate: (input: { eventId: string; ticketId: string }) => Promise<{
         ticketId: string;
         status: 'NO_SHOW';
+        alreadyResolved: boolean;
       }>;
     };
     checkInAppointment: {

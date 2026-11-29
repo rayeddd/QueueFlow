@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Bell,
   BellRing,
@@ -14,7 +14,6 @@ import {
   checkPushPermissionStatus,
   requestAndRegisterPushNotifications,
   unregisterPushNotifications,
-  cancelPushRegistration,
   getRegisteredTokenHash,
   subscribeToPushState,
   sanitizePushErrorMessage,
@@ -49,14 +48,15 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
   // Check initial permission status and subscribe to live push state
   useEffect(() => {
-    let mounted = true;
+    isMountedRef.current = true;
     const unsubscribe =
       typeof subscribeToPushState === 'function'
         ? subscribeToPushState((snapshot) => {
-            if (!mounted) return;
+            if (!isMountedRef.current) return;
             setPermission(snapshot.permission);
             setIsRegistered(snapshot.isRegistered);
           })
@@ -64,22 +64,22 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
 
     checkPushPermissionStatus()
       .then((status) => {
-        if (!mounted) return;
+        if (!isMountedRef.current) return;
         setPermission(status);
         const existingHash = getRegisteredTokenHash();
         setIsRegistered(Boolean(existingHash && status === 'granted'));
       })
       .catch((err: unknown) => {
-        if (!mounted) return;
+        if (!isMountedRef.current) return;
         setPermission('error');
         setIsRegistered(false);
         setError(sanitize(err, 'Unable to check notification permissions.'));
       });
 
     return () => {
-      mounted = false;
+      // Only stop updating this unmounted card; app-wide push registration lifecycle is owned by PushNotificationCoordinator.
+      isMountedRef.current = false;
       unsubscribe();
-      cancelPushRegistration();
     };
   }, [sanitize]);
 
@@ -95,15 +95,18 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
     try {
       const result = await requestAndRegisterPushNotifications({
         onTokenRegistered: () => {
+          if (!isMountedRef.current) return;
           setIsRegistered(true);
           setFeedback('Push notifications enabled for this device.');
         },
         onError: (err: string) => {
+          if (!isMountedRef.current) return;
           setError(sanitize(err, 'Push registration failed.'));
           setIsRegistered(false);
         },
       });
 
+      if (!isMountedRef.current) return;
       setPermission(result.permission || 'error');
       if (result.isRegistered) {
         setIsRegistered(true);
@@ -120,11 +123,14 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
         }
       }
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       setPermission('error');
       setError(sanitize(err, 'Push registration failed.'));
       setIsRegistered(false);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, [permission, pushSupported, sanitize]);
 
@@ -135,6 +141,7 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
 
     try {
       const res = await unregisterPushNotifications();
+      if (!isMountedRef.current) return;
       if (res.success) {
         setIsRegistered(false);
         setFeedback('Push notifications disabled for this device.');
@@ -142,9 +149,12 @@ export const PushNotificationCard: React.FC<PushNotificationCardProps> = () => {
         setError(sanitize(res.error, 'Failed to unregister device.'));
       }
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       setError(sanitize(err, 'Unregistration failed.'));
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, [sanitize]);
 

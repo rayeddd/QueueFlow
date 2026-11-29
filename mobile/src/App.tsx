@@ -1,4 +1,5 @@
 import { BottomNav } from './components/BottomNav';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { QueueFlowLogo } from './components/brand/QueueFlowLogo';
 import { PushNotificationCoordinator } from './components/PushNotificationCoordinator';
 import { AuthProvider } from './context/AuthContext';
@@ -122,11 +123,13 @@ export function MobileAppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <NavigationProvider>
-        <PushNotificationCoordinator />
-        <MobileAppContent />
-      </NavigationProvider>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <NavigationProvider>
+          <PushNotificationCoordinator />
+          <MobileAppContent />
+        </NavigationProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

@@ -442,7 +442,7 @@ describe('Mobile Attendee Activity & Wait Position Data Logic', () => {
     vi.mocked(trpc.tickets.cancelTicket.mutate).mockResolvedValueOnce({
       ticketId: 'tkt-77',
       status: 'CANCELLED',
-      sessionId: 'session-1',
+      alreadyCancelled: false,
     });
 
     const result = await trpc.tickets.cancelTicket.mutate({

@@ -1,5 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { getApiBaseUrl, createMobileTrpcClient, fetchActiveEvents } from '../../mobile/src/lib/api';
+import { describe, it, expect, expectTypeOf, vi, beforeEach } from 'vitest';
+import type { inferRouterOutputs } from '@trpc/server';
+import type { AppRouter } from '@/server/trpc/router';
+import {
+  getApiBaseUrl,
+  createMobileTrpcClient,
+  fetchActiveEvents,
+  type MobileTRPCClient,
+} from '../../mobile/src/lib/api';
 import { validateApiUrl } from '../../mobile/src/lib/validate-api-url';
 import {
   getMobileFirebaseConfig,
@@ -38,7 +45,6 @@ describe('Mobile API & Connectivity Module', () => {
 
     expect(client).toBeDefined();
     expect(typeof client.healthCheck.query).toBe('function');
-    expect(typeof client.protectedCheck.query).toBe('function');
     expect(typeof client.tickets.getMyTickets.query).toBe('function');
     expect(typeof client.tickets.getTicket.query).toBe('function');
     expect(typeof client.tickets.getWaitPosition.query).toBe('function');
@@ -221,6 +227,44 @@ describe('Mobile Authentication Formatting & Error Safety', () => {
     expect(formatAuthError(null)).toBe('An unexpected authentication error occurred.');
     expect(formatAuthError('unknown string')).toBe('An unexpected authentication error occurred.');
     expect(formatAuthError({ message: 'Custom message' })).toBe('Custom message');
+  });
+
+  it('AUD-15c: aligns MobileTRPCClient ticket/telemetry return types with authoritative AppRouter outputs', () => {
+    type ServerOutputs = inferRouterOutputs<AppRouter>;
+
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['joinQueue']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['joinQueue']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['cancelTicket']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['cancelTicket']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['startSession']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['startSession']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['pauseSession']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['pauseSession']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['resumeSession']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['resumeSession']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['endSession']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['endSession']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['callNext']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['callNext']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['completeTicket']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['completeTicket']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['skipTicket']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['skipTicket']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['markNoShowTicket']['mutate']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['markNoShowTicket']
+    >();
+    expectTypeOf<Awaited<ReturnType<MobileTRPCClient['tickets']['getServiceTelemetry']['query']>>>().toEqualTypeOf<
+      ServerOutputs['tickets']['getServiceTelemetry']
+    >();
   });
 
   it('ensures ID tokens are not stored in localStorage or exposed to console', () => {

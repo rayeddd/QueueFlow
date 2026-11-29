@@ -8,6 +8,7 @@ import {
   type PushNotificationCoordinatorProps,
   type ForegroundBannerState,
 } from '../../mobile/src/components/PushNotificationCoordinator';
+import { PushNotificationCard } from '../../mobile/src/components/PushNotificationCard';
 import {
   NavigationProvider,
   useNavigation,
@@ -2192,5 +2193,88 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
       }
     });
 
+    it('AUD-P6811: unmounting PushNotificationCard does not cancel coordinator-owned registration', async () => {
+      const prevStorage = globalScope.localStorage;
+      const store = new Map<string, string>();
+      globalScope.localStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+        clear: () => void store.clear(),
+        get length() {
+          return store.size;
+        },
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+      };
+
+      try {
+        resetPushRegistrationState();
+        vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+        vi.mocked(Capacitor.getPlatform).mockReturnValue('android');
+        vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: 'coord_survived_hash',
+        });
+
+        let showCard = true;
+        const container = createMockContainer();
+        const root = createRoot(container as unknown as HTMLElement);
+
+        await act(async () => {
+          root.render(
+            <NavigationProvider initialTab="profile">
+              <PushNotificationCoordinator />
+              {showCard ? <PushNotificationCard /> : null}
+            </NavigationProvider>
+          );
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+
+        // Verify coordinator started registration in flight before native token event fires
+        expect(PushNotifications.register).toHaveBeenCalled();
+
+        // User navigates away from Profile -> PushNotificationCard unmounts while coordinator remains active
+        showCard = false;
+        await act(async () => {
+          root.render(
+            <NavigationProvider initialTab="profile">
+              <PushNotificationCoordinator />
+              {showCard ? <PushNotificationCard /> : null}
+            </NavigationProvider>
+          );
+          await Promise.resolve();
+        });
+
+        // Native registration completes after PushNotificationCard unmounted -> coordinator still registers backend!
+        const regListener = nativeListeners['registration']?.[0]?.callback;
+        expect(regListener).toBeDefined();
+        await act(async () => {
+          await regListener({ value: 'fcm_tok_after_card_unmount' });
+        });
+
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            token: 'fcm_tok_after_card_unmount',
+            platform: 'android',
+            expectedUid: 'usr_attendee_123',
+          })
+        );
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+        await act(async () => {
+          root.unmount();
+        });
+      } finally {
+        resetPushRegistrationState();
+        if (prevStorage === undefined) {
+          delete globalScope.localStorage;
+        } else {
+          globalScope.localStorage = prevStorage;
+        }
+      }
+    });
   });
 });

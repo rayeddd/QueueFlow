@@ -35,7 +35,7 @@ import puppeteer from 'puppeteer-core';
     try {
       const errorText = await page.$eval('.text-red-500', el => el.innerText).catch(() => 'No red error text found');
       console.log("Found error text (expected if no DB):", errorText);
-    } catch(e) {}
+    } catch {}
     
     console.log("Puppeteer smoke test successful: Browser launched and page loaded.");
   } catch (err) {
