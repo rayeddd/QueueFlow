@@ -15,6 +15,7 @@ import { BookAppointmentScreen } from './screens/BookAppointmentScreen';
 import { HostCreateEventScreen } from './screens/HostCreateEventScreen';
 import { HostEditEventScreen } from './screens/HostEditEventScreen';
 import { HostDashboardScreen } from './screens/HostDashboardScreen';
+import { AiChatScreen } from './screens/AiChatScreen';
 
 export function MobileAppContent() {
   const { activeTab, activeDetail, currentRoute, selectTab } = useNavigation();
@@ -76,6 +77,10 @@ export function MobileAppContent() {
 
         {currentRoute?.name === 'host-dashboard' && (
           <HostDashboardScreen eventId={currentRoute.eventId} />
+        )}
+
+        {currentRoute?.name === 'ai-chat' && (
+          <AiChatScreen initialQuery={currentRoute.initialQuery} />
         )}
 
         {activeDetail?.type === 'ticket' && (

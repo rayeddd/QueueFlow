@@ -1002,4 +1002,309 @@ export async function fetchEventDetail(
   };
 }
 
+export interface AiGroundedEventRef {
+  id: string;
+  title: string;
+  category: string;
+  supportedModes: string[];
+  placeName?: string;
+  waitingCount?: number;
+  currentlyServingSequence?: number;
+  baselineWaitMins?: number | null;
+  sessionStatus?: string;
+}
+
+export interface AiChatRequest {
+  message: string;
+  conversationId?: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  signal?: AbortSignal;
+}
+
+export interface AiChatResponse {
+  statusCode: number;
+  ok: boolean;
+  mode: 'ai' | 'degraded' | 'rate_limited' | 'error';
+  degraded: boolean;
+  reply?: string;
+  fallbackSummary?: string;
+  disclaimer?: string;
+  conversationId?: string;
+  memorySummary?: string;
+  groundedEvents: AiGroundedEventRef[];
+  error?: string;
+  retryAfterSeconds?: number;
+}
+
+export interface AiConversationSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messageCount: number;
+}
+
+export interface AiConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt?: string;
+  groundedEvents?: AiGroundedEventRef[];
+}
+
+export interface AiMemoryProfile {
+  summary: string;
+  updatedAt?: string;
+}
+
+async function buildAiAuthHeaders(
+  extraHeaders: Record<string, string> = {}
+): Promise<{ headers: Record<string, string>; hasAuthToken: boolean }> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...extraHeaders,
+  };
+
+  const { auth, isConfigured } = getMobileFirebaseClient();
+  if (isConfigured && auth?.currentUser) {
+    try {
+      const token = await auth.currentUser.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+        return { headers, hasAuthToken: true };
+      }
+    } catch (tokenErr) {
+      console.warn('[QueueFlow Mobile] Failed to acquire ID token for AI request:', tokenErr);
+    }
+  }
+
+  return { headers, hasAuthToken: false };
+}
+
+function parseGroundedEvents(raw: unknown): AiGroundedEventRef[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      id: String(item.id || ''),
+      title: String(item.title || 'Event'),
+      category: String(item.category || 'GENERAL'),
+      supportedModes: Array.isArray(item.supportedModes)
+        ? item.supportedModes.map((m) => String(m))
+        : [],
+      placeName: typeof item.placeName === 'string' ? item.placeName : undefined,
+      waitingCount: typeof item.waitingCount === 'number' ? item.waitingCount : undefined,
+      currentlyServingSequence:
+        typeof item.currentlyServingSequence === 'number' ? item.currentlyServingSequence : undefined,
+      baselineWaitMins:
+        typeof item.baselineWaitMins === 'number' || item.baselineWaitMins === null
+          ? item.baselineWaitMins
+          : undefined,
+      sessionStatus: typeof item.sessionStatus === 'string' ? item.sessionStatus : undefined,
+    }))
+    .filter((ev) => Boolean(ev.id));
+}
+
+export async function sendAiChatMessage(request: AiChatRequest): Promise<AiChatResponse> {
+  const { url, isConfigured, error } = getApiBaseUrl();
+  if (!isConfigured) throw new Error(error || 'API origin not configured');
+
+  const endpoint = new URL('/api/ai/chat', url);
+  const { headers } = await buildAiAuthHeaders({ 'Content-Type': 'application/json' });
+
+  let res: Response;
+  try {
+    res = await fetch(endpoint.toString(), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        message: request.message,
+        ...(request.conversationId ? { conversationId: request.conversationId } : {}),
+        ...(request.history && request.history.length > 0 ? { history: request.history } : {}),
+      }),
+      signal: request.signal,
+    });
+  } catch (netErr: unknown) {
+    if (request.signal?.aborted) {
+      throw new DOMException('Request was aborted', 'AbortError');
+    }
+    throw new Error(
+      netErr instanceof Error
+        ? `Network connection failed: ${netErr.message}`
+        : 'Network connection failed'
+    );
+  }
+
+  let payload: any;
+  try {
+    payload = await res.json();
+  } catch {
+    throw new Error(`Invalid response format from server (HTTP ${res.status})`);
+  }
+
+  const groundedEvents = parseGroundedEvents(payload?.groundedEvents);
+  const disclaimer = typeof payload?.disclaimer === 'string' ? payload.disclaimer : undefined;
+
+  if (res.status === 429) {
+    return {
+      statusCode: 429,
+      ok: false,
+      mode: 'rate_limited',
+      degraded: false,
+      disclaimer,
+      groundedEvents,
+      error:
+        typeof payload?.error === 'string'
+          ? payload.error
+          : 'Too many AI requests. Please try again shortly.',
+      retryAfterSeconds:
+        typeof payload?.retryAfterSeconds === 'number' ? payload.retryAfterSeconds : undefined,
+    };
+  }
+
+  if (res.status === 503 && payload?.mode === 'degraded') {
+    return {
+      statusCode: 503,
+      ok: false,
+      mode: 'degraded',
+      degraded: true,
+      disclaimer,
+      fallbackSummary:
+        typeof payload?.fallbackSummary === 'string' ? payload.fallbackSummary : undefined,
+      groundedEvents,
+      error:
+        typeof payload?.error === 'string'
+          ? payload.error
+          : 'QueueFlow AI service is temporarily unavailable.',
+    };
+  }
+
+  if (!res.ok || typeof payload?.reply !== 'string') {
+    return {
+      statusCode: res.status,
+      ok: false,
+      mode: 'error',
+      degraded: false,
+      disclaimer,
+      groundedEvents,
+      error:
+        typeof payload?.error === 'string'
+          ? payload.error
+          : `Unable to reach QueueFlow AI (HTTP ${res.status}).`,
+    };
+  }
+
+  return {
+    statusCode: res.status,
+    ok: true,
+    mode: 'ai',
+    degraded: false,
+    reply: payload.reply,
+    disclaimer,
+    conversationId: typeof payload.conversationId === 'string' ? payload.conversationId : undefined,
+    memorySummary: typeof payload.memorySummary === 'string' ? payload.memorySummary : undefined,
+    groundedEvents,
+  };
+}
+
+export async function fetchAiConversations(signal?: AbortSignal): Promise<{
+  conversations: AiConversationSummary[];
+  memory: AiMemoryProfile | null;
+}> {
+  const { url, isConfigured, error } = getApiBaseUrl();
+  if (!isConfigured) throw new Error(error || 'API origin not configured');
+
+  const { headers, hasAuthToken } = await buildAiAuthHeaders();
+  if (!hasAuthToken) {
+    return { conversations: [], memory: null };
+  }
+
+  const endpoint = new URL('/api/ai/conversations', url);
+  const res = await fetch(endpoint.toString(), { method: 'GET', headers, signal });
+  if (res.status === 401) {
+    return { conversations: [], memory: null };
+  }
+  const payload = await res.json();
+  if (!res.ok) {
+    throw new Error(payload?.error || `Failed to load AI conversations (HTTP ${res.status})`);
+  }
+
+  return {
+    conversations: Array.isArray(payload?.conversations) ? payload.conversations : [],
+    memory: payload?.memory && typeof payload.memory.summary === 'string' ? payload.memory : null,
+  };
+}
+
+export async function fetchAiConversationDetail(
+  conversationId: string,
+  signal?: AbortSignal
+): Promise<{
+  conversation: AiConversationSummary | null;
+  messages: AiConversationMessage[];
+}> {
+  const { url, isConfigured, error } = getApiBaseUrl();
+  if (!isConfigured) throw new Error(error || 'API origin not configured');
+
+  const { headers, hasAuthToken } = await buildAiAuthHeaders();
+  if (!hasAuthToken) {
+    throw new Error('Authentication required to view conversation history.');
+  }
+
+  const endpoint = new URL('/api/ai/conversations', url);
+  endpoint.searchParams.set('conversationId', conversationId);
+  const res = await fetch(endpoint.toString(), { method: 'GET', headers, signal });
+  const payload = await res.json();
+  if (!res.ok) {
+    throw new Error(payload?.error || `Failed to load conversation (HTTP ${res.status})`);
+  }
+
+  return {
+    conversation: payload?.conversation ?? null,
+    messages: Array.isArray(payload?.messages)
+      ? payload.messages.map((m: any) => ({
+          id: String(m.id || ''),
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: String(m.content || ''),
+          createdAt: typeof m.createdAt === 'string' ? m.createdAt : undefined,
+          groundedEvents: parseGroundedEvents(m.groundedEvents),
+        }))
+      : [],
+  };
+}
+
+export async function deleteAiConversation(conversationId: string): Promise<void> {
+  const { url, isConfigured, error } = getApiBaseUrl();
+  if (!isConfigured) throw new Error(error || 'API origin not configured');
+
+  const { headers, hasAuthToken } = await buildAiAuthHeaders();
+  if (!hasAuthToken) {
+    throw new Error('Authentication required.');
+  }
+
+  const endpoint = new URL('/api/ai/conversations', url);
+  endpoint.searchParams.set('conversationId', conversationId);
+  const res = await fetch(endpoint.toString(), { method: 'DELETE', headers });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new Error(payload?.error || `Failed to delete conversation (HTTP ${res.status})`);
+  }
+}
+
+export async function clearAiMemory(): Promise<void> {
+  const { url, isConfigured, error } = getApiBaseUrl();
+  if (!isConfigured) throw new Error(error || 'API origin not configured');
+
+  const { headers, hasAuthToken } = await buildAiAuthHeaders();
+  if (!hasAuthToken) {
+    throw new Error('Authentication required.');
+  }
+
+  const endpoint = new URL('/api/ai/conversations', url);
+  endpoint.searchParams.set('scope', 'memory');
+  const res = await fetch(endpoint.toString(), { method: 'DELETE', headers });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new Error(payload?.error || `Failed to clear AI memory (HTTP ${res.status})`);
+  }
+}
+
 export { TRPCClientError };

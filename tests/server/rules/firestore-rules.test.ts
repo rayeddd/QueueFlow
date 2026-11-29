@@ -193,4 +193,25 @@ describe("AUD-03: Firestore Security Rules Comment Update Validation", () => {
       ).toBe(false);
     });
   });
+
+  describe("R3-A: AI Conversations & Memory Server-Only Rules", () => {
+    it("denies all direct client SDK reads and writes to aiConversations, nested messages, and aiMemory", () => {
+      const usersBlockMatch = rulesText.match(/match \/users\/\{userId\}\s*\{([\s\S]*?)\n\s*\}\s*\n\s*\/\/ --- USERNAMES/);
+      expect(usersBlockMatch).not.toBeNull();
+      const usersBlock = usersBlockMatch![1];
+
+      expect(usersBlock).toContain("match /aiConversations/{conversationId}");
+      expect(usersBlock).toContain("match /messages/{messageId}");
+      expect(usersBlock).toContain("match /aiMemory/{memoryDocId}");
+
+      const convMatch = usersBlock.match(/match \/aiConversations\/\{conversationId\}\s*\{([\s\S]*?)match \/messages\/\{messageId\}\s*\{([\s\S]*?)\}/);
+      expect(convMatch).not.toBeNull();
+      expect(convMatch![1]).toContain("allow read, write: if false;");
+      expect(convMatch![2]).toContain("allow read, write: if false;");
+
+      const memMatch = usersBlock.match(/match \/aiMemory\/\{memoryDocId\}\s*\{([\s\S]*?)\}/);
+      expect(memMatch).not.toBeNull();
+      expect(memMatch![1]).toContain("allow read, write: if false;");
+    });
+  });
 });

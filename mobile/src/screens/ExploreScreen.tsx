@@ -11,6 +11,8 @@ import {
   Loader2,
   List,
   Map as MapIcon,
+  MessageSquare,
+  ChevronRight,
 } from 'lucide-react';
 import {
   fetchDiscoveryEvents,
@@ -330,6 +332,28 @@ export const ExploreScreen: FC<ExploreScreenProps> = ({
         <p className="text-xs sm:text-sm text-slate-400 leading-relaxed max-w-xl">
           Explore active walk-in queues and appointment-based services. Track your place in real-time without standing in line.
         </p>
+
+        <button
+          type="button"
+          data-testid="explore-ai-assistant-btn"
+          onClick={() => nav?.pushRoute({ name: 'ai-chat' })}
+          className="w-full min-h-[44px] mt-1 px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-cyan-500/15 via-indigo-500/10 to-cyan-500/10 hover:from-cyan-500/20 hover:to-indigo-500/20 border border-cyan-500/25 flex items-center justify-between gap-2.5 text-left transition-all"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-300 shrink-0">
+              <MessageSquare className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-white leading-tight truncate">
+                Ask QueueFlow AI
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">
+                Check queues, wait times, tickets &amp; appointments
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-cyan-400 shrink-0" />
+        </button>
       </section>
 
       {/* Active Ticket Fast-Resume Banner */}

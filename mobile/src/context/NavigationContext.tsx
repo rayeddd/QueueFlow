@@ -22,7 +22,8 @@ export type AppRoute =
   | { name: 'appointment-detail'; eventId: string; ticketId: string }
   | { name: 'host-create-event' }
   | { name: 'host-dashboard'; eventId: string }
-  | { name: 'host-edit-event'; eventId: string };
+  | { name: 'host-edit-event'; eventId: string }
+  | { name: 'ai-chat'; initialQuery?: string };
 
 export interface DetailView {
   type: DetailType;
@@ -106,6 +107,7 @@ function deriveDetailFromTop(
 function isValidRoute(route: AppRoute): boolean {
   switch (route.name) {
     case 'host-create-event':
+    case 'ai-chat':
       return true;
     case 'event-detail':
     case 'join-queue':
@@ -123,6 +125,13 @@ function normalizeRoute(route: AppRoute): AppRoute {
   switch (route.name) {
     case 'host-create-event':
       return route;
+    case 'ai-chat':
+      return {
+        name: 'ai-chat',
+        ...(route.initialQuery?.trim()
+          ? { initialQuery: route.initialQuery.trim() }
+          : {}),
+      };
     case 'book-appointment':
       return {
         name: 'book-appointment',
@@ -151,6 +160,8 @@ function routesEqual(a: AppRoute | undefined, b: AppRoute): boolean {
   switch (a.name) {
     case 'host-create-event':
       return true;
+    case 'ai-chat':
+      return a.initialQuery === (b as typeof a).initialQuery;
     case 'event-detail':
     case 'join-queue':
     case 'host-dashboard':
