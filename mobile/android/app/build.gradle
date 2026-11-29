@@ -16,10 +16,35 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    def releaseKeystorePath = System.getenv('QUEUEFLOW_RELEASE_STORE_FILE')?.trim()
+    def releaseStorePassword = System.getenv('QUEUEFLOW_RELEASE_STORE_PASSWORD')
+    def releaseKeyAlias = System.getenv('QUEUEFLOW_RELEASE_KEY_ALIAS')?.trim()
+    def releaseKeyPassword = System.getenv('QUEUEFLOW_RELEASE_KEY_PASSWORD')
+    def releaseKeystoreFile = releaseKeystorePath ? file(releaseKeystorePath) : null
+    if (releaseKeystorePath && !releaseKeystoreFile?.isFile()) {
+        logger.warn("QUEUEFLOW_RELEASE_STORE_FILE not found; release build remains unsigned.")
+    }
+    def hasReleaseSigning = Boolean.TRUE.equals(releaseKeystoreFile?.isFile()) &&
+        [releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it != null && !it.isEmpty() }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            release {
+                storeFile releaseKeystoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            // R8 remains disabled until physical-device Capacitor plugin verification in Phase R5.
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
     buildFeatures {
