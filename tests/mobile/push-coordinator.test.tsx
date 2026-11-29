@@ -14,12 +14,18 @@ import {
   type NavigationContextValue,
 } from '../../mobile/src/context/NavigationContext';
 import {
+  App,
+} from '@capacitor/app';
+import {
   notifyPushPermissionGranted,
   setRetainedColdStartAction,
   parseNotificationData,
   requestAndRegisterPushNotifications,
   cancelPushRegistration,
   resetPushRegistrationState,
+  getPushRuntimeSnapshot,
+  getPendingPushCleanups,
+  getPersistedPushMeta,
 } from '../../mobile/src/lib/notifications';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import {
@@ -231,6 +237,22 @@ vi.mock('@capacitor/core', () => ({
     isNativePlatform: vi.fn().mockReturnValue(true),
     getPlatform: vi.fn().mockReturnValue('android'),
     isPluginAvailable: vi.fn().mockReturnValue(true),
+  },
+}));
+
+vi.mock('@capacitor/app', () => ({
+  App: {
+    addListener: vi.fn().mockImplementation((event: string, callback: ListenerCallback) => {
+      const id = ++listenerIdSeq;
+      const removeMock = vi.fn().mockImplementation(() => {
+        if (nativeListeners[event]) {
+          nativeListeners[event] = nativeListeners[event].filter((item) => item.id !== id);
+        }
+      });
+      if (!nativeListeners[event]) nativeListeners[event] = [];
+      nativeListeners[event].push({ id, callback, removeMock });
+      return Promise.resolve({ remove: removeMock });
+    }),
   },
 }));
 
@@ -1898,5 +1920,219 @@ describe('Task 10.4.5 Stage 6.3.1 — Application-Level Push Notification Coordi
 
       harness.unmount();
     });
+  });
+
+  describe('12. Phase 6.8.1 AUD-01 — Auth Delay, Startup Restore & Account Switching', () => {
+    it('restores registration only after delayed auth resolves and handles native refresh token safely', async () => {
+      mockAuthUser.loading = true;
+      mockAuthUser.user = null;
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+        success: true,
+        tokenHash: 'f'.repeat(64),
+      });
+
+      const harness = renderCoordinator();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // Auth still loading -> registerDevice must NOT be called prematurely
+      expect(PushNotifications.register).not.toHaveBeenCalled();
+      expect(trpc.notifications.registerDevice.mutate).not.toHaveBeenCalled();
+
+      // Now auth finishes loading with user UID
+      mockAuthUser.loading = false;
+      mockAuthUser.user = { uid: 'usr_delayed_auth_1' } as User;
+      await act(async () => {
+        harness.rerender();
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(PushNotifications.register).toHaveBeenCalled();
+      const regListener = nativeListeners['registration']?.[0]?.callback;
+      expect(regListener).toBeDefined();
+
+      await act(async () => {
+        await regListener({ value: 'fcm_delayed_auth_token_123' });
+      });
+
+      expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledWith({
+        token: 'fcm_delayed_auth_token_123',
+        platform: 'android',
+        categories: undefined,
+        expectedUid: 'usr_delayed_auth_1',
+        previousToken: undefined,
+      });
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+      harness.unmount();
+    });
+
+    it('clears prior user active status and reassigns installation when user switches accounts', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(trpc.notifications.registerDevice.mutate)
+        .mockResolvedValueOnce({ success: true, tokenHash: '1'.repeat(64) })
+        .mockResolvedValueOnce({ success: true, tokenHash: '2'.repeat(64) });
+
+      const harness = renderCoordinator();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const regListener = nativeListeners['registration']?.[0]?.callback;
+      await act(async () => {
+        await regListener({ value: 'fcm_shared_device_token_123' });
+      });
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+      // Account switches from usr_attendee_123 to usr_second_account_456
+      mockAuthUser.user = { uid: 'usr_second_account_456', email: 'b@example.com' } as User;
+      await act(async () => {
+        harness.rerender();
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      // Must NOT report Active for usr_second_account_456 before re-registration confirms
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+
+      await act(async () => {
+        await regListener({ value: 'fcm_shared_device_token_123' });
+      });
+
+      expect(trpc.notifications.registerDevice.mutate).toHaveBeenLastCalledWith({
+        token: 'fcm_shared_device_token_123',
+        platform: 'android',
+        categories: undefined,
+        expectedUid: 'usr_second_account_456',
+        previousToken: 'fcm_shared_device_token_123',
+      });
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+      harness.unmount();
+    });
+  });
+
+  describe('13. Phase 6.8.1.2 — Foreground Permission Revocation & Offline Recovery', () => {
+    it('revokes local & backend installation on appStateChange permission loss without re-prompting', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+        success: true,
+        tokenHash: '9'.repeat(64),
+      });
+      vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({
+        success: true,
+      });
+
+      const harness = renderCoordinator();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const regListener = nativeListeners['registration']?.[0]?.callback;
+      await act(async () => {
+        await regListener({ value: 'fcm_coordinator_revoke_tok' });
+      });
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+      // User disables notification permission in Android OS settings and resumes app
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'denied' });
+      const appStateCb = nativeListeners['appStateChange']?.[0]?.callback;
+      expect(appStateCb).toBeDefined();
+      expect(App.addListener).toHaveBeenCalledWith('appStateChange', expect.any(Function));
+
+      await act(async () => {
+        appStateCb({ isActive: true });
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+      expect(trpc.notifications.unregisterDevice.mutate).toHaveBeenCalledWith({
+        token: 'fcm_coordinator_revoke_tok',
+        expectedUid: 'usr_attendee_123',
+      });
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+
+      harness.unmount();
+    });
+
+    it('queues offline permission revocation and flushes cleanup automatically when user returns online authenticated', async () => {
+      const store = new Map<string, string>();
+      const prevStorage = globalScope.localStorage;
+      globalScope.localStorage = {
+        getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+        setItem: (k: string, v: string) => store.set(k, v),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+      };
+      try {
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        const offlineHash = '8'.repeat(64);
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: offlineHash,
+        });
+
+        const harness = renderCoordinator();
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 10));
+        });
+
+        const regListener = nativeListeners['registration']?.[0]?.callback;
+        await act(async () => {
+          await regListener({ value: 'fcm_offline_revoke_tok' });
+        });
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+        expect(getPersistedPushMeta()?.optedIn).toBe(true);
+
+        // Offline permission revocation in OS settings -> backend call fails
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'denied' });
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockRejectedValueOnce(
+          new Error('Offline')
+        );
+        const appStateCb = nativeListeners['appStateChange']?.[0]?.callback;
+        await act(async () => {
+          appStateCb({ isActive: true });
+          await new Promise((r) => setTimeout(r, 10));
+        });
+
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+        expect(getPendingPushCleanups()).toEqual([
+          { uid: 'usr_attendee_123', tokenHash: offlineHash },
+        ]);
+
+        // App restarts / re-renders authenticated when connectivity returns -> flushes pending cleanup
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({
+          success: true,
+        });
+        mockAuthUser.loading = true;
+        await act(async () => {
+          harness.rerender();
+        });
+        mockAuthUser.loading = false;
+        await act(async () => {
+          harness.rerender();
+          await new Promise((r) => setTimeout(r, 10));
+        });
+
+        expect(trpc.notifications.unregisterDevice.mutate).toHaveBeenLastCalledWith({
+          tokenHash: offlineHash,
+          expectedUid: 'usr_attendee_123',
+        });
+        expect(getPendingPushCleanups()).toEqual([]);
+
+        harness.unmount();
+      } finally {
+        resetPushRegistrationState();
+        if (prevStorage === undefined) {
+          delete globalScope.localStorage;
+        } else {
+          globalScope.localStorage = prevStorage;
+        }
+      }
+    });
+
   });
 });

@@ -42,7 +42,19 @@ export async function sendPushNotificationToUsers(
   const { adminFirestore, adminMessaging } = getFirebaseAdmin();
 
   try {
-    // 1. Query device installations for all recipient users (chunked into in-queries of 30)
+    // 1. Fetch authoritative user-level notification preferences (when present)
+    const userPrefRefs = uniqueUserIds.map((uid) =>
+      adminFirestore.collection("users").doc(uid).collection("preferences").doc("notifications")
+    );
+    const userPrefSnaps = await adminFirestore.getAll(...userPrefRefs);
+    const userPrefMap = new Map<string, Record<string, boolean> | null>();
+    userPrefSnaps.forEach((snap, idx) => {
+      const uid = uniqueUserIds[idx];
+      const data = snap.exists ? snap.data() : undefined;
+      userPrefMap.set(uid, data?.categories && typeof data.categories === "object" ? data.categories : null);
+    });
+
+    // 2. Query device installations for all recipient users (chunked into in-queries of 30)
     const chunkSize = 30;
     const tokenDocs: Array<{ token: string; tokenHash: string; userId: string }> = [];
 

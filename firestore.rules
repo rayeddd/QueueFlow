@@ -28,11 +28,44 @@ service cloud.firestore {
         && text.size() <= 500;
     }
 
+    function isValidCommentField(field, affected) {
+      return (!(field in request.resource.data) && !affected.hasAny([field]))
+        || (field in request.resource.data && isValidCommentText(request.resource.data[field]));
+    }
+
+    function isValidCommentUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let hasText = 'text' in request.resource.data;
+      let hasContent = 'content' in request.resource.data;
+      return affected.hasOnly(['text', 'content'])
+        && affected.hasAny(['text', 'content'])
+        && (hasText || hasContent)
+        && isValidCommentField('text', affected)
+        && isValidCommentField('content', affected)
+        && (!hasText || !hasContent || request.resource.data.text == request.resource.data.content);
+    }
+
     // --- USERS ---
     // Protect private identity/contact fields. Updates happen via tRPC.
     match /users/{userId} {
       allow read: if isOwner(userId);
       allow write: if false;
+
+      // --- AI CONVERSATIONS & MEMORY ---
+      // Strictly server-only (Next.js Route Handlers via Firebase Admin SDK).
+      // Direct client SDK reads and writes are denied so server authorization,
+      // ownership checks, and history/memory limits cannot be bypassed.
+      match /aiConversations/{conversationId} {
+        allow read, write: if false;
+
+        match /messages/{messageId} {
+          allow read, write: if false;
+        }
+      }
+
+      match /aiMemory/{memoryDocId} {
+        allow read, write: if false;
+      }
     }
 
     // --- USERNAMES REGISTRY ---
@@ -116,6 +149,14 @@ service cloud.firestore {
       // (EventRatingSection subscribes only to events/{eventId} for aggregate ratingMetrics), raw docs contain
       // userId and ticketId, and public reviews are served via opaque tRPC output (ratings.listReviews) without PII.
       match /ratings/{userId} {
+        allow read, write: if false;
+      }
+
+      // --- TELEMETRY ---
+      // Stored at events/{eventId}/telemetry/service.
+      // Strictly server-only (Next.js server via Firebase Admin SDK: tickets.completeTicket / tickets.getServiceTelemetry).
+      // Direct client SDK reads and writes are denied.
+      match /telemetry/{telemetryId} {
         allow read, write: if false;
       }
     }

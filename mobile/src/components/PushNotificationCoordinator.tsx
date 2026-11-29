@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import type { PluginListenerHandle } from '@capacitor/core';
+import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
+import { App } from '@capacitor/app';
 import type { PushNotificationSchema } from '@capacitor/push-notifications';
 import { Bell, Calendar, Radio, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigation } from '../context/NavigationContext';
 import {
   isNativeAndroid,
+  isPushPluginAvailable,
   checkPushPermissionStatus,
   setupAndroidNotificationChannel,
   addPushNotificationActionListener,
@@ -13,6 +15,10 @@ import {
   onPushPermissionGranted,
   getAndClearRetainedColdStartAction,
   parseNotificationData,
+  restorePushRegistrationIfGranted,
+  handleAuthIdentityTransition,
+  handlePermissionRevoked,
+  flushPendingPushCleanups,
   type PushNotificationPayloadData,
   type ParsedNotificationAction,
 } from '../lib/notifications';
@@ -106,6 +112,11 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
   const pendingActionRef = useRef<ParsedNotificationAction | null>(null);
   const lastActionRef = useRef<{ key: string; timestamp: number } | null>(null);
   const prevUidRef = useRef<string | undefined>(user?.uid);
+  const permissionGrantedRef = useRef<boolean>(false);
+  const authStateRef = useRef<{ authLoading: boolean; uid: string | null }>({
+    authLoading,
+    uid: user?.uid ?? null,
+  });
 
   // In-app foreground banner state and timer
   const [activeBanner, setActiveBanner] = useState<ForegroundBannerState | null>(null);
@@ -282,37 +293,54 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
     handleReceivedRef.current = handleNotificationReceived;
   }, [handleNotificationReceived]);
 
-  // Handle auth readiness and UID changes for pending actions
+  // Handle auth readiness, UID changes, and auth-synchronized push registration restoration
   useEffect(() => {
+    authStateRef.current = { authLoading, uid: user?.uid ?? null };
+
     // Detect account switch or signout
     if (!user && prevUidRef.current) {
-      // User signed out: wipe pending actions and reset debounce state
+      // User signed out: wipe pending actions, reset debounce state, and clear active registration ownership
       pendingActionRef.current = null;
       lastActionRef.current = null;
       prevUidRef.current = undefined;
+      handleAuthIdentityTransition(null);
     } else if (user && prevUidRef.current && user.uid !== prevUidRef.current) {
-      // User switched to another account: wipe pending actions to prevent data leakage
+      // User switched to another account: wipe pending actions and invalidate prior user's registration state
       pendingActionRef.current = null;
       lastActionRef.current = null;
       prevUidRef.current = user.uid;
+      handleAuthIdentityTransition(user.uid);
     } else if (user && !prevUidRef.current) {
       // Cold-start session initialization: record initial UID without discarding pending cold-start action
       prevUidRef.current = user.uid;
     }
 
-    // When auth is ready and user is authenticated, drain pending action
-    if (!authLoading && user && pendingActionRef.current) {
-      const pending = pendingActionRef.current;
-      pendingActionRef.current = null;
-      dispatchAction(pending);
+    // When auth is ready and user is authenticated, drain pending action, flush any pending cleanups for this UID,
+    // and restore granted push registration
+    if (!authLoading && user) {
+      if (pendingActionRef.current) {
+        const pending = pendingActionRef.current;
+        pendingActionRef.current = null;
+        dispatchAction(pending);
+      }
+
+      void flushPendingPushCleanups(user.uid).finally(() => {
+        if (permissionGrantedRef.current && isNativeAndroid() && isPushPluginAvailable()) {
+          void restorePushRegistrationIfGranted({
+            expectedUid: user.uid,
+            permissionAlreadyGranted: true,
+          });
+        }
+      });
     }
   }, [authLoading, user, dispatchAction]);
 
-  // Mount effect: check existing permission without prompting, attach if granted, or listen for grant
+  // Mount effect: check existing permission without prompting, attach if granted, reconcile on foreground resume
   useEffect(() => {
     let isRunActive = true;
+    let appStateHandle: PluginListenerHandle | null = null;
 
-    const attach = async () => {
+    const attachAndRestore = async () => {
       if (!isNativeAndroid() || isAttachedRef.current || isAttachingRef.current) {
         return;
       }
@@ -351,6 +379,15 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
         if (retained) {
           handleActionRef.current(retained);
         }
+
+        // Restore or refresh token after action/received listeners are cleanly attached
+        const { authLoading: isAuthBusy, uid } = authStateRef.current;
+        if (isRunActive && !isAuthBusy && uid) {
+          void restorePushRegistrationIfGranted({
+            expectedUid: uid,
+            permissionAlreadyGranted: true,
+          });
+        }
       } catch (err) {
         console.warn('[QueueFlow Coordinator] Failed to attach push listeners:', err);
       } finally {
@@ -358,23 +395,78 @@ export const PushNotificationCoordinator: React.FC<PushNotificationCoordinatorPr
       }
     };
 
-    // 1. Check existing permission without prompting
+    // 1. Check existing permission once without prompting; revoke stale installation if OS permission is absent
     checkPushPermissionStatus().then((status) => {
       if (!isRunActive) return;
+      permissionGrantedRef.current = status === 'granted';
       if (status === 'granted') {
-        attach();
+        void attachAndRestore();
+      } else if (status === 'denied' || status === 'prompt') {
+        void handlePermissionRevoked(status);
       }
     });
 
     // 2. Subscribe to user-initiated permission grant (from PushNotificationCard)
     const unsubscribe = onPushPermissionGranted(() => {
       if (!isRunActive) return;
-      attach();
+      permissionGrantedRef.current = true;
+      void attachAndRestore();
     });
+
+    // 3. Reconcile permission and token registration when resuming from background
+    try {
+      if (
+        isNativeAndroid() &&
+        Capacitor.isPluginAvailable('App') &&
+        typeof App?.addListener === 'function'
+      ) {
+        App.addListener('appStateChange', ({ isActive }) => {
+          if (!isRunActive || !isActive) return;
+          void checkPushPermissionStatus().then((status) => {
+            if (!isRunActive) return;
+            permissionGrantedRef.current = status === 'granted';
+            if (status === 'granted') {
+              void attachAndRestore();
+              const { authLoading: isAuthBusy, uid } = authStateRef.current;
+              if (!isAuthBusy && uid) {
+                void flushPendingPushCleanups(uid).finally(() => {
+                  if (!isRunActive) return;
+                  void restorePushRegistrationIfGranted({
+                    expectedUid: uid,
+                    permissionAlreadyGranted: true,
+                  });
+                });
+              }
+            } else if (status === 'denied' || status === 'prompt') {
+              void handlePermissionRevoked(status);
+            }
+          });
+        })
+          .then((handle) => {
+            if (!isRunActive) {
+              void handle.remove();
+            } else {
+              appStateHandle = handle;
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // App plugin listener unavailable in non-native/test contexts
+    }
 
     return () => {
       isRunActive = false;
+      permissionGrantedRef.current = false;
       unsubscribe();
+      if (appStateHandle) {
+        try {
+          void appStateHandle.remove();
+        } catch {
+          // ignore cleanup errors
+        }
+        appStateHandle = null;
+      }
       // Clean up explicit listener handles on component unmount
       for (const handle of listenerHandlesRef.current) {
         try {

@@ -695,4 +695,284 @@ describe("notificationsRouter (Phase 10 — Task 10.3: FCM Infrastructure)", () 
       });
     });
   });
+
+  describe("Phase 6.8.1 AUD-01 & AUD-02 Regressions", () => {
+    it("unregisterDevice deletes single installation by tokenHash without affecting user's other devices", async () => {
+      const userA: AuthenticatedUser = {
+        uid: USER_A_UID,
+        email: "alice@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      };
+      const callerA = createCaller(userA);
+
+      const androidHash = hashDeviceToken("android_fcm_token_device_1");
+      const webHash = hashDeviceToken("web_fcm_token_device_2");
+      db.seed(`device_installations/${androidHash}`, {
+        token: "android_fcm_token_device_1",
+        tokenHash: androidHash,
+        userId: USER_A_UID,
+        platform: "android",
+      });
+      db.seed(`device_installations/${webHash}`, {
+        token: "web_fcm_token_device_2",
+        tokenHash: webHash,
+        userId: USER_A_UID,
+        platform: "web",
+      });
+
+      const res = await callerA.notifications.unregisterDevice({
+        tokenHash: androidHash,
+        expectedUid: USER_A_UID,
+      });
+      expect(res).toEqual({ success: true });
+      expect(db.getData(`device_installations/${androidHash}`)).toBeUndefined();
+      // Second device installation remains intact
+      expect(db.getData(`device_installations/${webHash}`)?.userId).toBe(USER_A_UID);
+    });
+
+    it("unregisterDevice rejects tokenHash owned by another user with FORBIDDEN", async () => {
+      const attackerCaller = createCaller({
+        uid: USER_B_UID,
+        email: "bob@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+      const victimHash = hashDeviceToken("victim_android_token_999");
+      db.seed(`device_installations/${victimHash}`, {
+        token: "victim_android_token_999",
+        tokenHash: victimHash,
+        userId: USER_A_UID,
+        platform: "android",
+      });
+
+      await expect(
+        attackerCaller.notifications.unregisterDevice({ tokenHash: victimHash })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(db.getData(`device_installations/${victimHash}`)).toBeDefined();
+    });
+
+    it("registerDevice atomically prunes previousTokenHash on rotation for same user", async () => {
+      const callerA = createCaller({
+        uid: USER_A_UID,
+        email: "alice@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+      const oldHash = hashDeviceToken("old_rotated_fcm_token");
+      db.seed(`device_installations/${oldHash}`, {
+        token: "old_rotated_fcm_token",
+        tokenHash: oldHash,
+        userId: USER_A_UID,
+        platform: "android",
+      });
+
+      const newRes = await callerA.notifications.registerDevice({
+        token: "new_rotated_fcm_token",
+        platform: "android",
+        previousTokenHash: oldHash,
+      });
+      expect(newRes.success).toBe(true);
+      expect(db.getData(`device_installations/${oldHash}`)).toBeUndefined();
+      expect(db.getData(`device_installations/${newRes.tokenHash}`)?.userId).toBe(USER_A_UID);
+    });
+
+    it("updatePreferences without token synchronizes user doc and all installations belonging to caller only", async () => {
+      const callerA = createCaller({
+        uid: USER_A_UID,
+        email: "alice@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+
+      const dev1Hash = hashDeviceToken("user_a_android_token");
+      const dev2Hash = hashDeviceToken("user_a_web_token");
+      const otherHash = hashDeviceToken("user_b_android_token");
+
+      db.seed(`device_installations/${dev1Hash}`, {
+        token: "user_a_android_token",
+        tokenHash: dev1Hash,
+        userId: USER_A_UID,
+        platform: "android",
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+      db.seed(`device_installations/${dev2Hash}`, {
+        token: "user_a_web_token",
+        tokenHash: dev2Hash,
+        userId: USER_A_UID,
+        platform: "web",
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+      db.seed(`device_installations/${otherHash}`, {
+        token: "user_b_android_token",
+        tokenHash: otherHash,
+        userId: USER_B_UID,
+        platform: "android",
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+
+      await callerA.notifications.updatePreferences({
+        categories: { queueProximity: false, announcements: true, appointmentReminders: false },
+      });
+
+      expect(db.getData(`users/${USER_A_UID}/preferences/notifications`)?.categories).toEqual({
+        queueProximity: false,
+        announcements: true,
+        appointmentReminders: false,
+      });
+      expect(db.getData(`device_installations/${dev1Hash}`)?.categories).toEqual({
+        queueProximity: false,
+        announcements: true,
+        appointmentReminders: false,
+      });
+      expect(db.getData(`device_installations/${dev2Hash}`)?.categories).toEqual({
+        queueProximity: false,
+        announcements: true,
+        appointmentReminders: false,
+      });
+      // Other user's installation untouched
+      expect(db.getData(`device_installations/${otherHash}`)?.categories).toEqual({
+        queueProximity: true,
+        announcements: true,
+        appointmentReminders: true,
+      });
+    });
+
+    it("getPreferences prioritizes authoritative user preferences over stale device categories", async () => {
+      const callerA = createCaller({
+        uid: USER_A_UID,
+        email: "alice@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+      const token = "stale_device_token_123";
+      const tokenHash = hashDeviceToken(token);
+      db.seed(`device_installations/${tokenHash}`, {
+        token,
+        tokenHash,
+        userId: USER_A_UID,
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+      db.seed(`users/${USER_A_UID}/preferences/notifications`, {
+        categories: { queueProximity: false, announcements: false, appointmentReminders: true },
+      });
+
+      const res = await callerA.notifications.getPreferences({ token });
+      expect(res.categories).toEqual({
+        queueProximity: false,
+        announcements: false,
+        appointmentReminders: true,
+      });
+    });
+
+    it("concurrent updatePreferences calls converge cleanly on authoritative categories", async () => {
+      const callerA = createCaller({
+        uid: USER_A_UID,
+        email: "alice@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+      const devHash = hashDeviceToken("conc_dev_token");
+      db.seed(`device_installations/${devHash}`, {
+        token: "conc_dev_token",
+        tokenHash: devHash,
+        userId: USER_A_UID,
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+
+      await Promise.all([
+        callerA.notifications.updatePreferences({
+          categories: { queueProximity: false, announcements: true, appointmentReminders: true },
+        }),
+        callerA.notifications.updatePreferences({
+          categories: { queueProximity: false, announcements: false, appointmentReminders: true },
+        }),
+      ]);
+
+      const pref = await callerA.notifications.getPreferences();
+      expect(pref.categories.queueProximity).toBe(false);
+      expect(db.getData(`device_installations/${devHash}`)?.categories).toEqual(pref.categories);
+    });
+  });
+
+  describe("Phase 6.8.1.2 AUD-18 — Ownership Isolation on Cleanup", () => {
+    it("Account B cannot unregister Account A's installation even when spoofing expectedUid", async () => {
+      const callerB = createCaller({
+        uid: USER_B_UID,
+        email: "bob@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+      const tokenHashA = hashDeviceToken("account_a_private_fcm_token");
+      db.seed(`device_installations/${tokenHashA}`, {
+        token: "account_a_private_fcm_token",
+        tokenHash: tokenHashA,
+        userId: USER_A_UID,
+        platform: "android",
+      });
+
+      await expect(
+        callerB.notifications.unregisterDevice({
+          tokenHash: tokenHashA,
+          expectedUid: USER_A_UID,
+        })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "Authenticated identity does not match expected identity assertion.",
+      });
+
+      await expect(
+        callerB.notifications.unregisterDevice({
+          tokenHash: tokenHashA,
+          expectedUid: USER_B_UID,
+        })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "Not authorized to unregister device installation belonging to another user.",
+      });
+
+      expect(db.getData(`device_installations/${tokenHashA}`)?.userId).toBe(USER_A_UID);
+    });
+
+    it("unregistering one installation by hash preserves other installations across accounts and devices", async () => {
+      const callerA = createCaller({
+        uid: USER_A_UID,
+        email: "alice@example.com",
+        emailVerified: true,
+        isAnonymous: false,
+      });
+
+      const aPhoneHash = hashDeviceToken("alice_phone_token");
+      const aTabletHash = hashDeviceToken("alice_tablet_token");
+      const bPhoneHash = hashDeviceToken("bob_phone_token");
+
+      db.seed(`device_installations/${aPhoneHash}`, {
+        token: "alice_phone_token",
+        tokenHash: aPhoneHash,
+        userId: USER_A_UID,
+        platform: "android",
+      });
+      db.seed(`device_installations/${aTabletHash}`, {
+        token: "alice_tablet_token",
+        tokenHash: aTabletHash,
+        userId: USER_A_UID,
+        platform: "web",
+      });
+      db.seed(`device_installations/${bPhoneHash}`, {
+        token: "bob_phone_token",
+        tokenHash: bPhoneHash,
+        userId: USER_B_UID,
+        platform: "android",
+      });
+
+      await callerA.notifications.unregisterDevice({
+        tokenHash: aPhoneHash,
+        expectedUid: USER_A_UID,
+      });
+
+      expect(db.getData(`device_installations/${aPhoneHash}`)).toBeUndefined();
+      expect(db.getData(`device_installations/${aTabletHash}`)?.userId).toBe(USER_A_UID);
+      expect(db.getData(`device_installations/${bPhoneHash}`)?.userId).toBe(USER_B_UID);
+    });
+  });
 });

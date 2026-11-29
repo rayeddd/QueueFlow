@@ -22,6 +22,8 @@ export function hashDeviceToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+export const tokenHashSchema = z.string().regex(/^[0-9a-f]{64}$/, "Valid token hash required");
+
 export const notificationsRouter = router({
   /**
    * Registers or updates a device installation token.
@@ -32,11 +34,12 @@ export const notificationsRouter = router({
   registerDevice: protectedProcedure
     .input(
       z.object({
-        token: z.string().min(10, "Valid device token required"),
+        token: z.string().min(10, "Valid device token required").max(4096),
         platform: z.enum(["web", "android"]).default("web"),
         categories: notificationCategoriesSchema.optional(),
         expectedUid: z.string().optional(),
-        previousToken: z.string().min(10).optional(),
+        previousToken: z.string().min(10).max(4096).optional(),
+        previousTokenHash: tokenHashSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -52,9 +55,14 @@ export const notificationsRouter = router({
       const tokenHash = hashDeviceToken(input.token);
       const installationRef = adminFirestore.collection("device_installations").doc(tokenHash);
 
-      const hasPrevToken = Boolean(input.previousToken && input.previousToken !== input.token);
-      const prevRef = hasPrevToken
-        ? adminFirestore.collection("device_installations").doc(hashDeviceToken(input.previousToken!))
+      const prevHashCandidate =
+        input.previousToken && input.previousToken !== input.token
+          ? hashDeviceToken(input.previousToken)
+          : input.previousTokenHash && input.previousTokenHash !== tokenHash
+          ? input.previousTokenHash
+          : null;
+      const prevRef = prevHashCandidate
+        ? adminFirestore.collection("device_installations").doc(prevHashCandidate)
         : null;
 
       // 2. Inherit existing user preferences if categories not provided, but NEVER mutate user preferences doc
@@ -127,15 +135,21 @@ export const notificationsRouter = router({
     }),
 
   /**
-   * Unregisters a device token for the calling user (e.g. when disabling push or logging out).
-   * Only deletes the installation if it currently belongs to ctx.user.uid.
+   * Unregisters a device token (or opaque SHA-256 tokenHash) for the calling user
+   * (e.g. when disabling push or logging out, even if the raw token is not yet in memory).
+   * Only deletes the targeted installation if it currently belongs to ctx.user.uid.
    */
   unregisterDevice: protectedProcedure
     .input(
-      z.object({
-        token: z.string().min(10, "Valid device token required"),
-        expectedUid: z.string().optional(),
-      })
+      z
+        .object({
+          token: z.string().min(10, "Valid device token required").max(4096).optional(),
+          tokenHash: tokenHashSchema.optional(),
+          expectedUid: z.string().optional(),
+        })
+        .refine((data) => Boolean(data.token || data.tokenHash), {
+          message: "Valid device token or token hash required",
+        })
     )
     .mutation(async ({ ctx, input }) => {
       // 1. Expected identity assertion check
@@ -147,7 +161,7 @@ export const notificationsRouter = router({
       }
 
       const { adminFirestore } = getFirebaseAdmin();
-      const tokenHash = hashDeviceToken(input.token);
+      const tokenHash = input.token ? hashDeviceToken(input.token) : input.tokenHash!;
       const installationRef = adminFirestore.collection("device_installations").doc(tokenHash);
 
       const snap = await installationRef.get();
@@ -165,50 +179,75 @@ export const notificationsRouter = router({
     }),
 
   /**
-   * Updates notification category preferences across the user's active device installations.
+   * Updates authoritative notification category preferences for the calling user
+   * and synchronizes all of their active device installations atomically/in batches.
    */
   updatePreferences: protectedProcedure
     .input(
       z.object({
-        token: z.string().min(10).optional(),
+        token: z.string().min(10).max(4096).optional(),
         categories: notificationCategoriesSchema,
       })
     )
     .mutation(async ({ ctx, input }) => {
       const { adminFirestore } = getFirebaseAdmin();
 
-      // If specific token is provided, update its installation doc
+      // If specific token is provided, verify caller owns it before updating
       if (input.token) {
         const tokenHash = hashDeviceToken(input.token);
         const installationRef = adminFirestore.collection("device_installations").doc(tokenHash);
         const snap = await installationRef.get();
-        if (snap.exists) {
-          if (snap.data()?.userId !== ctx.user.uid) {
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: "Not authorized to update preferences for this device.",
-            });
-          }
-          await installationRef.update({
-            categories: input.categories,
-            updatedAt: FieldValue.serverTimestamp(),
+        if (snap.exists && snap.data()?.userId !== ctx.user.uid) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Not authorized to update preferences for this device.",
           });
         }
       }
 
-      // Update user preferences doc
       const userPrefRef = adminFirestore
         .collection("users")
         .doc(ctx.user.uid)
         .collection("preferences")
         .doc("notifications");
-      await userPrefRef.set(
+
+      const userDevicesSnap = await adminFirestore
+        .collection("device_installations")
+        .where("userId", "==", ctx.user.uid)
+        .get();
+
+      // Write authoritative user preferences and sync all user device installations
+      const MAX_BATCH_OPS = 450;
+      const firstBatch = adminFirestore.batch();
+      firstBatch.set(
+        userPrefRef,
         {
           categories: input.categories,
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }
       );
+
+      const firstChunk = userDevicesSnap.docs.slice(0, MAX_BATCH_OPS - 1);
+      for (const devDoc of firstChunk) {
+        firstBatch.update(devDoc.ref, {
+          categories: input.categories,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      await firstBatch.commit();
+
+      for (let i = MAX_BATCH_OPS - 1; i < userDevicesSnap.docs.length; i += MAX_BATCH_OPS) {
+        const chunk = userDevicesSnap.docs.slice(i, i + MAX_BATCH_OPS);
+        const batch = adminFirestore.batch();
+        for (const devDoc of chunk) {
+          batch.update(devDoc.ref, {
+            categories: input.categories,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
 
       return { success: true, categories: input.categories };
     }),
@@ -220,14 +259,15 @@ export const notificationsRouter = router({
     .input(
       z
         .object({
-          token: z.string().min(10).optional(),
+          token: z.string().min(10).max(4096).optional(),
         })
         .optional()
     )
     .query(async ({ ctx, input }): Promise<{ categories: NotificationCategories }> => {
       const { adminFirestore } = getFirebaseAdmin();
 
-      // If token provided, check device installation first
+      // If token provided, enforce ownership before checking preferences
+      let deviceCategories: NotificationCategories | null = null;
       if (input?.token) {
         const tokenHash = hashDeviceToken(input.token);
         const snap = await adminFirestore.collection("device_installations").doc(tokenHash).get();
@@ -240,12 +280,10 @@ export const notificationsRouter = router({
             });
           }
           if (data?.categories) {
-            return {
-              categories: {
-                queueProximity: data.categories.queueProximity !== false,
-                announcements: data.categories.announcements !== false,
-                appointmentReminders: data.categories.appointmentReminders !== false,
-              },
+            deviceCategories = {
+              queueProximity: data.categories.queueProximity !== false,
+              announcements: data.categories.announcements !== false,
+              appointmentReminders: data.categories.appointmentReminders !== false,
             };
           }
         }
@@ -269,6 +307,10 @@ export const notificationsRouter = router({
             },
           };
         }
+      }
+
+      if (deviceCategories) {
+        return { categories: deviceCategories };
       }
 
       return {

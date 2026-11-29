@@ -18,7 +18,10 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import { getMobileFirebaseClient } from '../lib/firebase';
-import { unregisterPushNotifications } from '../lib/notifications';
+import {
+  unregisterPushNotifications,
+  restorePushRegistrationIfGranted,
+} from '../lib/notifications';
 import { createAuthBridge, registerAuthBridge, cleanupAuthBridge } from './authBridge';
 
 export interface RegisterResult {
@@ -185,11 +188,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!trimmedEmail) throw new Error('Please enter your email.');
     if (!password) throw new Error('Please enter your password.');
 
+    const prevUid = auth.currentUser?.uid ?? null;
+    if (prevUid) {
+      try {
+        const cleanupRes = await unregisterPushNotifications({
+          expectedUid: prevUid,
+          preserveOptIn: true,
+        });
+        if (!cleanupRes.success) {
+          console.warn('[QueueFlow Mobile] Failed to clean up push notifications before account switch:', cleanupRes.error);
+        }
+      } catch (pushErr) {
+        console.warn('[QueueFlow Mobile] Failed to clean up push notifications before account switch:', pushErr);
+      }
+    }
+
     try {
       const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
       setUser(cred.user);
       return cred.user;
     } catch (err) {
+      if (prevUid && auth.currentUser?.uid === prevUid) {
+        void restorePushRegistrationIfGranted({ expectedUid: prevUid });
+      }
       const msg = formatAuthError(err);
       setError(msg);
       throw new Error(msg);
@@ -240,11 +261,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { user: linkedUser, linked: true, displayNameWarning };
       }
 
-      // Fresh registration if no active anonymous session
+      // Fresh registration if no active anonymous session; clean up any prior non-anonymous UID first
+      const prevNonAnonUid = currentUser && !currentUser.isAnonymous ? currentUser.uid : null;
+      if (prevNonAnonUid) {
+        try {
+          const cleanupRes = await unregisterPushNotifications({
+            expectedUid: prevNonAnonUid,
+            preserveOptIn: true,
+          });
+          if (!cleanupRes.success) {
+            console.warn(
+              '[QueueFlow Mobile] Failed to clean up push notifications before registration:',
+              cleanupRes.error
+            );
+          }
+        } catch (pushErr) {
+          console.warn('[QueueFlow Mobile] Failed to clean up push notifications before registration:', pushErr);
+        }
+      }
+
       let cred;
       try {
         cred = await createUserWithEmailAndPassword(auth, trimmedEmail, password);
       } catch (err) {
+        if (prevNonAnonUid && auth.currentUser?.uid === prevNonAnonUid) {
+          void restorePushRegistrationIfGranted({ expectedUid: prevNonAnonUid });
+        }
         const msg = formatAuthError(err);
         setError(msg);
         throw new Error(msg);

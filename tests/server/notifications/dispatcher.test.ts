@@ -368,4 +368,88 @@ describe("Phase 10 — Task 10.3: FCM Dispatcher & Queue Proximity Push", () => 
       expect(callArgs.data.type).toBe("ANNOUNCEMENT");
     });
   });
+
+  describe("AUD-02: Authoritative User Preferences Enforcement Across Multiple Installations", () => {
+    it("delivers by default across multiple devices when user has no saved preferences doc", async () => {
+      const uid = "user_no_prefs_doc";
+      const tAndroid = "token_android_default_1";
+      const tWeb = "token_web_default_2";
+      db.seed(`device_installations/${hashDeviceToken(tAndroid)}`, {
+        token: tAndroid,
+        tokenHash: hashDeviceToken(tAndroid),
+        userId: uid,
+        platform: "android",
+      });
+      db.seed(`device_installations/${hashDeviceToken(tWeb)}`, {
+        token: tWeb,
+        tokenHash: hashDeviceToken(tWeb),
+        userId: uid,
+        platform: "web",
+      });
+
+      const res = await sendPushNotificationToUsers(
+        [uid],
+        { title: "Default Push", body: "Active" },
+        "queueProximity"
+      );
+
+      expect(res.sentCount).toBe(1);
+      const sentTokens = mockSendEachForMulticast.mock.calls[0][0].tokens as string[];
+      expect(sentTokens.sort()).toEqual([tAndroid, tWeb].sort());
+    });
+
+    it("authoritative user preferences override stale installation categories on disable and re-enable across all devices", async () => {
+      const uid = "user_multi_dev";
+      const t1 = "token_android_stale_1";
+      const t2 = "token_web_stale_2";
+
+      // Seed installations with stale TRUE flags
+      db.seed(`device_installations/${hashDeviceToken(t1)}`, {
+        token: t1,
+        tokenHash: hashDeviceToken(t1),
+        userId: uid,
+        platform: "android",
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+      db.seed(`device_installations/${hashDeviceToken(t2)}`, {
+        token: t2,
+        tokenHash: hashDeviceToken(t2),
+        userId: uid,
+        platform: "web",
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+
+      // Authoritative user preferences disable each category independently
+      for (const category of ["queueProximity", "announcements", "appointmentReminders"] as const) {
+        mockSendEachForMulticast.mockClear();
+        db.seed(`users/${uid}/preferences/notifications`, {
+          categories: {
+            queueProximity: category !== "queueProximity",
+            announcements: category !== "announcements",
+            appointmentReminders: category !== "appointmentReminders",
+          },
+        });
+
+        await sendPushNotificationToUsers([uid], { title: "Blocked", body: "Muted" }, category);
+        expect(mockSendEachForMulticast).not.toHaveBeenCalled();
+      }
+
+      // Now seed stale FALSE on installations, re-enable in authoritative user prefs -> delivery must restore!
+      db.seed(`device_installations/${hashDeviceToken(t1)}`, {
+        token: t1,
+        tokenHash: hashDeviceToken(t1),
+        userId: uid,
+        platform: "android",
+        categories: { queueProximity: false, announcements: false, appointmentReminders: false },
+      });
+      db.seed(`users/${uid}/preferences/notifications`, {
+        categories: { queueProximity: true, announcements: true, appointmentReminders: true },
+      });
+
+      await sendPushNotificationToUsers([uid], { title: "Restored", body: "Unmuted" }, "announcements");
+      expect(mockSendEachForMulticast).toHaveBeenCalledTimes(1);
+      const sentTokens = mockSendEachForMulticast.mock.calls[0][0].tokens as string[];
+      expect(sentTokens.sort()).toEqual([t1, t2].sort());
+    });
+  });
 });

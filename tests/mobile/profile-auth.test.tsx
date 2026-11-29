@@ -38,6 +38,7 @@ vi.mock('../../mobile/src/lib/notifications', () => ({
   setupAndroidNotificationChannel: vi.fn().mockResolvedValue(true),
   requestAndRegisterPushNotifications: vi.fn(),
   unregisterPushNotifications: vi.fn().mockResolvedValue({ success: true }),
+  restorePushRegistrationIfGranted: vi.fn().mockResolvedValue(null),
   cancelPushRegistration: vi.fn(),
   initPushIfGranted: vi.fn().mockResolvedValue(true),
   subscribeToPushState: vi.fn(() => () => {}),
@@ -1151,6 +1152,141 @@ describe('Task 10.4.5 Stage 6.3.6: Profile & Authentication Polish', () => {
 
       // Lifecycle order check: unregister push first, then signOut, then re-provision guest
       expect(notificationsLib.unregisterPushNotifications).toHaveBeenCalledTimes(1);
+      expect(mockSignOut).toHaveBeenCalledTimes(1);
+      expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
+    });
+
+    it('signInWithEmail attempts push cleanup under previous identity before signing in and skips auto-restore unless failure occurs', async () => {
+      const priorMember = { uid: 'prior_user_a', isAnonymous: false };
+      const nextMember = { uid: 'next_user_b', email: 'b@example.com', isAnonymous: false };
+      mockFirebaseCurrentUser = priorMember;
+
+      const callOrder: string[] = [];
+      vi.mocked(notificationsLib.unregisterPushNotifications).mockImplementationOnce(async (opts) => {
+        callOrder.push(`unregister:${opts?.expectedUid}:${String(opts?.preserveOptIn)}`);
+        return { success: true };
+      });
+      mockSignInWithEmailAndPassword.mockImplementationOnce(async () => {
+        callOrder.push('signInWithEmailAndPassword');
+        mockFirebaseCurrentUser = nextMember;
+        return { user: nextMember as unknown as FirebaseUser };
+      });
+
+      let contextVal: AuthContextModule.AuthContextValue | null = null;
+      function TestConsumer() {
+        contextVal = AuthContextModule.useAuth();
+        return null;
+      }
+
+      renderToStaticMarkup(
+        <AuthContextModule.AuthProvider>
+          <TestConsumer />
+        </AuthContextModule.AuthProvider>
+      );
+
+      const ctx = contextVal as unknown as AuthContextModule.AuthContextValue;
+      await ctx.signInWithEmail('b@example.com', 'password123');
+
+      expect(callOrder).toEqual([
+        'unregister:prior_user_a:true',
+        'signInWithEmailAndPassword',
+      ]);
+      expect(notificationsLib.restorePushRegistrationIfGranted).not.toHaveBeenCalled();
+    });
+
+    it('signInWithEmail restores push for previous user if Firebase sign-in fails after pre-switch cleanup', async () => {
+      const priorMember = { uid: 'prior_user_a', isAnonymous: false };
+      mockFirebaseCurrentUser = priorMember;
+      vi.mocked(notificationsLib.unregisterPushNotifications).mockResolvedValueOnce({ success: true });
+      mockSignInWithEmailAndPassword.mockRejectedValueOnce({ code: 'auth/wrong-password' });
+
+      let contextVal: AuthContextModule.AuthContextValue | null = null;
+      function TestConsumer() {
+        contextVal = AuthContextModule.useAuth();
+        return null;
+      }
+
+      renderToStaticMarkup(
+        <AuthContextModule.AuthProvider>
+          <TestConsumer />
+        </AuthContextModule.AuthProvider>
+      );
+
+      const ctx = contextVal as unknown as AuthContextModule.AuthContextValue;
+      await expect(ctx.signInWithEmail('b@example.com', 'wrong')).rejects.toThrow(
+        'Invalid email or password.'
+      );
+      expect(notificationsLib.restorePushRegistrationIfGranted).toHaveBeenCalledWith({
+        expectedUid: 'prior_user_a',
+      });
+    });
+
+    it('registerWithEmail cleans up previous non-anonymous UID before creating new user, while preserving anonymous linking without unregister', async () => {
+      // 1. Non-anonymous user creating another account -> cleans up prior non-anon UID first
+      mockFirebaseCurrentUser = { uid: 'existing_host_a', isAnonymous: false };
+      const callOrder: string[] = [];
+      vi.mocked(notificationsLib.unregisterPushNotifications).mockImplementationOnce(async (opts) => {
+        callOrder.push(`unregister:${opts?.expectedUid}`);
+        return { success: true };
+      });
+      mockCreateUserWithEmailAndPassword.mockImplementationOnce(async () => {
+        callOrder.push('createUser');
+        return { user: { uid: 'brand_new_b', isAnonymous: false } as unknown as FirebaseUser };
+      });
+
+      let contextVal: AuthContextModule.AuthContextValue | null = null;
+      function TestConsumer() {
+        contextVal = AuthContextModule.useAuth();
+        return null;
+      }
+      renderToStaticMarkup(
+        <AuthContextModule.AuthProvider>
+          <TestConsumer />
+        </AuthContextModule.AuthProvider>
+      );
+
+      const ctx = contextVal as unknown as AuthContextModule.AuthContextValue;
+      await ctx.registerWithEmail('newb@example.com', 'secret123');
+      expect(callOrder).toEqual(['unregister:existing_host_a', 'createUser']);
+
+      // 2. Anonymous user linking credentials keeps same UID -> MUST NOT unregister
+      vi.mocked(notificationsLib.unregisterPushNotifications).mockClear();
+      mockFirebaseCurrentUser = { uid: 'anon_keep_uid', isAnonymous: true };
+      mockLinkWithCredential.mockResolvedValueOnce({
+        user: { uid: 'anon_keep_uid', isAnonymous: false } as unknown as FirebaseUser,
+      });
+      await ctx.registerWithEmail('linked@example.com', 'secret123');
+      expect(notificationsLib.unregisterPushNotifications).not.toHaveBeenCalled();
+    });
+
+    it('signOutUser still signs out safely even when push unregistration fails offline', async () => {
+      mockFirebaseCurrentUser = { uid: 'offline_member_uid', isAnonymous: false };
+      vi.mocked(notificationsLib.unregisterPushNotifications).mockResolvedValueOnce({
+        success: false,
+        error: 'Network unavailable',
+      });
+      mockSignOut.mockResolvedValueOnce(undefined);
+      mockSignInAnonymously.mockResolvedValueOnce({
+        user: { uid: 'anon_after_offline_signout', isAnonymous: true } as unknown as FirebaseUser,
+      });
+
+      let contextVal: AuthContextModule.AuthContextValue | null = null;
+      function TestConsumer() {
+        contextVal = AuthContextModule.useAuth();
+        return null;
+      }
+      renderToStaticMarkup(
+        <AuthContextModule.AuthProvider>
+          <TestConsumer />
+        </AuthContextModule.AuthProvider>
+      );
+
+      const ctx = contextVal as unknown as AuthContextModule.AuthContextValue;
+      await ctx.signOutUser();
+
+      expect(notificationsLib.unregisterPushNotifications).toHaveBeenCalledWith({
+        expectedUid: 'offline_member_uid',
+      });
       expect(mockSignOut).toHaveBeenCalledTimes(1);
       expect(mockSignInAnonymously).toHaveBeenCalledTimes(1);
     });

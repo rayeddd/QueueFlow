@@ -17,6 +17,12 @@ import {
   subscribeToPushState,
   getPushRuntimeSnapshot,
   sanitizePushErrorMessage,
+  restorePushRegistrationIfGranted,
+  handleAuthIdentityTransition,
+  handlePermissionRevoked,
+  flushPendingPushCleanups,
+  getPendingPushCleanups,
+  getPersistedPushMeta,
   QUEUEFLOW_NOTIFICATION_CHANNEL_ID,
 } from '../../mobile/src/lib/notifications';
 import { Capacitor } from '@capacitor/core';
@@ -738,5 +744,549 @@ describe('Mobile Push Notifications Module', () => {
       ).toBe('Fallback error');
       expect(sanitizePushErrorMessage(new Error('SERVICE_NOT_AVAILABLE'))).toBe('SERVICE_NOT_AVAILABLE');
     });
+  });
+
+  describe('Phase 6.8.1 AUD-01 — Reload Recovery, Token Refresh & Post-Reload Sign-Out', () => {
+    function createStorageMock() {
+      const store = new Map<string, string>();
+      return {
+        getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear(),
+      };
+    }
+
+    function withMockStorage(fn: () => Promise<void>) {
+      return async () => {
+        const g = globalThis as unknown as { window?: { localStorage?: unknown } };
+        const prevWindow = g.window;
+        const storage = createStorageMock();
+        g.window = { ...(prevWindow || {}), localStorage: storage };
+        try {
+          await fn();
+        } finally {
+          g.window = prevWindow;
+        }
+      };
+    }
+
+    it(
+      'restores registration after simulated WebView reload without showing Active before backend confirms',
+      withMockStorage(async () => {
+        const hash1 = 'a'.repeat(64);
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+        vi.mocked(PushNotifications.register).mockResolvedValue();
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: hash1,
+        });
+
+        // 1. Initial opt-in registration
+        const firstReg = requestAndRegisterPushNotifications({ timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+        (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+          'registration',
+          { value: 'fcm_token_before_reload_123' }
+        );
+        expect((await firstReg).isRegistered).toBe(true);
+        expect(getPersistedPushMeta()).toEqual({
+          optedIn: true,
+          uid: 'test_attendee_uid_123',
+          tokenHash: hash1,
+        });
+
+        // 2. Simulate WebView reload: wipe in-memory JS variables ONLY (keep localStorage)
+        resetPushRegistrationState({ clearPersisted: false });
+        (PushNotifications as unknown as { __clearListeners: () => void }).__clearListeners();
+
+        // Persisted metadata does NOT falsely mark UI Active before backend confirms
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+        expect(getRegisteredTokenHash()).toBeNull();
+
+        // 3. Startup restoration re-acquires FCM token without requesting permissions
+        const hash2 = 'b'.repeat(64);
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: hash2,
+        });
+        const restorePromise = restorePushRegistrationIfGranted({ timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(2));
+        expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+
+        // Token rotated since previous session -> previousTokenHash is forwarded safely
+        (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+          'registration',
+          { value: 'fcm_token_rotated_after_reload_456' }
+        );
+        const restored = await restorePromise;
+        expect(restored?.isRegistered).toBe(true);
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenLastCalledWith({
+          token: 'fcm_token_rotated_after_reload_456',
+          platform: 'android',
+          categories: undefined,
+          expectedUid: 'test_attendee_uid_123',
+          previousToken: undefined,
+          previousTokenHash: hash1,
+        });
+      })
+    );
+
+    it(
+      'unregisters device via persisted tokenHash on sign-out after reload and suppresses auto-restore afterward',
+      withMockStorage(async () => {
+        const persistedHash = 'c'.repeat(64);
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+        vi.mocked(PushNotifications.register).mockResolvedValue();
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: persistedHash,
+        });
+
+        const reg = requestAndRegisterPushNotifications({ timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+        (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+          'registration',
+          { value: 'fcm_token_reload_signout_123' }
+        );
+        await reg;
+
+        // Simulate reload (no raw FCM token in JS memory)
+        resetPushRegistrationState({ clearPersisted: false });
+        expect(getRegisteredDeviceToken()).toBeNull();
+
+        // Sign out BEFORE native registration finishes
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({ success: true });
+        vi.mocked(PushNotifications.unregister).mockResolvedValueOnce();
+        const unreg = await unregisterPushNotifications({ expectedUid: 'test_attendee_uid_123' });
+
+        expect(unreg.success).toBe(true);
+        expect(trpc.notifications.unregisterDevice.mutate).toHaveBeenCalledWith({
+          tokenHash: persistedHash,
+          expectedUid: 'test_attendee_uid_123',
+        });
+        expect(getPersistedPushMeta()?.optedIn).toBe(false);
+
+        // Next startup does NOT auto-register after explicit disable/sign-out
+        vi.mocked(PushNotifications.register).mockClear();
+        const postSignoutRestore = await restorePushRegistrationIfGranted();
+        expect(postSignoutRestore).toBeNull();
+        expect(PushNotifications.register).not.toHaveBeenCalled();
+      })
+    );
+
+    it(
+      'handles failed backend restoration cleanly without claiming Active and allows retry',
+      withMockStorage(async () => {
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+        vi.mocked(PushNotifications.register).mockResolvedValue();
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockRejectedValueOnce(
+          new Error('Backend unavailable')
+        );
+
+        const failPromise = restorePushRegistrationIfGranted({ timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+        (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+          'registration',
+          { value: 'fcm_token_retry_123' }
+        );
+
+        const failRes = await failPromise;
+        expect(failRes?.isRegistered).toBe(false);
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+
+        // Retry succeeds
+        const retryHash = 'd'.repeat(64);
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: retryHash,
+        });
+        const retryPromise = restorePushRegistrationIfGranted({ timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(2));
+        (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+          'registration',
+          { value: 'fcm_token_retry_123' }
+        );
+
+        const retryRes = await retryPromise;
+        expect(retryRes?.isRegistered).toBe(true);
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+      })
+    );
+
+    it('handleAuthIdentityTransition immediately invalidates active registration for previous UID', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+      vi.mocked(PushNotifications.register).mockResolvedValue();
+      vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+        success: true,
+        tokenHash: 'e'.repeat(64),
+      });
+
+      const regPromise = requestAndRegisterPushNotifications({ timeoutMs: 500 });
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+      (PushNotifications as unknown as { __triggerListener: (e: string, p: unknown) => void }).__triggerListener(
+        'registration',
+        { value: 'fcm_token_uid_switch' }
+      );
+      await regPromise;
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+      // Account switches from test_attendee_uid_123 to usr_new_account
+      mockCurrentUid = 'usr_new_account';
+      handleAuthIdentityTransition('usr_new_account');
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+      expect(getRegisteredTokenHash()).toBeNull();
+    });
+  });
+
+  describe('Phase 6.8.1.2 AUD-16 / AUD-17 / AUD-18 / AUD-19 Regressions', () => {
+    function createStorageMock() {
+      const store = new Map<string, string>();
+      return {
+        getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear(),
+      };
+    }
+
+    function withMockStorage(fn: () => Promise<void>) {
+      return async () => {
+        const g = globalThis as unknown as { window?: { localStorage?: unknown } };
+        const prevWindow = g.window;
+        const storage = createStorageMock();
+        g.window = { ...(prevWindow || {}), localStorage: storage };
+        try {
+          await fn();
+        } finally {
+          g.window = prevWindow;
+        }
+      };
+    }
+
+    function createDeferred<T>() {
+      let resolve!: (value: T | PromiseLike<T>) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    function triggerRegistrationEvent(payload: unknown) {
+      (
+        PushNotifications as unknown as {
+          __triggerListener: (e: string, p: unknown) => void;
+        }
+      ).__triggerListener('registration', payload);
+    }
+
+    it('AUD-16: unsolicited token refresh after account switch registers for current UID B, never captured UID A', async () => {
+      mockCurrentUid = 'usr_A';
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+      vi.mocked(PushNotifications.register).mockResolvedValue();
+      vi.mocked(trpc.notifications.registerDevice.mutate)
+        .mockResolvedValueOnce({ success: true, tokenHash: 'a'.repeat(64) })
+        .mockResolvedValueOnce({ success: true, tokenHash: 'b'.repeat(64) });
+
+      // Listener first attached while usr_A is active
+      const regA = restorePushRegistrationIfGranted({ expectedUid: 'usr_A', timeoutMs: 500 });
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+      triggerRegistrationEvent({ value: 'fcm_token_a_1' });
+      expect((await regA)?.isRegistered).toBe(true);
+
+      // Direct switch to usr_B while listener remains idempotently attached
+      mockCurrentUid = 'usr_B';
+      handleAuthIdentityTransition('usr_B');
+
+      // Spontaneous native FCM token refresh (no pending explicit registration)
+      triggerRegistrationEvent({ value: 'fcm_token_rotated_for_b' });
+
+      await vi.waitFor(() =>
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledTimes(2)
+      );
+      expect(trpc.notifications.registerDevice.mutate).toHaveBeenLastCalledWith({
+        token: 'fcm_token_rotated_for_b',
+        platform: 'android',
+        categories: undefined,
+        expectedUid: 'usr_B',
+        previousToken: 'fcm_token_a_1',
+      });
+      expect(getRegisteredTokenHash()).toBe('b'.repeat(64));
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+    });
+
+    it('AUD-16: token refresh after multiple consecutive account switches (A -> B -> C -> D) uses D', async () => {
+      mockCurrentUid = 'usr_A';
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+      vi.mocked(PushNotifications.register).mockResolvedValue();
+      vi.mocked(trpc.notifications.registerDevice.mutate)
+        .mockResolvedValueOnce({ success: true, tokenHash: '1'.repeat(64) })
+        .mockResolvedValueOnce({ success: true, tokenHash: '4'.repeat(64) });
+
+      const regA = restorePushRegistrationIfGranted({ expectedUid: 'usr_A', timeoutMs: 500 });
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+      triggerRegistrationEvent({ value: 'fcm_token_initial' });
+      await regA;
+
+      mockCurrentUid = 'usr_B';
+      handleAuthIdentityTransition('usr_B');
+      mockCurrentUid = 'usr_C';
+      handleAuthIdentityTransition('usr_C');
+      mockCurrentUid = 'usr_D';
+      handleAuthIdentityTransition('usr_D');
+
+      triggerRegistrationEvent({ value: 'fcm_token_after_chain' });
+
+      await vi.waitFor(() =>
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledTimes(2)
+      );
+      expect(trpc.notifications.registerDevice.mutate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          token: 'fcm_token_after_chain',
+          expectedUid: 'usr_D',
+        })
+      );
+      expect(getRegisteredTokenHash()).toBe('4'.repeat(64));
+    });
+
+    it('AUD-16: delayed callback for A after identity switch to B never mutates or registers against A', async () => {
+      mockCurrentUid = 'usr_A';
+      const permGate = createDeferred<{ receive: 'granted' }>();
+      vi.mocked(PushNotifications.checkPermissions).mockReturnValueOnce(permGate.promise);
+      vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+      vi.mocked(PushNotifications.register).mockResolvedValue();
+
+      const regA = requestAndRegisterPushNotifications({ expectedUid: 'usr_A', timeoutMs: 500 });
+
+      // Identity switches before checkPermissions even settles
+      mockCurrentUid = 'usr_B';
+      handleAuthIdentityTransition('usr_B');
+      permGate.resolve({ receive: 'granted' });
+
+      const resA = await regA;
+      expect(resA.isRegistered).toBe(false);
+      expect(trpc.notifications.registerDevice.mutate).not.toHaveBeenCalled();
+      expect(getRegisteredTokenHash()).toBeNull();
+    });
+
+    it('AUD-17: B never reuses A in-flight promise; A late rejection after B succeeds cannot clear B state', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+      vi.mocked(PushNotifications.register).mockResolvedValue();
+
+      const deferredMutateA = createDeferred<{ success: boolean; tokenHash: string }>();
+      const deferredMutateB = createDeferred<{ success: boolean; tokenHash: string }>();
+      vi.mocked(trpc.notifications.registerDevice.mutate)
+        .mockReturnValueOnce(deferredMutateA.promise)
+        .mockReturnValueOnce(deferredMutateB.promise);
+
+      // 1. Start registration for A and trigger A's token so A's backend mutation is in flight
+      mockCurrentUid = 'usr_A';
+      const regA = requestAndRegisterPushNotifications({ expectedUid: 'usr_A', timeoutMs: 500 });
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+      triggerRegistrationEvent({ value: 'fcm_tok_shared' });
+      await vi.waitFor(() =>
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledTimes(1)
+      );
+
+      // 2. Auth changes to B BEFORE A's mutation settles; B requests registration
+      mockCurrentUid = 'usr_B';
+      handleAuthIdentityTransition('usr_B');
+      const regB = requestAndRegisterPushNotifications({ expectedUid: 'usr_B', timeoutMs: 500 });
+
+      // Must NOT return A's promise; A must already be resolved as cancelled/aborted
+      expect(regB).not.toBe(regA);
+      const settledA = await regA;
+      expect(settledA.isRegistered).toBe(false);
+
+      // Complete B's registration
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(2));
+      triggerRegistrationEvent({ value: 'fcm_tok_shared' });
+      await vi.waitFor(() =>
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledTimes(2)
+      );
+
+      const hashB = 'b'.repeat(64);
+      deferredMutateB.resolve({ success: true, tokenHash: hashB });
+      const settledB = await regB;
+      expect(settledB.isRegistered).toBe(true);
+      expect(getRegisteredTokenHash()).toBe(hashB);
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+
+      // 3. Now A's stale in-flight mutation REJECTS late! B's state MUST remain untouched
+      deferredMutateA.reject(new Error('Late network failure from A'));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(getRegisteredTokenHash()).toBe(hashB);
+      expect(getRegisteredDeviceToken()).toBe('fcm_tok_shared');
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(true);
+    });
+
+    it('AUD-17: A stale mutation resolving late after B starts cannot overwrite B UID or tokenHash', async () => {
+      vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+      vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+      vi.mocked(PushNotifications.register).mockResolvedValue();
+
+      const deferredMutateA = createDeferred<{ success: boolean; tokenHash: string }>();
+      const deferredMutateB = createDeferred<{ success: boolean; tokenHash: string }>();
+      vi.mocked(trpc.notifications.registerDevice.mutate)
+        .mockReturnValueOnce(deferredMutateA.promise)
+        .mockReturnValueOnce(deferredMutateB.promise);
+
+      mockCurrentUid = 'usr_A';
+      const regA = requestAndRegisterPushNotifications({ expectedUid: 'usr_A', timeoutMs: 500 });
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+      triggerRegistrationEvent({ value: 'fcm_tok_a' });
+      await vi.waitFor(() =>
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledTimes(1)
+      );
+
+      mockCurrentUid = 'usr_B';
+      handleAuthIdentityTransition('usr_B');
+      const regB = requestAndRegisterPushNotifications({ expectedUid: 'usr_B', timeoutMs: 500 });
+      await regA;
+
+      // Resolve A late BEFORE B finishes
+      deferredMutateA.resolve({ success: true, tokenHash: 'a'.repeat(64) });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // A's stale result must NEVER mark the device registered or store A's hash
+      expect(getRegisteredTokenHash()).toBeNull();
+      expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+
+      await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(2));
+      triggerRegistrationEvent({ value: 'fcm_tok_b' });
+      await vi.waitFor(() =>
+        expect(trpc.notifications.registerDevice.mutate).toHaveBeenCalledTimes(2)
+      );
+      deferredMutateB.resolve({ success: true, tokenHash: 'b'.repeat(64) });
+      await regB;
+      expect(getRegisteredTokenHash()).toBe('b'.repeat(64));
+    });
+
+    it(
+      'AUD-18/AUD-19: failed sign-out cleanup queues hash-only retry without storing raw FCM token and retries only when original UID re-authenticates',
+      withMockStorage(async () => {
+        const hashA = 'a'.repeat(64);
+        mockCurrentUid = 'usr_A';
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+        vi.mocked(PushNotifications.register).mockResolvedValue();
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: hashA,
+        });
+
+        const regA = requestAndRegisterPushNotifications({ expectedUid: 'usr_A', timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+        triggerRegistrationEvent({ value: 'raw_secret_fcm_token_xyz' });
+        await regA;
+
+        // Offline sign-out attempt: backend unregister fails
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockRejectedValueOnce(
+          new Error('Offline')
+        );
+        const failUnreg = await unregisterPushNotifications({ expectedUid: 'usr_A' });
+        expect(failUnreg.success).toBe(false);
+
+        // Sign-out completes into anonymous guest / account B -> local active state invalidated
+        mockCurrentUid = 'usr_B';
+        handleAuthIdentityTransition('usr_B');
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+        expect(getRegisteredTokenHash()).toBeNull();
+
+        // Pending cleanup exists with hash only; NEVER stores raw FCM token
+        expect(getPendingPushCleanups()).toEqual([{ uid: 'usr_A', tokenHash: hashA }]);
+        const rawStorageJson = JSON.stringify(getPersistedPushMeta());
+        expect(rawStorageJson).not.toContain('raw_secret_fcm_token_xyz');
+
+        // Account B cannot trigger cleanup for Account A
+        const flushAsB = await flushPendingPushCleanups('usr_B');
+        expect(flushAsB).toEqual({ attempted: 0, succeeded: 0, failed: 0 });
+        expect(trpc.notifications.unregisterDevice.mutate).toHaveBeenCalledTimes(1);
+
+        // Original identity usr_A re-authenticates back online -> retry succeeds and clears queue
+        mockCurrentUid = 'usr_A';
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({ success: true });
+        const flushAsA = await flushPendingPushCleanups('usr_A');
+        expect(flushAsA).toEqual({ attempted: 1, succeeded: 1, failed: 0 });
+        expect(trpc.notifications.unregisterDevice.mutate).toHaveBeenLastCalledWith({
+          tokenHash: hashA,
+          expectedUid: 'usr_A',
+        });
+        expect(getPendingPushCleanups()).toEqual([]);
+      })
+    );
+
+    it(
+      'AUD-19: permission revocation while authenticated invalidates local state and unregisters without prompting; offline failure queues safe retry',
+      withMockStorage(async () => {
+        const hashA = 'f'.repeat(64);
+        mockCurrentUid = 'usr_A';
+        vi.mocked(PushNotifications.checkPermissions).mockResolvedValue({ receive: 'granted' });
+        vi.mocked(PushNotifications.createChannel).mockResolvedValue();
+        vi.mocked(PushNotifications.register).mockResolvedValue();
+        vi.mocked(PushNotifications.unregister).mockResolvedValue();
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: hashA,
+        });
+
+        const regA = requestAndRegisterPushNotifications({ expectedUid: 'usr_A', timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(1));
+        triggerRegistrationEvent({ value: 'fcm_tok_revoke_online' });
+        await regA;
+
+        // 1. Online revocation
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockResolvedValueOnce({ success: true });
+        const resOnline = await handlePermissionRevoked('denied');
+        expect(resOnline).toEqual({ attempted: true, unregistered: true, queuedRetry: false });
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+        expect(getRegisteredDeviceToken()).toBeNull();
+        expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+        expect(trpc.notifications.unregisterDevice.mutate).toHaveBeenCalledWith({
+          token: 'fcm_tok_revoke_online',
+          expectedUid: 'usr_A',
+        });
+
+        // 2. Re-enable, then revoke offline -> queues hash-only retry cleanly
+        const hashA2 = 'e'.repeat(64);
+        vi.mocked(trpc.notifications.registerDevice.mutate).mockResolvedValueOnce({
+          success: true,
+          tokenHash: hashA2,
+        });
+        const regA2 = requestAndRegisterPushNotifications({ expectedUid: 'usr_A', timeoutMs: 500 });
+        await vi.waitFor(() => expect(PushNotifications.register).toHaveBeenCalledTimes(2));
+        triggerRegistrationEvent({ value: 'fcm_tok_revoke_offline' });
+        await regA2;
+
+        vi.mocked(trpc.notifications.unregisterDevice.mutate).mockRejectedValueOnce(new Error('Offline'));
+        const resOffline = await handlePermissionRevoked('denied');
+        expect(resOffline).toEqual({ attempted: true, unregistered: false, queuedRetry: true });
+        expect(getPushRuntimeSnapshot().isRegistered).toBe(false);
+        expect(getRegisteredTokenHash()).toBeNull();
+        expect(getPendingPushCleanups()).toEqual([{ uid: 'usr_A', tokenHash: hashA2 }]);
+        expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      })
+    );
   });
 });
