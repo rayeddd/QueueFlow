@@ -33,6 +33,7 @@ export interface MobileChatMessage {
   text: string;
   timestamp: string;
   mode?: 'ai' | 'degraded';
+  truncated?: boolean;
   groundedEvents?: AiGroundedEventRef[];
 }
 
@@ -257,6 +258,7 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
             text: response.reply!,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             mode: 'ai',
+            truncated: Boolean(response.truncated),
             groundedEvents: response.groundedEvents,
           },
         ]);
@@ -615,7 +617,15 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
                       Live Catalog Fallback (AI Unavailable)
                     </span>
                   )}
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                  {msg.truncated && (
+                    <span
+                      data-testid="mobile-chat-msg-truncated"
+                      className="block mt-1.5 text-[11px] font-medium text-amber-300"
+                    >
+                      Response hit the output limit and may be incomplete — send a follow-up to continue.
+                    </span>
+                  )}
                   {msg.timestamp && (
                     <span
                       className={`block text-[10px] mt-1 font-mono ${

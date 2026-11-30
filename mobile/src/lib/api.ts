@@ -1030,6 +1030,7 @@ export interface AiChatResponse {
   mode: 'ai' | 'degraded' | 'rate_limited' | 'error';
   degraded: boolean;
   reply?: string;
+  truncated?: boolean;
   fallbackSummary?: string;
   disclaimer?: string;
   conversationId?: string;
@@ -1211,6 +1212,7 @@ export async function sendAiChatMessage(request: AiChatRequest): Promise<AiChatR
     mode: 'ai',
     degraded: false,
     reply: payload.reply,
+    truncated: Boolean(payload.truncated),
     disclaimer,
     conversationId: typeof payload.conversationId === 'string' ? payload.conversationId : undefined,
     memorySummary: typeof payload.memorySummary === 'string' ? payload.memorySummary : undefined,

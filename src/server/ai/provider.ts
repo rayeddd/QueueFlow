@@ -16,12 +16,22 @@ export interface AiProviderConfig {
   reason?: "missing_key" | "placeholder_key" | "invalid_provider_key_pair";
 }
 
+export interface AiTokenUsage {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  totalTokenCount?: number;
+}
+
 export type AiGenerationResult =
   | {
       ok: true;
       text: string;
       provider: SupportedAiProvider;
       model: string;
+      finishReason?: string;
+      truncated?: boolean;
+      usage?: AiTokenUsage;
     }
   | {
       ok: false;
@@ -30,7 +40,9 @@ export type AiGenerationResult =
     };
 
 const PROVIDER_TIMEOUT_MS = 9_000;
-const MAX_OUTPUT_TOKENS = 512;
+// Gemini 2.5 Flash shares maxOutputTokens between thinking + visible text; cap thinkingBudget at 256 so >= 1,792 tokens remain for visible answers.
+export const MAX_OUTPUT_TOKENS = 2_048;
+export const GEMINI_THINKING_BUDGET = 256;
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
 
@@ -193,6 +205,9 @@ async function callGemini(params: {
       generationConfig: {
         temperature: 0.2,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
+        thinkingConfig: {
+          thinkingBudget: GEMINI_THINKING_BUDGET,
+        },
       },
     }),
     signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
@@ -208,17 +223,39 @@ async function callGemini(params: {
 
   const data = (await response.json()) as {
     candidates?: Array<{
-      content?: { parts?: Array<{ text?: unknown }> };
+      finishReason?: unknown;
+      content?: { parts?: Array<{ text?: unknown; thought?: unknown }> };
     }>;
+    usageMetadata?: {
+      promptTokenCount?: unknown;
+      candidatesTokenCount?: unknown;
+      thoughtsTokenCount?: unknown;
+      totalTokenCount?: unknown;
+    };
   };
 
-  const parts = data?.candidates?.[0]?.content?.parts;
+  const candidate = data?.candidates?.[0];
+  const finishReason =
+    typeof candidate?.finishReason === "string" ? candidate.finishReason : undefined;
+  const parts = candidate?.content?.parts;
   const text = Array.isArray(parts)
     ? parts
+        .filter((p) => p?.thought !== true)
         .map((p) => (typeof p?.text === "string" ? p.text : ""))
         .join("")
         .trim()
     : "";
+
+  const um = data?.usageMetadata;
+  const usage: AiTokenUsage | undefined =
+    um && typeof um === "object"
+      ? {
+          ...(typeof um.promptTokenCount === "number" ? { promptTokenCount: um.promptTokenCount } : {}),
+          ...(typeof um.candidatesTokenCount === "number" ? { candidatesTokenCount: um.candidatesTokenCount } : {}),
+          ...(typeof um.thoughtsTokenCount === "number" ? { thoughtsTokenCount: um.thoughtsTokenCount } : {}),
+          ...(typeof um.totalTokenCount === "number" ? { totalTokenCount: um.totalTokenCount } : {}),
+        }
+      : undefined;
 
   if (!text) {
     return {
@@ -228,11 +265,15 @@ async function callGemini(params: {
     };
   }
 
+  const truncated = finishReason === "MAX_TOKENS";
   return {
     ok: true,
     text,
     provider: "gemini",
     model: params.model,
+    ...(finishReason ? { finishReason } : {}),
+    ...(truncated ? { truncated: true } : { truncated: false }),
+    ...(usage && Object.keys(usage).length > 0 ? { usage } : {}),
   };
 }
 
@@ -273,11 +314,20 @@ async function callOpenAi(params: {
 
   const data = (await response.json()) as {
     choices?: Array<{
+      finish_reason?: unknown;
       message?: { content?: unknown };
     }>;
+    usage?: {
+      prompt_tokens?: unknown;
+      completion_tokens?: unknown;
+      total_tokens?: unknown;
+    };
   };
 
-  const rawText = data?.choices?.[0]?.message?.content;
+  const choice = data?.choices?.[0];
+  const finishReason =
+    typeof choice?.finish_reason === "string" ? choice.finish_reason : undefined;
+  const rawText = choice?.message?.content;
   const text = typeof rawText === "string" ? rawText.trim() : "";
   if (!text) {
     return {
@@ -287,11 +337,24 @@ async function callOpenAi(params: {
     };
   }
 
+  const usage: AiTokenUsage | undefined = data?.usage
+    ? {
+        ...(typeof data.usage.prompt_tokens === "number" ? { promptTokenCount: data.usage.prompt_tokens } : {}),
+        ...(typeof data.usage.completion_tokens === "number"
+          ? { candidatesTokenCount: data.usage.completion_tokens }
+          : {}),
+        ...(typeof data.usage.total_tokens === "number" ? { totalTokenCount: data.usage.total_tokens } : {}),
+      }
+    : undefined;
+
   return {
     ok: true,
     text,
     provider: "openai",
     model: params.model,
+    ...(finishReason ? { finishReason } : {}),
+    truncated: finishReason === "length",
+    ...(usage && Object.keys(usage).length > 0 ? { usage } : {}),
   };
 }
 

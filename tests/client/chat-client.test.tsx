@@ -559,4 +559,42 @@ describe("Phase R3-A.2 — Web ChatClient Integration", () => {
     );
   });
 
+  it("6. renders long Markdown replies cleanly and flags truncated MAX_TOKENS output visibly without silent clipping", async () => {
+    const longMarkdown = Array.from({ length: 12 }, (_, idx) => `- **Clinic ${idx + 1}:** Open walk-in queue`).join("\n");
+    hoisted.fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ conversations: [], memory: null }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            reply: longMarkdown,
+            mode: "ai",
+            degraded: false,
+            truncated: true,
+            finishReason: "MAX_TOKENS",
+            conversationId: "conv_long_web_1",
+            disclaimer: "AI-generated guidance based on QueueFlow records.",
+            groundedEvents: [],
+          }),
+          { status: 200 }
+        )
+      );
+
+    await act(async () => {
+      root!.render(<ChatClient />);
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      setInputValue(findByTestId(container, "chat-message-input")!, "Summarize all clinics");
+    });
+    await act(async () => {
+      submitForm(findByTestId(container, "chat-input-form")!);
+      await flushMicrotasks();
+    });
+
+    const asstText = collectText(findByTestId(container, "chat-msg-assistant"));
+    expect(asstText).toContain("Clinic 1:");
+    expect(asstText).toContain("Clinic 12:");
+    expect(findByTestId(container, "chat-msg-truncated")).not.toBeNull();
+  });
 });

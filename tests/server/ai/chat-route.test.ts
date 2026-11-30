@@ -1168,4 +1168,121 @@ describe("Phase R3-A.1 — QueueFlow-Only AI Assistant Backend & Memory", () => 
     expect(requestedIds).not.toContain("evt_past_cancelled");
   });
 
+  it("17. bounds Gemini thinking/output tokens (2048 max, 256 thinkingBudget), extracts usage & finishReason cleanly without retries, and flags MAX_TOKENS", async () => {
+    // A) Normal STOP completion with thought parts ignored + full usageMetadata
+    hoisted.fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  { text: "Internal reasoning note", thought: true },
+                  { text: "**Live Queues:**\n- City Clinic: 3 waiting (~24 mins)\n" },
+                  { text: "- Dental Studio: Appointments available." },
+                ],
+              },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 420,
+            candidatesTokenCount: 45,
+            thoughtsTokenCount: 112,
+            totalTokenCount: 577,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const stopRes = await chatPost(
+      makeReq("https://queueflow.example/api/ai/chat", {
+        token: "token-user-a",
+        body: { message: "List active queues and clinics" },
+      })
+    );
+    expect(stopRes.status).toBe(200);
+    expect(hoisted.fetchMock).toHaveBeenCalledTimes(1);
+
+    const sentGenCfg = JSON.parse(hoisted.fetchMock.mock.calls[0][1].body as string).generationConfig;
+    expect(sentGenCfg.maxOutputTokens).toBe(2048);
+    expect(sentGenCfg.thinkingConfig).toEqual({ thinkingBudget: 256 });
+
+    const stopJson = await stopRes.json();
+    expect(stopJson.truncated).toBe(false);
+    expect(stopJson.finishReason).toBe("STOP");
+    expect(stopJson.usage).toEqual({
+      promptTokenCount: 420,
+      candidatesTokenCount: 45,
+      thoughtsTokenCount: 112,
+      totalTokenCount: 577,
+    });
+    expect(stopJson.reply).not.toContain("Internal reasoning note");
+    expect(stopJson.reply).toContain("**Live Queues:**");
+    expect(stopJson.reply).toContain("Dental Studio: Appointments available.");
+    expect(JSON.stringify(stopJson)).not.toContain(VALID_TEST_GEMINI_KEY);
+
+    // B) Partial MAX_TOKENS completion surfaces truncated=true, preserves conversationId for continuation, and NEVER retries
+    hoisted.fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "MAX_TOKENS",
+              content: { parts: [{ text: "**Live Queues (Open):**\n- City Clinic" }] },
+            },
+          ],
+          usageMetadata: {
+            promptTokenCount: 430,
+            candidatesTokenCount: 1800,
+            thoughtsTokenCount: 248,
+            totalTokenCount: 2478,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const maxRes = await chatPost(
+      makeReq("https://queueflow.example/api/ai/chat", {
+        token: "token-user-a",
+        body: { message: "Continue details", conversationId: stopJson.conversationId },
+      })
+    );
+    expect(maxRes.status).toBe(200);
+    expect(hoisted.fetchMock).toHaveBeenCalledTimes(2); // 1 call per request; never retries on MAX_TOKENS
+    const maxJson = await maxRes.json();
+    expect(maxJson.truncated).toBe(true);
+    expect(maxJson.finishReason).toBe("MAX_TOKENS");
+    expect(maxJson.conversationId).toBe(stopJson.conversationId);
+    expect(db.listPaths(`users/uid_a/aiConversations/${stopJson.conversationId}/messages`)).toHaveLength(4);
+
+    // C) Empty MAX_TOKENS (100% thinking tokens / 0 visible text) -> honest 503 degraded fallback without persisting or retrying
+    hoisted.fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: "MAX_TOKENS",
+              content: { parts: [{ text: "Hidden thoughts only", thought: true }] },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 400, candidatesTokenCount: 0, thoughtsTokenCount: 2048, totalTokenCount: 2448 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const emptyMaxRes = await chatPost(
+      makeReq("https://queueflow.example/api/ai/chat", {
+        token: "token-user-a",
+        body: { message: "Another long check", conversationId: stopJson.conversationId },
+      })
+    );
+    expect(emptyMaxRes.status).toBe(503);
+    expect((await emptyMaxRes.json()).degradedReason).toBe("malformed_response");
+    expect(hoisted.fetchMock).toHaveBeenCalledTimes(3);
+    expect(db.listPaths(`users/uid_a/aiConversations/${stopJson.conversationId}/messages`)).toHaveLength(4);
+  });
 });

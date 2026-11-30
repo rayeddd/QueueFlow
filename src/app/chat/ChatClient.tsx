@@ -39,6 +39,7 @@ interface ChatMessage {
   text: string;
   timestamp: string;
   mode?: "ai" | "degraded";
+  truncated?: boolean;
   groundedEvents?: GroundedEventRef[];
 }
 
@@ -228,6 +229,7 @@ export default function ChatClient() {
           fallbackSummary?: string;
           disclaimer?: string;
           mode?: "ai" | "degraded";
+          truncated?: boolean;
           conversationId?: string;
           memorySummary?: string;
           groundedEvents?: GroundedEventRef[];
@@ -287,6 +289,7 @@ export default function ChatClient() {
             text: payload.reply!,
             timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             mode: "ai",
+            truncated: Boolean(payload.truncated),
             groundedEvents: Array.isArray(payload.groundedEvents) ? payload.groundedEvents : [],
           },
         ]);
@@ -669,7 +672,15 @@ export default function ChatClient() {
                       Live Catalog Fallback (AI Unavailable)
                     </span>
                   )}
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                  {msg.truncated && (
+                    <span
+                      data-testid="chat-msg-truncated"
+                      className="block mt-2 text-[11px] font-medium text-amber-300"
+                    >
+                      Response hit the output limit and may be incomplete — send a follow-up to continue.
+                    </span>
+                  )}
                   {msg.timestamp && (
                     <span
                       className={`block text-[10px] mt-1.5 font-mono ${

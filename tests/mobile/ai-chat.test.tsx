@@ -632,4 +632,42 @@ describe('Phase R3-A.3 — Mobile QueueFlow AI Assistant', () => {
     );
   });
 
+  it('6. renders long Markdown replies cleanly and marks truncated output without silent truncation', async () => {
+    const longMarkdown = Array.from({ length: 12 }, (_, idx) => `- **Service ${idx + 1}:** Active live queue`).join('\n');
+    hoisted.fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ conversations: [], memory: null }), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            reply: longMarkdown,
+            mode: 'ai',
+            degraded: false,
+            truncated: true,
+            finishReason: 'MAX_TOKENS',
+            conversationId: 'conv_long_mob_1',
+            disclaimer: 'AI-generated guidance based on QueueFlow records.',
+            groundedEvents: [],
+          }),
+          { status: 200 }
+        )
+      );
+
+    await act(async () => {
+      root!.render(<AiChatScreen />);
+      await flushAsync();
+    });
+
+    await act(async () => {
+      setInputValue(findByTestId(container, 'mobile-chat-message-input')!, 'List all active services');
+    });
+    await act(async () => {
+      submitForm(findByTestId(container, 'mobile-chat-input-form')!);
+      await flushAsync();
+    });
+
+    const asstText = collectText(findByTestId(container, 'mobile-chat-msg-assistant'));
+    expect(asstText).toContain('Service 1:');
+    expect(asstText).toContain('Service 12:');
+    expect(findByTestId(container, 'mobile-chat-msg-truncated')).not.toBeNull();
+  });
 });
