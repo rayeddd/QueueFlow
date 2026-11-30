@@ -269,13 +269,31 @@ describe('Mobile Authentication Formatting & Error Safety', () => {
 
   it('ensures ID tokens are not stored in localStorage or exposed to console', () => {
     const consoleSpy = vi.spyOn(console, 'log');
-    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const mockSetItem = vi.fn();
+    const setItemSpy =
+      typeof Storage !== 'undefined'
+        ? vi.spyOn(Storage.prototype, 'setItem')
+        : mockSetItem;
 
-    // Simulate dummy token
-    const dummyToken = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.dummy.signature';
+    const g = globalThis as unknown as {
+      localStorage?: { setItem: (key: string, value: string) => void };
+    };
+    const hadLocalStorage = g.localStorage !== undefined;
+    if (!hadLocalStorage) {
+      g.localStorage = { setItem: mockSetItem };
+    }
 
-    // Verify localStorage has not stored the token
-    expect(setItemSpy).not.toHaveBeenCalledWith(expect.any(String), dummyToken);
-    expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining(dummyToken));
+    try {
+      // Simulate dummy token
+      const dummyToken = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.dummy.signature';
+
+      // Verify localStorage has not stored the token
+      expect(setItemSpy).not.toHaveBeenCalledWith(expect.any(String), dummyToken);
+      expect(consoleSpy).not.toHaveBeenCalledWith(expect.stringContaining(dummyToken));
+    } finally {
+      if (!hadLocalStorage) {
+        delete g.localStorage;
+      }
+    }
   });
 });
