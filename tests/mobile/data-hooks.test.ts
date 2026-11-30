@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import type { Firestore } from 'firebase/firestore';
 
 interface MockSnapshot {
@@ -66,6 +68,9 @@ vi.mock('../../mobile/src/lib/api', async (importOriginal) => {
         getWaitPosition: {
           query: vi.fn(),
         },
+        getServiceTelemetry: {
+          query: vi.fn(),
+        },
         cancelTicket: {
           mutate: vi.fn(),
         },
@@ -95,6 +100,12 @@ import {
   subscribeToLiveTicket,
   type LiveTicketSnapshot,
 } from '../../mobile/src/lib/ticket-subscriptions';
+import {
+  useLiveTicket,
+  type UseLiveTicketResult,
+} from '../../mobile/src/hooks/useLiveTicket';
+import * as AuthContextModule from '../../mobile/src/context/AuthContext';
+import * as MobileFirebaseModule from '../../mobile/src/lib/firebase';
 import {
   trpc,
   type MyTicketsResult,
@@ -233,6 +244,34 @@ describe('Mobile Firestore Ticket Subscriptions', () => {
       }),
     });
     expect(onSessionQueueProgress).toHaveBeenCalledTimes(2);
+
+    // 5. Emit session where attendee ahead cancels (activeWaitingCount drops 4 -> 3) without callNext: MUST fire
+    mocks.callbacks.sessionSnapshotCallback!({
+      id: 'session-1',
+      exists: () => true,
+      data: () => ({
+        status: 'ACTIVE',
+        queueState: {
+          currentlyServingSequence: 4,
+          activeWaitingCount: 3,
+        },
+      }),
+    });
+    expect(onSessionQueueProgress).toHaveBeenCalledTimes(3);
+
+    // 6. Emitting identical waiting/serving state again must NOT re-fire
+    mocks.callbacks.sessionSnapshotCallback!({
+      id: 'session-1',
+      exists: () => true,
+      data: () => ({
+        status: 'ACTIVE',
+        queueState: {
+          currentlyServingSequence: 4,
+          activeWaitingCount: 3,
+        },
+      }),
+    });
+    expect(onSessionQueueProgress).toHaveBeenCalledTimes(3);
   });
 
   it('rejects tickets when attendee userId does not match authenticated caller', () => {
@@ -549,5 +588,265 @@ describe('Mobile Attendee Activity & Wait Position Data Logic', () => {
     expect(res1).toBe(1);
     expect(res2).toBe(1);
     expect(res3).toBe(1);
+  });
+});
+
+describe('Phase R5-F.2-M: useLiveTicket Queue-Progress Refresh & Race Hardening', () => {
+  let root: ReturnType<typeof createRoot> | null = null;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.callbacks.ticketSnapshotCallback = null;
+    mocks.callbacks.ticketErrorCallback = null;
+    mocks.callbacks.sessionSnapshotCallback = null;
+    mocks.callbacks.sessionErrorCallback = null;
+    vi.spyOn(AuthContextModule, 'useAuth').mockReturnValue({
+      user: { uid: 'user-abc' },
+      loading: false,
+      error: null,
+      isAnonymous: false,
+      isAuthenticated: true,
+    } as unknown as ReturnType<typeof AuthContextModule.useAuth>);
+    vi.spyOn(MobileFirebaseModule, 'getMobileFirestore').mockReturnValue(
+      {} as unknown as Firestore
+    );
+  });
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root!.unmount();
+      });
+      root = null;
+    }
+    vi.restoreAllMocks();
+  });
+
+  function setupHookHarness() {
+    class MockNode {}
+    class MockElement extends MockNode {}
+    class MockHTMLElement extends MockElement {}
+    class MockHTMLIFrameElement extends MockHTMLElement {}
+    const mockDoc: Record<string, unknown> = {
+      nodeType: 9,
+      nodeName: '#document',
+      activeElement: null,
+      defaultView: globalThis,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    const createNode = (tag: string) => ({
+      nodeType: 1,
+      nodeName: tag,
+      tagName: tag,
+      ownerDocument: mockDoc,
+      parentNode: null as unknown,
+      parentElement: null as unknown,
+      childNodes: [] as unknown[],
+      style: {},
+      appendChild(c: { parentNode: unknown; parentElement: unknown }) {
+        c.parentNode = this;
+        c.parentElement = this;
+        this.childNodes.push(c);
+        return c;
+      },
+      removeChild(c: unknown) {
+        this.childNodes = this.childNodes.filter((x) => x !== c);
+        return c;
+      },
+      insertBefore(c: { parentNode: unknown; parentElement: unknown }) {
+        c.parentNode = this;
+        c.parentElement = this;
+        this.childNodes.push(c);
+        return c;
+      },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+    mockDoc.createElement = (t: string) => createNode(t);
+    mockDoc.createTextNode = (txt: string) => ({ nodeType: 3, nodeName: '#text', nodeValue: txt, parentNode: null, parentElement: null });
+    const g = globalThis as unknown as Record<string, unknown>;
+    g.Node = MockNode;
+    g.Element = MockElement;
+    g.HTMLElement = MockHTMLElement;
+    g.HTMLIFrameElement = MockHTMLIFrameElement;
+    g.window = globalThis;
+    g.IS_REACT_ACT_ENVIRONMENT = true;
+    g.document = mockDoc;
+
+    const container = createNode('DIV');
+    root = createRoot(container as unknown as HTMLElement);
+    let latest: UseLiveTicketResult | null = null;
+    const Harness = ({ eventId, ticketId }: { eventId: string; ticketId: string }) => {
+      latest = useLiveTicket(eventId, ticketId);
+      return null;
+    };
+    return {
+      renderHook: async (eventId = 'evt-1', ticketId = 'tkt-1') => {
+        await act(async () => {
+          root!.render(React.createElement(Harness, { eventId, ticketId }));
+        });
+      },
+      getLatest: () => latest!,
+    };
+  }
+
+  it('deduplicates initial mount telemetry, refreshes peopleAhead when an attendee ahead cancels without callNext, and refreshes both on callNext', async () => {
+    const waitPosMock = vi.mocked(trpc.tickets.getWaitPosition.query);
+    const telMock = vi.mocked(trpc.tickets.getServiceTelemetry.query);
+
+    waitPosMock
+      .mockResolvedValueOnce({ peopleAhead: 3 })
+      .mockResolvedValueOnce({ peopleAhead: 2 })
+      .mockResolvedValueOnce({ peopleAhead: 1 });
+    telMock.mockResolvedValue({
+      telemetry: {
+        schemaVersion: 2,
+        completedCount: 5,
+        validObservationCount: 5,
+        totalValidServiceMins: 40,
+        rollingAvgServiceMins: 8,
+        recentSamples: Array.from({ length: 5 }, () => ({ d: 8, q: 2, t: 0.4, w: 0.5, v: 2 })),
+      },
+      timezone: 'UTC',
+    });
+
+    const { renderHook, getLatest } = setupHookHarness();
+    await renderHook();
+
+    // 1. Initial ticket snapshot + initial cached session snapshot must NOT double-fetch telemetry
+    await act(async () => {
+      mocks.callbacks.ticketSnapshotCallback!({
+        id: 'tkt-1',
+        exists: () => true,
+        data: () => ({ status: 'WAITING', sessionId: 'sess-1', attendee: { userId: 'user-abc' } }),
+      });
+      mocks.callbacks.sessionSnapshotCallback!({
+        id: 'sess-1',
+        exists: () => true,
+        data: () => ({ status: 'ACTIVE', queueState: { currentlyServingSequence: 2, activeWaitingCount: 5 } }),
+      });
+    });
+
+    expect(waitPosMock).toHaveBeenCalledTimes(1);
+    expect(telMock).toHaveBeenCalledTimes(1);
+    expect(getLatest().peopleAhead).toBe(3);
+
+    // 2. Attendee ahead cancels: activeWaitingCount drops 5 -> 4 while currentlyServingSequence stays 2
+    await act(async () => {
+      mocks.callbacks.sessionSnapshotCallback!({
+        id: 'sess-1',
+        exists: () => true,
+        data: () => ({ status: 'ACTIVE', queueState: { currentlyServingSequence: 2, activeWaitingCount: 4 } }),
+      });
+    });
+
+    expect(waitPosMock).toHaveBeenCalledTimes(2);
+    expect(telMock).toHaveBeenCalledTimes(1); // Duplicate telemetry request avoided!
+    expect(getLatest().peopleAhead).toBe(2);
+    expect(getLatest().session?.queueState?.activeWaitingCount).toBe(4);
+
+    // 3. Host executes subsequent callNext: currentlyServingSequence advances 2 -> 3
+    await act(async () => {
+      mocks.callbacks.sessionSnapshotCallback!({
+        id: 'sess-1',
+        exists: () => true,
+        data: () => ({ status: 'ACTIVE', queueState: { currentlyServingSequence: 3, activeWaitingCount: 3 } }),
+      });
+    });
+
+    expect(waitPosMock).toHaveBeenCalledTimes(3);
+    expect(telMock).toHaveBeenCalledTimes(2);
+    expect(getLatest().peopleAhead).toBe(1);
+  });
+
+  it('prevents stale out-of-order async responses during rapid updates and ignores late WAITING results after NEXT/terminal/unmount', async () => {
+    const waitPosMock = vi.mocked(trpc.tickets.getWaitPosition.query);
+    const telMock = vi.mocked(trpc.tickets.getServiceTelemetry.query);
+
+    let resolveReq1!: (v: { peopleAhead: number }) => void;
+    let resolveReq2!: (v: { peopleAhead: number }) => void;
+    let resolveReq3!: (v: { peopleAhead: number }) => void;
+
+    waitPosMock
+      .mockImplementationOnce(() => new Promise((r) => { resolveReq1 = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveReq2 = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveReq3 = r; }));
+    telMock.mockResolvedValue({
+      telemetry: { schemaVersion: 2, completedCount: 0, validObservationCount: 0, totalValidServiceMins: 0, rollingAvgServiceMins: null, recentSamples: [] },
+      timezone: 'UTC',
+    });
+
+    const { renderHook, getLatest } = setupHookHarness();
+    await renderHook();
+
+    await act(async () => {
+      mocks.callbacks.ticketSnapshotCallback!({
+        id: 'tkt-1',
+        exists: () => true,
+        data: () => ({ status: 'WAITING', sessionId: 'sess-1', attendee: { userId: 'user-abc' } }),
+      });
+      mocks.callbacks.sessionSnapshotCallback!({
+        id: 'sess-1',
+        exists: () => true,
+        data: () => ({ status: 'ACTIVE', queueState: { currentlyServingSequence: 1, activeWaitingCount: 6 } }),
+      });
+      // Rapid consecutive session update while Req1 is still pending
+      mocks.callbacks.sessionSnapshotCallback!({
+        id: 'sess-1',
+        exists: () => true,
+        data: () => ({ status: 'ACTIVE', queueState: { currentlyServingSequence: 1, activeWaitingCount: 5 } }),
+      });
+    });
+
+    // Resolve newer Req2 first, then stale Req1 later -> Req1 must NOT overwrite 2
+    await act(async () => {
+      resolveReq2({ peopleAhead: 2 });
+    });
+    expect(getLatest().peopleAhead).toBe(2);
+
+    await act(async () => {
+      resolveReq1({ peopleAhead: 4 });
+    });
+    expect(getLatest().peopleAhead).toBe(2);
+
+    // Kick off Req3 via activeWaitingCount drop, then immediately transition ticket to NEXT then COMPLETED
+    await act(async () => {
+      mocks.callbacks.sessionSnapshotCallback!({
+        id: 'sess-1',
+        exists: () => true,
+        data: () => ({ status: 'ACTIVE', queueState: { currentlyServingSequence: 1, activeWaitingCount: 4 } }),
+      });
+    });
+    await act(async () => {
+      mocks.callbacks.ticketSnapshotCallback!({
+        id: 'tkt-1',
+        exists: () => true,
+        data: () => ({ status: 'NEXT', sessionId: 'sess-1', attendee: { userId: 'user-abc' } }),
+      });
+    });
+    expect(getLatest().peopleAhead).toBe(0);
+
+    await act(async () => {
+      resolveReq3({ peopleAhead: 1 }); // Late WAITING response must NOT overwrite NEXT (0)
+    });
+    expect(getLatest().peopleAhead).toBe(0);
+
+    await act(async () => {
+      mocks.callbacks.ticketSnapshotCallback!({
+        id: 'tkt-1',
+        exists: () => true,
+        data: () => ({ status: 'COMPLETED', sessionId: 'sess-1', attendee: { userId: 'user-abc' } }),
+      });
+    });
+    expect(getLatest().peopleAhead).toBeNull();
+
+    // Unmount cleans up both listeners
+    await act(async () => {
+      root!.unmount();
+      root = null;
+    });
+    expect(mocks.unsubTicketSpy).toHaveBeenCalled();
+    expect(mocks.unsubSessionSpy).toHaveBeenCalled();
   });
 });

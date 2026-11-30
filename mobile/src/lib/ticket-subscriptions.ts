@@ -84,7 +84,10 @@ export function subscribeToLiveTicket(
   let unsubTicket: Unsubscribe | null = null;
   let unsubSession: Unsubscribe | null = null;
   let currentSessionId: string | null = null;
+  let hasSeenSessionProgress = false;
   let lastServingSequence: number | null = null;
+  let lastWaitingCount: number | null = null;
+  let lastServiceStartedAtMs: number | null = null;
   let isCancelled = false;
 
   const ticketRef = doc(firestore, 'events', eventId, 'tickets', ticketId);
@@ -140,6 +143,10 @@ export function subscribeToLiveTicket(
         }
 
         currentSessionId = ticket.sessionId;
+        hasSeenSessionProgress = false;
+        lastServingSequence = null;
+        lastWaitingCount = null;
+        lastServiceStartedAtMs = null;
         const sessionRef = doc(firestore, 'events', eventId, 'sessions', ticket.sessionId);
 
         unsubSession = onSnapshot(
@@ -158,9 +165,30 @@ export function subscribeToLiveTicket(
 
               callbacks.onSessionUpdate?.(session);
 
-              const newServingSeq = session.queueState?.currentlyServingSequence ?? null;
-              if (lastServingSequence === null || newServingSeq !== lastServingSequence) {
+              const newServingSeq =
+                typeof session.queueState?.currentlyServingSequence === 'number'
+                  ? session.queueState.currentlyServingSequence
+                  : null;
+              const newWaitingCount =
+                typeof session.queueState?.activeWaitingCount === 'number'
+                  ? session.queueState.activeWaitingCount
+                  : null;
+              const newStartedAtMs =
+                typeof session.queueState?.activeServiceStartedAtMs === 'number'
+                  ? session.queueState.activeServiceStartedAtMs
+                  : null;
+
+              const queueProgressChanged =
+                !hasSeenSessionProgress ||
+                newServingSeq !== lastServingSequence ||
+                newWaitingCount !== lastWaitingCount ||
+                newStartedAtMs !== lastServiceStartedAtMs;
+
+              if (queueProgressChanged) {
+                hasSeenSessionProgress = true;
                 lastServingSequence = newServingSeq;
+                lastWaitingCount = newWaitingCount;
+                lastServiceStartedAtMs = newStartedAtMs;
                 callbacks.onSessionQueueProgress?.(session);
               }
             }

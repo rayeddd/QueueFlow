@@ -203,6 +203,23 @@ export function computeEventTimeFeatures(
   };
 }
 
+/**
+ * Aligns live session waiting count to `callNext`'s post-decrement `queueDepthAtCall`:
+ * when active service is underway (`currentlyServingSequence > 0`), remaining waiting count
+ * already matches; when vacant (`<= 0`), calling the head ticket leaves `max(0, waiting - 1)`.
+ */
+export function resolveInferenceQueueDepth(params: {
+  activeWaitingCount: number;
+  currentlyServingSequence: number;
+}): number {
+  const waiting = Number.isFinite(params.activeWaitingCount)
+    ? Math.max(0, Math.round(params.activeWaitingCount))
+    : 0;
+  const hasActiveService =
+    Number.isFinite(params.currentlyServingSequence) && params.currentlyServingSequence > 0;
+  return hasActiveService ? waiting : Math.max(0, waiting - 1);
+}
+
 export function normalizeFeatures(params: {
   queueDepth: number;
   rollingAvgServiceMins: number;

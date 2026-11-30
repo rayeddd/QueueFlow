@@ -9,6 +9,7 @@ import {
   MIN_VALID_SERVICE_MINS,
   normalizeFeatures,
   parseServiceTelemetry,
+  resolveInferenceQueueDepth,
   STATISTICAL_MIN_OBSERVATIONS,
   TELEMETRY_SCHEMA_VERSION,
   TFJS_MIN_OBSERVATIONS,
@@ -44,9 +45,11 @@ interface CachedTfModelEvaluation {
 
 const MAX_CACHE_ENTRIES = 16;
 const evaluationCache = new Map<string, CachedTfModelEvaluation>();
+const pendingEvaluations = new Map<string, Promise<CachedTfModelEvaluation>>();
 
 export function _clearPredictionCacheForTesting(): void {
   evaluationCache.clear();
+  pendingEvaluations.clear();
 }
 
 function defaultLoadTfjs(): Promise<TfjsModule> {
@@ -429,28 +432,47 @@ export async function predictAdaptiveWaitTime(input: PredictWaitInput): Promise<
   }
 
   try {
-    const loadTf = input.loadTfjsFn ?? defaultLoadTfjs;
-    const tf = await loadTf();
-    if (!tf || typeof tf.tensor2d !== 'function' || typeof tf.tidy !== 'function') {
-      return baselineOrStat;
-    }
-
     const signature = buildTelemetrySignature(
       input.eventId,
       compatibleSamples,
       configured
     );
 
-    let cached = evaluationCache.get(signature);
-    if (!cached) {
-      cached = await trainAndValidateTfjsModel({
-        tf,
-        samples: compatibleSamples,
-        configuredServiceTimeMins: configured,
-        signature,
-      });
+    const existingCached = evaluationCache.get(signature);
+    if (existingCached && !existingCached.validated) {
+      return baselineOrStat;
+    }
 
-      if (evaluationCache.size >= MAX_CACHE_ENTRIES) {
+    const loadTf = input.loadTfjsFn ?? defaultLoadTfjs;
+    const tf = await loadTf();
+    if (!tf || typeof tf.tensor2d !== 'function' || typeof tf.tidy !== 'function') {
+      return baselineOrStat;
+    }
+
+    let cached = existingCached ?? evaluationCache.get(signature);
+    if (cached) {
+      // Refresh LRU position without altering cached validation weights
+      evaluationCache.delete(signature);
+      evaluationCache.set(signature, cached);
+      if (!cached.validated) {
+        return baselineOrStat;
+      }
+    } else {
+      let pending = pendingEvaluations.get(signature);
+      if (!pending) {
+        pending = trainAndValidateTfjsModel({
+          tf,
+          samples: compatibleSamples,
+          configuredServiceTimeMins: configured,
+          signature,
+        }).finally(() => {
+          pendingEvaluations.delete(signature);
+        });
+        pendingEvaluations.set(signature, pending);
+      }
+
+      cached = await pending;
+      if (!evaluationCache.has(signature) && evaluationCache.size >= MAX_CACHE_ENTRIES) {
         const oldestKey = evaluationCache.keys().next().value;
         if (oldestKey) evaluationCache.delete(oldestKey);
       }
@@ -465,7 +487,10 @@ export async function predictAdaptiveWaitTime(input: PredictWaitInput): Promise<
       compatibleSamples.reduce((sum, s) => sum + s.d, 0) / compatibleSamples.length;
     const timeFeatures = computeEventTimeFeatures(input.timezone, input.now);
     const currentNorm = normalizeFeatures({
-      queueDepth: Math.max(0, Math.round(input.activeWaitingCount)),
+      queueDepth: resolveInferenceQueueDepth({
+        activeWaitingCount: input.activeWaitingCount,
+        currentlyServingSequence: input.currentlyServingSequence,
+      }),
       rollingAvgServiceMins: Number.isFinite(compatibleAvg) ? compatibleAvg : stat.ewmaMins,
       timeOfDayFraction: timeFeatures.timeOfDayFraction,
       dayOfWeekFraction: timeFeatures.dayOfWeekFraction,

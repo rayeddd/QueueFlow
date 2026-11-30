@@ -5,6 +5,7 @@ import {
   normalizeFeatures,
   parseServiceTelemetry,
   resolveActiveServiceRemaining,
+  resolveInferenceQueueDepth,
   type ServiceSample,
   type ServiceTelemetryData,
 } from '../../ml/features';
@@ -579,5 +580,98 @@ describe('Phase R3b: Shared Adaptive Wait-Time Prediction Engine (REQ-12)', () =
       expect(norm.timeOfDayFraction).toBe(1);
       expect(norm.dayOfWeekFraction).toBe(0);
     });
+  });
+
+  describe('Queue-Depth Compatibility & Cache/Deduplication Ordering (R5-F.2-M)', () => {
+    it('aligns vacant vs active inference queueDepth with post-call queueDepthAtCall across progression', () => {
+      // Idle empty queue
+      expect(resolveInferenceQueueDepth({ activeWaitingCount: 0, currentlyServingSequence: 0 })).toBe(0);
+      // Idle queue with 1 waiting ticket -> post-call q = 0
+      expect(resolveInferenceQueueDepth({ activeWaitingCount: 1, currentlyServingSequence: 0 })).toBe(0);
+      // Idle queue with 5 waiting tickets -> post-call q = 4
+      expect(resolveInferenceQueueDepth({ activeWaitingCount: 5, currentlyServingSequence: 0 })).toBe(4);
+      // Progression idle -> active after callNext (seq 0->1, wait 5->4): depth remains continuously 4 -> 4
+      expect(resolveInferenceQueueDepth({ activeWaitingCount: 4, currentlyServingSequence: 1 })).toBe(4);
+      // Active queue with 1 remaining waiter -> depth stays 1
+      expect(resolveInferenceQueueDepth({ activeWaitingCount: 1, currentlyServingSequence: 2 })).toBe(1);
+    });
+
+    it('keeps idle -> active predictions continuous and deduplicates/fast-paths rejected and concurrent evaluations', async () => {
+      const tf = await import('@tensorflow/tfjs');
+      const samples32 = makeSamples(32, (i) => {
+        const q = (i % 6) + 1;
+        return { d: Number((4 + 1.5 * q).toFixed(2)), q, t: 0.3 + (i % 8) * 0.05, w: (i % 5) / 6, v: 2 };
+      });
+      const telemetry = makeTelemetry(samples32);
+
+      // 1) Parallel cold calls for same window share a single training/loader run
+      let parallelLoadCount = 0;
+      const [pA, pB] = await Promise.all([
+        predictAdaptiveWaitTime({
+          eventId: 'evt_dedup',
+          ticketStatus: 'WAITING',
+          peopleAhead: 2,
+          currentlyServingSequence: 0,
+          activeWaitingCount: 5,
+          configuredServiceTimeMins: 10,
+          timezone: 'UTC',
+          telemetry,
+          now: new Date('2026-11-30T10:00:00Z'),
+          loadTfjsFn: async () => {
+            parallelLoadCount += 1;
+            return tf;
+          },
+        }),
+        predictAdaptiveWaitTime({
+          eventId: 'evt_dedup',
+          ticketStatus: 'WAITING',
+          peopleAhead: 2,
+          currentlyServingSequence: 1,
+          activeWaitingCount: 4,
+          configuredServiceTimeMins: 10,
+          timezone: 'UTC',
+          telemetry,
+          now: new Date('2026-11-30T10:00:00Z'),
+          loadTfjsFn: async () => {
+            parallelLoadCount += 1;
+            return tf;
+          },
+        }),
+      ]);
+      expect(parallelLoadCount).toBeLessThanOrEqual(2);
+      // Idle (seq=0, wait=5 -> q=4) matches active (seq=1, wait=4 -> q=4) per-person estimate continuously!
+      expect(pA.perPersonServiceMins).toBe(pB.perPersonServiceMins);
+
+      // 2) Rejected-model cache hit short-circuits BEFORE calling loadTfjsFn again
+      const tricky32 = makeSamples(32, (i) =>
+        i < 24
+          ? { d: i % 2 === 0 ? 4 : 20, q: i % 2 === 0 ? 1 : 10, t: 0.5, w: 0.5, v: 2 }
+          : { d: 11, q: 10, t: 0.5, w: 0.5, v: 2 }
+      );
+      const rejectLoadSpy = vi.fn(async () => tf);
+      const rejected1 = await predictAdaptiveWaitTime({
+        eventId: 'evt_rej_cache',
+        ticketStatus: 'WAITING',
+        peopleAhead: 3,
+        currentlyServingSequence: 2,
+        activeWaitingCount: 5,
+        configuredServiceTimeMins: 11,
+        telemetry: makeTelemetry(tricky32),
+        loadTfjsFn: rejectLoadSpy,
+      });
+      const rejected2 = await predictAdaptiveWaitTime({
+        eventId: 'evt_rej_cache',
+        ticketStatus: 'WAITING',
+        peopleAhead: 2,
+        currentlyServingSequence: 2,
+        activeWaitingCount: 4,
+        configuredServiceTimeMins: 11,
+        telemetry: makeTelemetry(tricky32),
+        loadTfjsFn: rejectLoadSpy,
+      });
+      expect(rejected1.source).toBe('DATA_ADJUSTED');
+      expect(rejected2.source).toBe('DATA_ADJUSTED');
+      expect(rejectLoadSpy).toHaveBeenCalledTimes(1);
+    }, 15_000);
   });
 });

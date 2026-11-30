@@ -10,6 +10,7 @@ import {
 import { NavigationProvider, useNavigation } from '../../mobile/src/context/NavigationContext';
 import * as useMyTicketsModule from '../../mobile/src/hooks/useMyTickets';
 import * as useLiveTicketModule from '../../mobile/src/hooks/useLiveTicket';
+import * as predictorModule from '../../ml/predictor';
 import { type ActiveTicketItem, type HistoryTicketItem } from '../../mobile/src/lib/api';
 
 // Mock AuthContext
@@ -1238,5 +1239,288 @@ describe('Task 10.4.5 Stage 4 — Live Queue Ticket Tracking UI', () => {
       expect(conditionalMarkup).toContain('~11–15 min');
       expect(conditionalMarkup).toContain('Cancel Queue Ticket');
     });
+  });
+
+  describe('Phase R5-F.2-M: Genuine Tier 3 ML React Integration & Fallback Coverage', () => {
+    let root: ReturnType<typeof createRoot> | null = null;
+
+    afterEach(async () => {
+      if (root) {
+        await act(async () => {
+          root!.unmount();
+        });
+        root = null;
+      }
+      predictorModule._clearPredictionCacheForTesting();
+      vi.restoreAllMocks();
+    });
+
+    function setupDomAndRender(props?: { ticketId?: string }) {
+      interface DomEl {
+        nodeType: number;
+        nodeName: string;
+        tagName?: string;
+        nodeValue?: string;
+        textContent?: string;
+        ownerDocument?: unknown;
+        parentNode: DomEl | null;
+        parentElement: DomEl | null;
+        style?: Record<string, unknown>;
+        childNodes?: DomEl[];
+        attributes?: Record<string, string>;
+        appendChild?: (c: DomEl) => DomEl;
+        removeChild?: (c: DomEl) => DomEl;
+        insertBefore?: (c: DomEl) => DomEl;
+        setAttribute?: (k: string, v: string) => void;
+        removeAttribute?: (k: string) => void;
+        getAttribute?: (k: string) => string | null;
+        addEventListener?: () => void;
+        removeEventListener?: () => void;
+      }
+      const mockDoc: Record<string, unknown> = {
+        nodeType: 9,
+        nodeName: '#document',
+        defaultView: globalThis,
+        activeElement: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+      const mkEl = (tag: string): DomEl => {
+        const attrs: Record<string, string> = {};
+        const children: DomEl[] = [];
+        const el: DomEl = {
+          nodeType: 1,
+          nodeName: tag.toUpperCase(),
+          tagName: tag.toUpperCase(),
+          ownerDocument: mockDoc,
+          parentNode: null,
+          parentElement: null,
+          style: {},
+          childNodes: children,
+          attributes: attrs,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          appendChild: (c) => { c.parentNode = el; c.parentElement = el; children.push(c); return c; },
+          removeChild: (c) => { const i = children.indexOf(c); if (i !== -1) children.splice(i, 1); c.parentNode = null; c.parentElement = null; return c; },
+          insertBefore: (c) => { c.parentNode = el; c.parentElement = el; children.push(c); return c; },
+          setAttribute: (k, v) => { attrs[k] = String(v); },
+          removeAttribute: (k) => { delete attrs[k]; },
+          getAttribute: (k) => attrs[k] ?? null,
+        };
+        return el;
+      };
+      mockDoc.createElement = (t: string) => mkEl(t);
+      mockDoc.createElementNS = (_ns: string, t: string) => mkEl(t);
+      mockDoc.createTextNode = (txt: string): DomEl => ({ nodeType: 3, nodeName: '#text', nodeValue: txt, parentNode: null, parentElement: null });
+      class MockNode {}
+      class MockElement extends MockNode {}
+      class MockHTMLElement extends MockElement {}
+      class MockHTMLIFrameElement extends MockHTMLElement {}
+      const g = globalThis as unknown as Record<string, unknown>;
+      g.Node = MockNode;
+      g.Element = MockElement;
+      g.HTMLElement = MockHTMLElement;
+      g.HTMLIFrameElement = MockHTMLIFrameElement;
+      g.window = globalThis;
+      g.IS_REACT_ACT_ENVIRONMENT = true;
+      g.document = mockDoc;
+      const container = mkEl('DIV');
+      root = createRoot(container as unknown as HTMLElement);
+      const getAllText = (n: DomEl): string =>
+        n.nodeType === 3 ? (n.nodeValue || '') : ((n.childNodes || []).map(getAllText).join('') || n.textContent || '');
+      return {
+        container,
+        getAllText: () => getAllText(container),
+        renderScreen: async () => {
+          await act(async () => {
+            root!.render(
+              <NavigationProvider initialTab="activity">
+                <TicketDetailScreen eventId="evt_ml_int" ticketId={props?.ticketId ?? 'tkt_ml_int'} originatingTab="activity" />
+              </NavigationProvider>
+            );
+          });
+        },
+      };
+    }
+
+    function mockTicketHooks(opts: {
+      samples: Array<{ d: number; q: number; t: number; w: number; v?: number }>;
+      activeWaitingCount?: number;
+      peopleAhead?: number;
+      currentlyServingSequence?: number;
+    }) {
+      vi.spyOn(useMyTicketsModule, 'useMyTickets').mockReturnValue({
+        activeTickets: [{
+          id: 'tkt_ml_int',
+          eventId: 'evt_ml_int',
+          eventTitle: 'Advising Center',
+          eventCategory: 'EDUCATION',
+          status: 'WAITING',
+          displayToken: '#M-10',
+          tokenSequence: 10,
+          sessionId: '2026-11-30',
+          type: 'LIVE_QUEUE',
+          createdAt: '2026-11-30T10:00:00Z',
+        }],
+        historyTickets: [],
+        appointments: [],
+        loading: false,
+        isRefreshing: false,
+        error: null,
+        refresh: vi.fn().mockResolvedValue(undefined),
+      });
+      const sum = opts.samples.reduce((s, x) => s + x.d, 0);
+      vi.spyOn(useLiveTicketModule, 'useLiveTicket').mockReturnValue({
+        ticket: { id: 'tkt_ml_int', status: 'WAITING', queueData: { tokenSequence: 10, displayToken: '#M-10' } },
+        session: {
+          id: '2026-11-30',
+          status: 'ACTIVE',
+          queueState: {
+            currentlyServingSequence: opts.currentlyServingSequence ?? 4,
+            activeWaitingCount: opts.activeWaitingCount ?? 3,
+          },
+          effectiveQueueConfig: { defaultServiceTimeMins: 10 },
+        },
+        peopleAhead: opts.peopleAhead ?? 2,
+        serviceTelemetry: {
+          schemaVersion: 2,
+          completedCount: opts.samples.length,
+          validObservationCount: opts.samples.length,
+          totalValidServiceMins: Number(sum.toFixed(2)),
+          rollingAvgServiceMins: opts.samples.length ? Number((sum / opts.samples.length).toFixed(2)) : null,
+          recentSamples: opts.samples,
+        },
+        eventTimezone: 'UTC',
+        loading: false,
+        error: null,
+        isLive: true,
+        refreshWaitPosition: vi.fn().mockResolvedValue(undefined),
+      });
+    }
+
+    it('renders synchronous Data-adjusted fallback initially then upgrades React DOM to ML-assisted estimate via real TFJS predictAdaptiveWaitTime', async () => {
+      predictorModule._clearPredictionCacheForTesting();
+      const samples32 = Array.from({ length: 32 }, (_, i) => {
+        const q = (i % 6) + 1;
+        return {
+          d: Number((4 + 1.5 * q).toFixed(2)),
+          q,
+          t: 0.3 + (i % 8) * 0.05,
+          w: (i % 5) / 6,
+          v: 2,
+        };
+      });
+      mockTicketHooks({ samples: samples32, activeWaitingCount: 5, peopleAhead: 3 });
+
+      const { renderScreen, getAllText } = setupDomAndRender();
+      await renderScreen();
+
+      // Wait for real lazy import('@tensorflow/tfjs') + model.fit + holdout validation inside useEffect
+      for (let i = 0; i < 40; i++) {
+        if (getAllText().includes('ML-assisted estimate')) break;
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 150));
+        });
+      }
+
+      const domText = getAllText();
+      expect(domText).toContain('ML-assisted estimate');
+      expect(domText).toMatch(/~\d+–\d+ min/);
+    }, 20_000);
+
+    it('retains Data-adjusted fallback cleanly when holdout MAE fails or samples are insufficient, and avoids state updates after unmount', async () => {
+      predictorModule._clearPredictionCacheForTesting();
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      // 1) Insufficient schema-v2 samples (< 30): stays Data-adjusted without invoking TFJS
+      const samples12 = Array.from({ length: 12 }, (_, i) => ({ d: 7 + (i % 3), q: 2, t: 0.4, w: 0.5, v: 2 }));
+      mockTicketHooks({ samples: samples12 });
+      const { renderScreen, getAllText } = setupDomAndRender();
+      await renderScreen();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      expect(getAllText()).toContain('Data-adjusted estimate');
+
+      // 2) Sufficient samples (>=30) that fail MAE acceptance gate -> stays Data-adjusted
+      const tricky32 = Array.from({ length: 32 }, (_, i) =>
+        i < 24
+          ? { d: i % 2 === 0 ? 4 : 20, q: i % 2 === 0 ? 1 : 10, t: 0.5, w: 0.5, v: 2 }
+          : { d: 11, q: 10, t: 0.5, w: 0.5, v: 2 }
+      );
+      mockTicketHooks({ samples: tricky32 });
+      await renderScreen();
+      for (let i = 0; i < 20; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 50));
+        });
+      }
+      expect(getAllText()).toContain('Data-adjusted estimate');
+
+      // 3) Unmount immediately while pending async prediction is in flight -> no console.error
+      predictorModule._clearPredictionCacheForTesting();
+      const valid32 = Array.from({ length: 32 }, (_, i) => {
+        const q = (i % 6) + 1;
+        return { d: Number((4 + 1.5 * q).toFixed(2)), q, t: 0.3 + (i % 8) * 0.05, w: (i % 5) / 6, v: 2 };
+      });
+      mockTicketHooks({ samples: valid32 });
+      await renderScreen();
+      await act(async () => {
+        root!.unmount();
+        root = null;
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
+      });
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+
+      // 4) TFJS chunk/prediction rejection & NaN invalid prediction fallback cleanly to Data-adjusted estimate
+      const origPredict = predictorModule.predictAdaptiveWaitTime;
+      const spyPredict = vi.spyOn(predictorModule, 'predictAdaptiveWaitTime');
+      try {
+        spyPredict.mockRejectedValueOnce(new Error('Simulated dynamic chunk load error'));
+        mockTicketHooks({ samples: valid32 });
+        const domLoadFail = setupDomAndRender();
+        await domLoadFail.renderScreen();
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 30));
+        });
+        expect(domLoadFail.getAllText()).toContain('Data-adjusted estimate');
+        await act(async () => {
+          root?.unmount();
+          root = null;
+        });
+
+        spyPredict.mockImplementationOnce(async (inp) =>
+          origPredict({
+            ...inp,
+            loadTfjsFn: async () => ({
+              ready: async () => {},
+              sequential: () => ({
+                compile: () => {},
+                fit: async () => ({}),
+                layers: [{ getWeights: () => [{ dataSync: () => [0, 0, 0, 0] }, { dataSync: () => [NaN] }] }],
+                dispose: () => {},
+              }),
+              layers: { dense: () => ({}) },
+              regularizers: { l2: () => ({}) },
+              train: { adam: () => ({}) },
+              tensor2d: () => ({ dispose: () => {} }),
+              scalar: () => ({}),
+              tidy: <T,>(fn: () => T) => fn(),
+            }) as unknown as predictorModule.TfjsModule,
+          })
+        );
+        predictorModule._clearPredictionCacheForTesting();
+        const domNanFail = setupDomAndRender();
+        await domNanFail.renderScreen();
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 30));
+        });
+        expect(domNanFail.getAllText()).toContain('Data-adjusted estimate');
+      } finally {
+        spyPredict.mockRestore();
+      }
+    }, 15_000);
   });
 });

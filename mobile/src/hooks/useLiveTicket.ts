@@ -48,57 +48,90 @@ export function useLiveTicket(
 
   const activeTicketKeyRef = useRef<string | null>(null);
   const currentTicketStatusRef = useRef<string | null>(null);
+  const currentTicketSessionIdRef = useRef<string | null>(null);
   const waitPosRequestIdRef = useRef<number>(0);
+  const telemetryRequestIdRef = useRef<number>(0);
+  const hasTelemetryForActiveServingRef = useRef<boolean>(false);
+  const lastTelemetryServingSeqRef = useRef<number | null>(null);
+  const initialWaitingFetchStartedRef = useRef<boolean>(false);
+  const initialSessionProgressHandledRef = useRef<boolean>(false);
 
-  const queryWaitPosition = useCallback(async (evId: string, tkId: string): Promise<void> => {
-    const requestId = ++waitPosRequestIdRef.current;
-    const targetKey = `${evId}:${tkId}`;
+  const queryWaitPosition = useCallback(
+    async (
+      evId: string,
+      tkId: string,
+      options?: { includeTelemetry?: boolean }
+    ): Promise<void> => {
+      const targetKey = `${evId}:${tkId}`;
+      const posRequestId = ++waitPosRequestIdRef.current;
+      const shouldFetchTelemetry = options?.includeTelemetry ?? true;
+      const telRequestId = shouldFetchTelemetry ? ++telemetryRequestIdRef.current : telemetryRequestIdRef.current;
 
-    const telemetryQuery =
-      typeof trpc.tickets.getServiceTelemetry?.query === 'function'
-        ? trpc.tickets.getServiceTelemetry.query({ eventId: evId, ticketId: tkId })
-        : Promise.resolve(null);
+      const telemetryQuery =
+        shouldFetchTelemetry && typeof trpc.tickets.getServiceTelemetry?.query === 'function'
+          ? trpc.tickets.getServiceTelemetry.query({ eventId: evId, ticketId: tkId })
+          : null;
 
-    const [posRes, telRes] = await Promise.allSettled([
-      trpc.tickets.getWaitPosition.query({
-        eventId: evId,
-        ticketId: tkId,
-      }),
-      telemetryQuery,
-    ]);
+      const [posRes, telRes] = await Promise.allSettled([
+        trpc.tickets.getWaitPosition.query({
+          eventId: evId,
+          ticketId: tkId,
+        }),
+        telemetryQuery ?? Promise.resolve(null),
+      ]);
 
-    if (requestId !== waitPosRequestIdRef.current || activeTicketKeyRef.current !== targetKey) {
-      return;
-    }
+      if (activeTicketKeyRef.current !== targetKey || currentTicketStatusRef.current !== 'WAITING') {
+        return;
+      }
 
-    if (posRes.status === 'fulfilled') {
-      setPeopleAhead(posRes.value.peopleAhead);
-    } else {
-      console.warn('[QueueFlow Mobile] Failed to query authoritative wait position:', posRes.reason);
-    }
+      if (posRequestId === waitPosRequestIdRef.current) {
+        if (posRes.status === 'fulfilled') {
+          setPeopleAhead(posRes.value.peopleAhead);
+        } else {
+          console.warn('[QueueFlow Mobile] Failed to query authoritative wait position:', posRes.reason);
+        }
+      }
 
-    if (telRes.status === 'fulfilled' && telRes.value) {
-      setServiceTelemetry(telRes.value.telemetry);
-      setEventTimezone(telRes.value.timezone);
-    }
-  }, []);
+      if (
+        shouldFetchTelemetry &&
+        telRequestId === telemetryRequestIdRef.current &&
+        telRes.status === 'fulfilled' &&
+        telRes.value
+      ) {
+        hasTelemetryForActiveServingRef.current = true;
+        setServiceTelemetry(telRes.value.telemetry);
+        setEventTimezone(telRes.value.timezone);
+      }
+    },
+    []
+  );
 
   const refreshWaitPosition = useCallback(async (): Promise<void> => {
     if (!eventId || !ticketId) return;
     if (currentTicketStatusRef.current === 'WAITING') {
-      await queryWaitPosition(eventId, ticketId);
+      await queryWaitPosition(eventId, ticketId, { includeTelemetry: true });
     } else if (currentTicketStatusRef.current === 'NEXT') {
+      ++waitPosRequestIdRef.current;
+      ++telemetryRequestIdRef.current;
       setPeopleAhead(0);
     } else {
+      ++waitPosRequestIdRef.current;
+      ++telemetryRequestIdRef.current;
       setPeopleAhead(null);
     }
   }, [eventId, ticketId, queryWaitPosition]);
 
   useEffect(() => {
     if (!eventId || !ticketId) {
+      activeTicketKeyRef.current = null;
+      currentTicketStatusRef.current = null;
+      currentTicketSessionIdRef.current = null;
+      ++waitPosRequestIdRef.current;
+      ++telemetryRequestIdRef.current;
       setTicket(null);
       setSession(null);
       setPeopleAhead(null);
+      setServiceTelemetry(null);
       setLoading(false);
       setIsLive(false);
       setError(null);
@@ -115,6 +148,12 @@ export function useLiveTicket(
 
     const targetKey = `${eventId}:${ticketId}`;
     activeTicketKeyRef.current = targetKey;
+    currentTicketStatusRef.current = null;
+    currentTicketSessionIdRef.current = null;
+    hasTelemetryForActiveServingRef.current = false;
+    lastTelemetryServingSeqRef.current = null;
+    initialWaitingFetchStartedRef.current = false;
+    initialSessionProgressHandledRef.current = false;
     setLoading(true);
     setError(null);
 
@@ -127,30 +166,62 @@ export function useLiveTicket(
         onTicketUpdate: (updatedTicket) => {
           if (activeTicketKeyRef.current !== targetKey) return;
 
+          const prevStatus = currentTicketStatusRef.current;
+          const prevSessionId = currentTicketSessionIdRef.current;
           currentTicketStatusRef.current = updatedTicket.status;
+          currentTicketSessionIdRef.current = updatedTicket.sessionId ?? null;
           setTicket(updatedTicket);
           setLoading(false);
           setIsLive(true);
           setError(null);
 
-          // Update people ahead based on authoritative status
+          // Update people ahead based on authoritative status without triggering duplicate WAITING queries
           if (updatedTicket.status === 'WAITING') {
-            queryWaitPosition(eventId, ticketId);
-          } else if (updatedTicket.status === 'NEXT') {
-            setPeopleAhead(0);
+            if (prevStatus !== 'WAITING' || prevSessionId !== (updatedTicket.sessionId ?? null)) {
+              initialWaitingFetchStartedRef.current = true;
+              void queryWaitPosition(eventId, ticketId, { includeTelemetry: true });
+            }
           } else {
-            setPeopleAhead(null);
+            ++waitPosRequestIdRef.current;
+            ++telemetryRequestIdRef.current;
+            initialWaitingFetchStartedRef.current = false;
+            if (updatedTicket.status === 'NEXT') {
+              setPeopleAhead(0);
+            } else {
+              setPeopleAhead(null);
+            }
           }
         },
         onSessionUpdate: (updatedSession) => {
           if (activeTicketKeyRef.current !== targetKey) return;
           setSession(updatedSession);
         },
-        onSessionQueueProgress: () => {
+        onSessionQueueProgress: (updatedSession) => {
           if (activeTicketKeyRef.current !== targetKey) return;
-          if (currentTicketStatusRef.current === 'WAITING') {
-            queryWaitPosition(eventId, ticketId);
+          if (currentTicketStatusRef.current !== 'WAITING') return;
+
+          const newServingSeq =
+            typeof updatedSession.queueState?.currentlyServingSequence === 'number'
+              ? updatedSession.queueState.currentlyServingSequence
+              : null;
+
+          // Skip duplicate initial-mount query when onTicketUpdate already kicked off WAITING fetch
+          if (!initialSessionProgressHandledRef.current) {
+            initialSessionProgressHandledRef.current = true;
+            lastTelemetryServingSeqRef.current = newServingSeq;
+            if (initialWaitingFetchStartedRef.current) {
+              return;
+            }
           }
+
+          const servingChanged = newServingSeq !== lastTelemetryServingSeqRef.current;
+          lastTelemetryServingSeqRef.current = newServingSeq;
+          const shouldFetchTelemetry =
+            servingChanged || !hasTelemetryForActiveServingRef.current;
+
+          void queryWaitPosition(eventId, ticketId, {
+            includeTelemetry: shouldFetchTelemetry,
+          });
         },
         onError: (errMsg) => {
           if (activeTicketKeyRef.current !== targetKey) return;
@@ -163,6 +234,10 @@ export function useLiveTicket(
 
     return () => {
       activeTicketKeyRef.current = null;
+      currentTicketStatusRef.current = null;
+      currentTicketSessionIdRef.current = null;
+      ++waitPosRequestIdRef.current;
+      ++telemetryRequestIdRef.current;
       unsubscribe();
     };
   }, [eventId, ticketId, user?.uid, queryWaitPosition]);
