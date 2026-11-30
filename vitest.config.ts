@@ -1,10 +1,14 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, configDefaults } from 'vitest/config';
 import path from 'path';
 
 export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.{test,spec}.?(c|m)[jt]s?(x)'],
+    exclude: [
+      ...configDefaults.exclude,
+      ...(process.env.FIRESTORE_EMULATOR_HOST ? [] : ['tests/**/*.emulator.test.*']),
+    ],
     alias: {
       '@': path.resolve(__dirname, './src'),
       'server-only': path.resolve(__dirname, './node_modules/server-only/empty.js'),
