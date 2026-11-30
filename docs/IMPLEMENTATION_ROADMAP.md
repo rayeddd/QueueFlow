@@ -399,40 +399,40 @@ This document is the single source of truth for implementation progress and what
       * *Known Capacitor Implementation Detail*: Capacitor 8's `Bridge` caches `'denied'` in `PluginPermStates.xml` and `PushNotificationsPlugin.requestPermissions()` returns early when already granted; while `checkPermissions()` accurately returns `'granted'` when permission is granted, that stale cached entry is not automatically cleared by Android Settings permission toggles (implementation detail in Capacitor Android, not a QueueFlow defect).
 
 ## Phase 11 — Generative AI
-* [~] **11.1** AI assistant interface and backend route.
-  * *Status*: `[~]` *(Implemented locally in `R3-A`; live Gemini/OpenAI provider & APK verification pending `Phase R5`)*
+* [x] **11.1** AI assistant interface and backend route.
+  * *Status*: `[x]` *(Complete — `R5-E` deployed at `dpl_6a4ZiTTxnfnLusKSeV2r3A1pE9kz` [`2048` maxOutputTokens / `256` thinkingBudget / `truncated` metadata & banners] and verified live against `gemini-2.5-flash` on Web and rebuilt `app-debug.apk` [`2ddf13f3...`] on Xiaomi `51c6b922`; `86/86` files / `1,544/1,544` Vitest tests)*
   * *Reqs*: REQ-23
   * *Deliverable*: Chat UI and secure route handler.
   * *Acceptance*: User can submit a message and receive an AI response.
-* [~] **11.2** Server-side API key handling.
-  * *Status*: `[~]` *(Implemented locally & secret-scanned clean; live Vercel/provider key validation pending `Phase R5`)*
+* [x] **11.2** Server-side API key handling.
+  * *Status*: `[x]` *(Complete — `GEMINI_API_KEY` provisioned server-side in Vercel Production, `AIza` & `AQ.` supported in `src/server/ai/provider.ts`, zero secrets in Next client or rebuilt `app-debug.apk` JS bundles/logs)*
   * *Deliverable*: Node.js environment usage.
   * *Acceptance*: API keys are not exposed in client-side bundles.
-* [~] **11.3** Input validation, rate limiting, safe error handling, and usage controls.
-  * *Status*: `[~]` *(Implemented locally in `R3-A`/`R4-B`/`R4-B.1`; live throttling & emulator rules verification pending `Phase R5`)*
+* [x] **11.3** Input validation, rate limiting, safe error handling, and usage controls.
+  * *Status*: `[x]` *(Complete — `R5-E.1.1` mandatory Firebase ID token auth before body parse/rate limit/Firestore/provider verified live [`401` unauth], `chat-route.test.ts` [`17/17`] + `rate-limit.test.ts` verify `429` throttling, bounded `9s` provider timeout `503` fallback observed cleanly on device before `200` retry)*
   * *Deliverable*: Protection logic.
   * *Acceptance*: Excessive requests from a single client are rejected.
-* [~] **11.4** QueueFlow-specific contextual assistance.
-  * *Status*: `[~]` *(Implemented locally via `src/server/ai/context.ts`, `memory.ts`, and `prompt.ts`; live QA pending `Phase R5`)*
+* [x] **11.4** QueueFlow-specific contextual assistance.
+  * *Status*: `[x]` *(Complete — Live Production Gemini Turn 1 + Turn 2 continuation, grounded catalog links, and History/remembered context verified on Web [`R5-E.2.2`] and Xiaomi `51c6b922` [`R5-E.2.3-M`])*
   * *Deliverable*: System prompt engineering.
   * *Acceptance*: AI relies on provided event/queue context to answer questions.
-* [~] **11.5** Clear distinction between actual database-backed answers and general AI-generated advice.
-  * *Status*: `[~]` *(Implemented locally in `ChatClient.tsx` & `AiChatScreen.tsx`; live QA pending `Phase R5`)*
+* [x] **11.5** Clear distinction between actual database-backed answers and general AI-generated advice.
+  * *Status*: `[x]` *(Complete — Read-only `QueueFlow AI` banner, `LIVE CATALOG FALLBACK (AI UNAVAILABLE)` notice, and `truncated` warning banner verified across Web `ChatClient.tsx` & Mobile `AiChatScreen.tsx` / Xiaomi `51c6b922`)*
   * *Deliverable*: Disclaimers/UI styling.
   * *Acceptance*: AI responses are clearly demarcated from authoritative host information.
 
 ## Phase 12 — On-device machine learning
 * [~] **12.1** TensorFlow.js wait-time prediction model and pipeline.
-  * *Status*: `[~]` *(Implemented locally in `R3-B` via `ml/features.ts` & `ml/predictor.ts`; live telemetry & WebView verification pending `Phase R5`)*
+  * *Status*: `[~]` *(Hardened in `R5-F.1` + `R5-F.2-M`: `resolveInferenceQueueDepth` alignment, Mobile cancel-refresh/dedup fixes, genuine Tier 3 React DOM test `25/25` + `14/14` + `15/15`, `demo-queueflow-rules` Emulator `14/14`, desktop Node TFJS timings, and Mobile/Next builds; Production read-only audit found `0` `telemetry/service` docs across `9` events so live Tier 2/3 & APK runtime remain open in `Phase R5`)*
   * *Reqs*: REQ-12
   * *Deliverable*: Local TFJS prediction logic.
   * *Acceptance*: Inference is demonstrated locally on the user's device without a remote ML server API call.
 * [~] **12.2** Baseline fallback implementation.
-  * *Status*: `[~]` *(Tier 1 baseline & Tier 2 Winsorized EWMA verified locally; live telemetry pending `Phase R5`)*
+  * *Status*: `[~]` *(Tier 1 baseline active on all `6` Production live-queue events; Tier 2 Winsorized EWMA + `resolveInferenceQueueDepth` continuity verified in `wait-time-prediction.test.ts` `14/14`; live Production `>= 5` sample run pending `Phase R5`)*
   * *Deliverable*: Cold-start math fallback.
   * *Acceptance*: The baseline fallback works correctly when training examples are insufficient.
 * [~] **12.3** Model loading, validation, and failure fallback.
-  * *Status*: `[~]` *(Holdout gating & fail-safe fallback unit-tested locally; live APK WebView check pending `Phase R5`)*
+  * *Status*: `[~]` *(Pre-loader rejected-model cache fast-path `0.49 ms`, holdout gating, React unmount/load-error/`NaN` fallbacks verified in `active-tickets.test.tsx` `25/25` & `wait-time-prediction.test.ts` `14/14`; live Android WebView timing pending `Phase R5`)*
   * *Deliverable*: Lazy load handling.
   * *Acceptance*: A failure to load the TFJS bundle gracefully reverts to the baseline without breaking the UI.
 
@@ -480,11 +480,11 @@ This document is the single source of truth for implementation progress and what
 
 ## Phase 16 — Quality assurance and integration
 * [~] **16.1** ESLint, TypeScript, production build, and formatting/diff checks.
-  * *Status*: `[~]` *(Root & mobile `tsc`, `eslint`, full Vitest, Next & Vite production builds, and `git diff --check` verified locally post-R4; re-verify post-R5 release edits)*
+  * *Status*: `[~]` *(Root & mobile `tsc`, `eslint`, full Vitest [`86/86` files / `1,550/1,550` tests], Firestore Emulator rules suite `14/14`, Next & Vite production builds, `R5-E.2.3-M` Android APK debug build [`2ddf13f3...`], and `git diff --check` verified; `R5-D` signed release, `R5-F` live deploy/device sync, `R5-G`, and `R5-H` remain open)*
   * *Deliverable*: CI-ready commands.
   * *Acceptance*: `npm run lint` and `npm run build` pass with zero errors.
 * [~] **16.2** End-to-end critical user journeys.
-  * *Status*: `[~]` *(Prior `6.6.x` E2E verified pre-6.8.1; full post-R4 Web/APK/Firebase regression queued for `Phase R5`)*
+  * *Status*: `[~]` *(Prior `6.6.x` E2E verified pre-6.8.1; `R5-A`–`R5-C`, `R5-D` read-only, `R5-E` [`R5-E.1`–`R5-E.2.3-M`] live GenAI Production + Xiaomi `51c6b922`, and `R5-F.1`/`R5-F.2-M` read-only ML audit + mobile ML hardening + Emulator validation complete; `R5-D` non-AI mutating device flows [`BLOCKED — Production mutation authorization required`] + signed release keystore + `VITE_GOOGLE_MAPS_API_KEY`, live ML accumulation/device sync [`R5-F`], `R5-G` Docker/CI, and `R5-H` Final Reconciliation open)*
   * *Deliverable*: Documented E2E validation.
   * *Acceptance*: A user can join, wait, be called, and review an event successfully.
 
