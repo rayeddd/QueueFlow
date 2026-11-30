@@ -252,6 +252,7 @@ const hoisted = vi.hoisted(() => ({
     uid: "web_uid_1",
     getIdToken: vi.fn().mockResolvedValue("web-id-token-1"),
   } as { uid: string; getIdToken: ReturnType<typeof vi.fn> } | null,
+  ensureAnonymousUserMock: vi.fn(),
   fetchMock: vi.fn(),
 }));
 
@@ -284,7 +285,7 @@ vi.mock("@/lib/auth/AuthContext", () => ({
     signOutUser: vi.fn(),
     sendVerificationEmail: vi.fn(),
     clearError: vi.fn(),
-    ensureAnonymousUser: vi.fn(),
+    ensureAnonymousUser: hoisted.ensureAnonymousUserMock,
   }),
 }));
 
@@ -527,4 +528,35 @@ describe("Phase R3-A.2 — Web ChatClient Integration", () => {
     });
     expect(collectText(findByTestId(container, "ai-history-panel"))).toContain("UID2 Salon Chat");
   });
+
+  it("5. provisions an anonymous Firebase session via ensureAnonymousUser when user starts null", async () => {
+    hoisted.authUser = null;
+    hoisted.ensureAnonymousUserMock.mockResolvedValueOnce({
+      uid: "web_anon_boot_1",
+      getIdToken: vi.fn().mockResolvedValue("web-anon-token-1"),
+    });
+
+    await act(async () => {
+      root!.render(<ChatClient />);
+      await flushMicrotasks();
+    });
+
+    await act(async () => {
+      setInputValue(findByTestId(container, "chat-message-input")!, "Check anonymous queue status");
+    });
+    await act(async () => {
+      submitForm(findByTestId(container, "chat-input-form")!);
+      await flushMicrotasks();
+    });
+
+    expect(hoisted.ensureAnonymousUserMock).toHaveBeenCalledTimes(1);
+    const postCall = hoisted.fetchMock.mock.calls.find(([u]) => u === "/api/ai/chat")!;
+    expect((postCall[1]?.headers as Record<string, string>).Authorization).toBe(
+      "Bearer web-anon-token-1"
+    );
+    expect(collectText(findByTestId(container, "chat-msg-assistant"))).toContain(
+      "City Clinic has 3 people waiting"
+    );
+  });
+
 });

@@ -52,23 +52,21 @@ export async function POST(req: NextRequest) {
   const corsHeaders = getAiCorsHeaders(origin, "POST, OPTIONS");
 
   try {
-    // 1. Optional Authentication: verify Bearer token if header is provided; reject invalid tokens cleanly.
-    let uid: string | null = null;
-    if (req.headers.get("authorization")) {
-      try {
-        const user = await authenticateRequest(req);
-        uid = user.uid;
-      } catch (authErr) {
-        return NextResponse.json(
-          {
-            error:
-              authErr instanceof AuthenticationError
-                ? authErr.message
-                : "Invalid authentication token.",
-          },
-          { status: 401, headers: corsHeaders }
-        );
-      }
+    // 1. Mandatory Firebase Authentication (supports both registered and anonymous Firebase ID tokens).
+    let uid: string;
+    try {
+      const user = await authenticateRequest(req);
+      uid = user.uid;
+    } catch (authErr) {
+      return NextResponse.json(
+        {
+          error:
+            authErr instanceof AuthenticationError
+              ? authErr.message
+              : "Invalid authentication token.",
+        },
+        { status: 401, headers: corsHeaders }
+      );
     }
 
     // 2. Parse & validate payload strictly (ignore/reject any client-supplied uid impersonation)
@@ -92,7 +90,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { message, conversationId: requestedConvId, history: clientHistory } = parsed.data;
+    const { message, conversationId: requestedConvId } = parsed.data;
 
     // 3. Enforce Rate Limiting (UID + IP)
     const rate = checkAiRateLimit({
@@ -117,30 +115,18 @@ export async function POST(req: NextRequest) {
 
     const { adminFirestore } = getFirebaseAdmin();
 
-    // 4. Server-loaded authoritative history for authenticated conversations only;
-    //    never trust client-supplied assistant turns as trusted model history.
-    let existingMemory = null;
-    let promptHistory: ProviderHistoryTurn[] = [];
-    let untrustedPriorTurns: ProviderHistoryTurn[] | undefined;
-    if (uid) {
-      const loaded = await loadConversationAndMemory({
-        db: adminFirestore,
-        uid,
-        conversationId: requestedConvId,
-      });
-      existingMemory = loaded.memory;
-      promptHistory = loaded.recentMessages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      }));
-    } else if (requestedConvId) {
-      return NextResponse.json(
-        { error: "Authentication required to continue a saved conversation." },
-        { status: 401, headers: corsHeaders }
-      );
-    } else if (clientHistory && clientHistory.length > 0) {
-      untrustedPriorTurns = clientHistory;
-    }
+    // 4. Server-loaded authoritative history strictly for verified uid;
+    //    never promote or merge client-supplied history turns.
+    const loaded = await loadConversationAndMemory({
+      db: adminFirestore,
+      uid,
+      conversationId: requestedConvId,
+    });
+    const existingMemory = loaded.memory;
+    const promptHistory: ProviderHistoryTurn[] = loaded.recentMessages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
 
     // 5. Assemble grounded live QueueFlow Firestore context
     const context = await buildQueueFlowAiContext({
@@ -155,7 +141,6 @@ export async function POST(req: NextRequest) {
       liveContextJson: context.promptContextJson,
       memorySummary: existingMemory?.summary ?? null,
       history: promptHistory,
-      untrustedPriorTurns,
       userMessage: message,
     });
 
@@ -175,23 +160,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 7. Persist turn & compact memory strictly scoped to authenticated uid
-    let savedConversationId: string | undefined;
-    let updatedMemorySummary: string | undefined;
-    if (uid) {
-      const saved = await saveConversationTurn({
-        db: adminFirestore,
-        uid,
-        conversationId: requestedConvId,
-        userMessage: message,
-        assistantReply: aiResult.text,
-        mode: "ai",
-        groundedEvents: context.groundedEvents,
-        existingMemory,
-      });
-      savedConversationId = saved.conversationId;
-      updatedMemorySummary = saved.memory.summary;
-    }
+    // 7. Persist turn & compact memory strictly scoped to verified Firebase uid
+    const saved = await saveConversationTurn({
+      db: adminFirestore,
+      uid,
+      conversationId: requestedConvId,
+      userMessage: message,
+      assistantReply: aiResult.text,
+      mode: "ai",
+      groundedEvents: context.groundedEvents,
+      existingMemory,
+    });
 
     return NextResponse.json(
       {
@@ -202,8 +181,8 @@ export async function POST(req: NextRequest) {
         model: aiResult.model,
         disclaimer: AI_DISCLAIMER_TEXT,
         groundedEvents: context.groundedEvents,
-        ...(savedConversationId ? { conversationId: savedConversationId } : {}),
-        ...(updatedMemorySummary !== undefined ? { memorySummary: updatedMemorySummary } : {}),
+        conversationId: saved.conversationId,
+        memorySummary: saved.memory.summary,
       },
       { status: 200, headers: corsHeaders }
     );

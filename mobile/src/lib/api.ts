@@ -1020,6 +1020,7 @@ export interface AiChatRequest {
   message: string;
   conversationId?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  authToken?: string;
   signal?: AbortSignal;
 }
 
@@ -1059,12 +1060,18 @@ export interface AiMemoryProfile {
 }
 
 async function buildAiAuthHeaders(
-  extraHeaders: Record<string, string> = {}
+  extraHeaders: Record<string, string> = {},
+  explicitToken?: string
 ): Promise<{ headers: Record<string, string>; hasAuthToken: boolean }> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     ...extraHeaders,
   };
+
+  if (explicitToken) {
+    headers.Authorization = `Bearer ${explicitToken}`;
+    return { headers, hasAuthToken: true };
+  }
 
   const { auth, isConfigured } = getMobileFirebaseClient();
   if (isConfigured && auth?.currentUser) {
@@ -1111,7 +1118,10 @@ export async function sendAiChatMessage(request: AiChatRequest): Promise<AiChatR
   if (!isConfigured) throw new Error(error || 'API origin not configured');
 
   const endpoint = new URL('/api/ai/chat', url);
-  const { headers } = await buildAiAuthHeaders({ 'Content-Type': 'application/json' });
+  const { headers } = await buildAiAuthHeaders(
+    { 'Content-Type': 'application/json' },
+    request.authToken
+  );
 
   let res: Response;
   try {

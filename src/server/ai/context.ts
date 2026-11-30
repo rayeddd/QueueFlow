@@ -466,11 +466,31 @@ export async function buildQueueFlowAiContext(params: {
         .get(),
     ]);
 
+    // Filter to active ticket/appointment candidates BEFORE fetching parent events so completed/cancelled history does not incur wasted db.getAll reads.
+    const activeTicketCandidates = ticketsSnap.docs
+      .map((doc) => {
+        const d = doc.data();
+        const status = typeof d.status === "string" ? d.status : "";
+        const type = typeof d.type === "string" ? d.type : "LIVE_QUEUE";
+        const isActiveAppt =
+          type === "APPOINTMENT" && (status === "BOOKED" || status === "CHECKED_IN");
+        const isActiveQueue =
+          type !== "APPOINTMENT" &&
+          (status === "WAITING" || status === "NEXT" || status === "CALLED");
+        if (!isActiveAppt && !isActiveQueue) return null;
+        const parts = doc.ref.path.split("/");
+        const eventId = parts.length >= 2 && parts[0] === "events" ? parts[1] : "";
+        return { data: d, status, isActiveAppt, eventId };
+      })
+      .filter(
+        (c): c is { data: Record<string, unknown>; status: string; isActiveAppt: boolean; eventId: string } =>
+          c !== null
+      );
+
     const relevantEventIds = new Set<string>();
-    for (const doc of ticketsSnap.docs) {
-      const parts = doc.ref.path.split("/");
-      if (parts.length >= 2 && parts[0] === "events") {
-        relevantEventIds.add(parts[1]);
+    for (const candidate of activeTicketCandidates) {
+      if (candidate.eventId) {
+        relevantEventIds.add(candidate.eventId);
       }
     }
 
@@ -487,15 +507,12 @@ export async function buildQueueFlowAiContext(params: {
       }
     }
 
-    for (const doc of ticketsSnap.docs) {
-      const d = doc.data();
-      const status = typeof d.status === "string" ? d.status : "";
-      const type = typeof d.type === "string" ? d.type : "LIVE_QUEUE";
-      const parts = doc.ref.path.split("/");
-      const eventId = parts.length >= 2 && parts[0] === "events" ? parts[1] : "";
+    const queueResolutionPromises: Array<Promise<Record<string, unknown>>> = [];
+    for (const candidate of activeTicketCandidates) {
+      const { data: d, status, isActiveAppt, eventId } = candidate;
       const eventTitle = eventTitleLookup.get(eventId) || wrapUntrusted("QueueFlow Event", 40);
 
-      if (type === "APPOINTMENT" && (status === "BOOKED" || status === "CHECKED_IN")) {
+      if (isActiveAppt) {
         const apptData = (d.apptData as Record<string, unknown> | undefined) ?? {};
         callerAppointments.push({
           eventId,
@@ -505,65 +522,70 @@ export async function buildQueueFlowAiContext(params: {
           displayTime: typeof apptData.displayTime === "string" ? apptData.displayTime : null,
           timezone: typeof apptData.timezone === "string" ? apptData.timezone : null,
         });
-      } else if (status === "WAITING" || status === "NEXT" || status === "CALLED") {
+      } else {
         const qData = (d.queueData as Record<string, unknown> | undefined) ?? {};
         const tokenSequence =
           typeof qData.tokenSequence === "number" ? qData.tokenSequence : null;
         const sessionId = typeof d.sessionId === "string" ? d.sessionId : null;
 
-        let peopleAhead: number | null = null;
-        let sessionStatus = "UNAVAILABLE";
-        let sessionDataAvailable = false;
+        queueResolutionPromises.push(
+          (async () => {
+            let peopleAhead: number | null = null;
+            let sessionStatus = "UNAVAILABLE";
+            let sessionDataAvailable = false;
 
-        if (eventId && sessionId) {
-          const sessSnap = await params.db
-            .collection("events")
-            .doc(eventId)
-            .collection("sessions")
-            .doc(sessionId)
-            .get();
-          if (sessSnap.exists) {
-            sessionDataAvailable = true;
-            sessionStatus =
-              typeof sessSnap.data()?.status === "string" ? sessSnap.data()!.status : "ACTIVE";
-          }
-        }
+            if (eventId && sessionId) {
+              const sessSnap = await params.db
+                .collection("events")
+                .doc(eventId)
+                .collection("sessions")
+                .doc(sessionId)
+                .get();
+              if (sessSnap.exists) {
+                sessionDataAvailable = true;
+                sessionStatus =
+                  typeof sessSnap.data()?.status === "string" ? sessSnap.data()!.status : "ACTIVE";
+              }
+            }
 
-        // Authoritative queue-position semantics from tickets.ts (getWaitPosition):
-        // CALLED & NEXT yield peopleAhead = 0; WAITING queries ahead count when session exists.
-        if (status === "CALLED" || status === "NEXT") {
-          peopleAhead = 0;
-        } else if (
-          status === "WAITING" &&
-          sessionDataAvailable &&
-          eventId &&
-          sessionId &&
-          tokenSequence !== null
-        ) {
-          const aheadSnap = await params.db
-            .collection("events")
-            .doc(eventId)
-            .collection("tickets")
-            .where("sessionId", "==", sessionId)
-            .where("status", "==", "WAITING")
-            .where("queueData.tokenSequence", "<", tokenSequence)
-            .count()
-            .get();
-          peopleAhead = aheadSnap.data().count;
-        }
+            // Authoritative queue-position semantics from tickets.ts (getWaitPosition):
+            // CALLED & NEXT yield peopleAhead = 0; WAITING queries ahead count when session exists.
+            if (status === "CALLED" || status === "NEXT") {
+              peopleAhead = 0;
+            } else if (
+              status === "WAITING" &&
+              sessionDataAvailable &&
+              eventId &&
+              sessionId &&
+              tokenSequence !== null
+            ) {
+              const aheadSnap = await params.db
+                .collection("events")
+                .doc(eventId)
+                .collection("tickets")
+                .where("sessionId", "==", sessionId)
+                .where("status", "==", "WAITING")
+                .where("queueData.tokenSequence", "<", tokenSequence)
+                .count()
+                .get();
+              peopleAhead = aheadSnap.data().count;
+            }
 
-        callerTickets.push({
-          eventId,
-          eventTitle,
-          status,
-          displayToken: typeof qData.displayToken === "string" ? qData.displayToken : null,
-          peopleAhead,
-          sessionId,
-          sessionStatus,
-          sessionDataAvailable,
-        });
+            return {
+              eventId,
+              eventTitle,
+              status,
+              displayToken: typeof qData.displayToken === "string" ? qData.displayToken : null,
+              peopleAhead,
+              sessionId,
+              sessionStatus,
+              sessionDataAvailable,
+            };
+          })()
+        );
       }
     }
+    callerTickets.push(...(await Promise.all(queueResolutionPromises)));
 
     for (const hDoc of hostedSnap.docs) {
       const hd = hDoc.data();

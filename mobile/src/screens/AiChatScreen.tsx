@@ -50,7 +50,7 @@ const DEFAULT_DISCLAIMER =
   'AI-generated guidance based on QueueFlow records. Verify live queue positions and slot availability directly on event pages.';
 
 export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, ensureAnonymousUser } = useAuth();
   const nav = useOptionalNavigation();
   const currentUid = user?.uid ?? null;
   const [trackedUid, setTrackedUid] = useState<string | null>(currentUid);
@@ -70,19 +70,24 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
 
   if (trackedUid !== currentUid) {
+    const prevUid = trackedUid;
     setTrackedUid(currentUid);
-    setConversationId(null);
-    setMessages([]);
-    setConversations([]);
-    setMemorySummary(null);
-    setErrorBanner(null);
-    setRateLimitBanner(null);
-    setLastFailedPrompt(null);
+    // Reset thread UI on real UID change or sign-out, not when null -> initial anonymous session initializes.
+    if (prevUid !== null) {
+      setConversationId(null);
+      setMessages([]);
+      setConversations([]);
+      setMemorySummary(null);
+      setErrorBanner(null);
+      setRateLimitBanner(null);
+      setLastFailedPrompt(null);
+    }
   }
 
   const isMountedRef = useRef(true);
   const sendingRef = useRef(false);
   const activeUidRef = useRef<string | null>(currentUid);
+  const prevEffectUidRef = useRef<string | null>(currentUid);
   const autoSubmittedQueryRef = useRef<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
 
@@ -118,8 +123,12 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
 
   // Synchronize external refs and reload persisted conversations when active Firebase UID changes
   useEffect(() => {
+    const prevUid = prevEffectUidRef.current;
+    prevEffectUidRef.current = currentUid;
     activeUidRef.current = currentUid;
-    activeAbortRef.current?.abort();
+    if (prevUid !== null && prevUid !== currentUid) {
+      activeAbortRef.current?.abort();
+    }
     if (!authLoading && currentUid) {
       let cancelled = false;
       void Promise.resolve().then(() => {
@@ -138,7 +147,7 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
       const trimmed = rawText.trim();
       if (!trimmed || sendingRef.current) return;
 
-      const expectedUid = currentUid;
+      let expectedUid = currentUid;
       sendingRef.current = true;
       setSending(true);
       setErrorBanner(null);
@@ -160,17 +169,35 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
       activeAbortRef.current = controller;
 
       try {
-        const historyPayload = !expectedUid
-          ? messages.slice(-6).map((m) => ({
-              role: m.sender,
-              content: m.text,
-            }))
-          : undefined;
+        let authToken: string | undefined;
+        if (user && typeof user.getIdToken === 'function') {
+          try {
+            authToken = (await user.getIdToken()) || undefined;
+          } catch {
+            // Fall through to ensureAnonymousUser / currentUser check
+          }
+        } else if (!user && typeof ensureAnonymousUser === 'function') {
+          const anonUser = await ensureAnonymousUser();
+          if (anonUser) {
+            expectedUid = anonUser.uid;
+            activeUidRef.current = anonUser.uid;
+            authToken =
+              typeof anonUser.getIdToken === 'function'
+                ? (await anonUser.getIdToken()) || undefined
+                : undefined;
+          }
+        }
+
+        if (!expectedUid || !authToken) {
+          setErrorBanner('Unable to establish a Firebase session. Please try again.');
+          setLastFailedPrompt(trimmed);
+          return;
+        }
 
         const response = await sendAiChatMessage({
           message: trimmed,
           ...(conversationId ? { conversationId } : {}),
-          ...(historyPayload && historyPayload.length > 0 ? { history: historyPayload } : {}),
+          authToken,
           signal: controller.signal,
         });
 
@@ -253,7 +280,7 @@ export const AiChatScreen: FC<AiChatScreenProps> = ({ initialQuery }) => {
         }
       }
     },
-    [currentUid, conversationId, messages, loadConversationsList]
+    [currentUid, user, conversationId, ensureAnonymousUser, loadConversationsList]
   );
 
   // Auto-submit optional initialQuery once Auth initializes

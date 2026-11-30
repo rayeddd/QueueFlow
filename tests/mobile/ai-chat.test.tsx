@@ -257,6 +257,7 @@ const hoisted = vi.hoisted(() => ({
     uid: 'mobile_uid_1',
     getIdToken: vi.fn().mockResolvedValue('mobile-id-token-1'),
   } as { uid: string; getIdToken: ReturnType<typeof vi.fn> } | null,
+  ensureAnonymousUserMock: vi.fn(),
   pushRouteMock: vi.fn(),
   goBackMock: vi.fn(),
   selectTabMock: vi.fn(),
@@ -295,7 +296,7 @@ vi.mock('../../mobile/src/context/AuthContext', () => ({
     isAnonymous: false,
     isAuthenticated: Boolean(hoisted.authUser),
     signInAnonymously: vi.fn(),
-    ensureAnonymousUser: vi.fn(),
+    ensureAnonymousUser: hoisted.ensureAnonymousUserMock,
     signInWithEmail: vi.fn(),
     registerWithEmail: vi.fn(),
     signOutUser: vi.fn(),
@@ -600,4 +601,35 @@ describe('Phase R3-A.3 — Mobile QueueFlow AI Assistant', () => {
     expect(findByTestId(container, 'mobile-chat-empty-state')).not.toBeNull();
     expect(collectText(findByTestId(container, 'mobile-ai-history-panel'))).toContain('UID2 Thread');
   });
+
+  it('5. provisions an anonymous Firebase session via ensureAnonymousUser when mobile user starts null', async () => {
+    hoisted.authUser = null;
+    hoisted.ensureAnonymousUserMock.mockResolvedValueOnce({
+      uid: 'mobile_anon_boot_1',
+      getIdToken: vi.fn().mockResolvedValue('mobile-anon-token-1'),
+    });
+
+    await act(async () => {
+      root!.render(<AiChatScreen />);
+      await flushAsync();
+    });
+
+    await act(async () => {
+      setInputValue(findByTestId(container, 'mobile-chat-message-input')!, 'Guest queue question');
+    });
+    await act(async () => {
+      submitForm(findByTestId(container, 'mobile-chat-input-form')!);
+      await flushAsync();
+    });
+
+    expect(hoisted.ensureAnonymousUserMock).toHaveBeenCalledTimes(1);
+    const postCall = hoisted.fetchMock.mock.calls.find(([u]) => String(u).includes('/api/ai/chat'))!;
+    expect((postCall[1]?.headers as Record<string, string>).Authorization).toBe(
+      'Bearer mobile-anon-token-1'
+    );
+    expect(collectText(findByTestId(container, 'mobile-chat-msg-assistant'))).toContain(
+      'City Clinic currently has 4 people in line'
+    );
+  });
+
 });

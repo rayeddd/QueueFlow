@@ -61,7 +61,7 @@ const DEFAULT_DISCLAIMER =
 export default function ChatClient() {
   const searchParams = useSearchParams();
   const initialQuery = (searchParams.get("q") || "").trim();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, ensureAnonymousUser } = useAuth();
   const currentUid = user?.uid ?? null;
   const [trackedUid, setTrackedUid] = useState<string | null>(currentUid);
 
@@ -80,19 +80,24 @@ export default function ChatClient() {
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
 
   if (trackedUid !== currentUid) {
+    const prevUid = trackedUid;
     setTrackedUid(currentUid);
-    setConversationId(null);
-    setMessages([]);
-    setConversations([]);
-    setMemorySummary(null);
-    setErrorBanner(null);
-    setRateLimitBanner(null);
-    setLastFailedPrompt(null);
+    // Reset thread UI on real UID change or sign-out, not when null -> initial anonymous session initializes.
+    if (prevUid !== null) {
+      setConversationId(null);
+      setMessages([]);
+      setConversations([]);
+      setMemorySummary(null);
+      setErrorBanner(null);
+      setRateLimitBanner(null);
+      setLastFailedPrompt(null);
+    }
   }
 
   const isMountedRef = useRef(true);
   const sendingRef = useRef(false);
   const activeUidRef = useRef<string | null>(currentUid);
+  const prevEffectUidRef = useRef<string | null>(currentUid);
   const autoSubmittedQueryRef = useRef<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
 
@@ -104,14 +109,14 @@ export default function ChatClient() {
     };
   }, []);
 
-  const getBearerHeaders = useCallback(async (): Promise<Record<string, string>> => {
+  const getBearerHeaders = useCallback(async (targetUser = user): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (user && typeof user.getIdToken === "function") {
+    if (targetUser && typeof targetUser.getIdToken === "function") {
       try {
-        const token = await user.getIdToken();
+        const token = await targetUser.getIdToken();
         if (token) headers["Authorization"] = `Bearer ${token}`;
       } catch {
-        // Proceed without token if transient token fetch fails
+        // Handled by caller fallback / auth error handling
       }
     }
     return headers;
@@ -147,8 +152,12 @@ export default function ChatClient() {
 
   // Synchronize external refs and reload persisted conversations when active Firebase UID changes
   useEffect(() => {
+    const prevUid = prevEffectUidRef.current;
+    prevEffectUidRef.current = currentUid;
     activeUidRef.current = currentUid;
-    activeAbortRef.current?.abort();
+    if (prevUid !== null && prevUid !== currentUid) {
+      activeAbortRef.current?.abort();
+    }
     if (!authLoading && currentUid) {
       let cancelled = false;
       void Promise.resolve().then(() => {
@@ -167,7 +176,7 @@ export default function ChatClient() {
       const trimmed = rawText.trim();
       if (!trimmed || sendingRef.current) return;
 
-      const expectedUid = currentUid;
+      let expectedUid = currentUid;
       sendingRef.current = true;
       setSending(true);
       setErrorBanner(null);
@@ -189,13 +198,20 @@ export default function ChatClient() {
       activeAbortRef.current = controller;
 
       try {
-        const headers = await getBearerHeaders();
-        const historyPayload = !expectedUid
-          ? messages.slice(-6).map((m) => ({
-              role: m.sender,
-              content: m.text,
-            }))
-          : undefined;
+        let headers = await getBearerHeaders();
+        if (!headers["Authorization"] && !user && typeof ensureAnonymousUser === "function") {
+          const anonUser = await ensureAnonymousUser();
+          if (anonUser) {
+            expectedUid = anonUser.uid;
+            activeUidRef.current = anonUser.uid;
+            headers = await getBearerHeaders(anonUser);
+          }
+        }
+        if (!headers["Authorization"]) {
+          setErrorBanner("Unable to establish a Firebase session. Please try again.");
+          setLastFailedPrompt(trimmed);
+          return;
+        }
 
         const res = await fetch("/api/ai/chat", {
           method: "POST",
@@ -203,7 +219,6 @@ export default function ChatClient() {
           body: JSON.stringify({
             message: trimmed,
             ...(conversationId ? { conversationId } : {}),
-            ...(historyPayload && historyPayload.length > 0 ? { history: historyPayload } : {}),
           }),
           signal: controller.signal,
         });
@@ -294,7 +309,7 @@ export default function ChatClient() {
         }
       }
     },
-    [currentUid, conversationId, messages, getBearerHeaders, loadConversationsList]
+    [currentUid, user, conversationId, ensureAnonymousUser, getBearerHeaders, loadConversationsList]
   );
 
   // Auto-submit `?q=` query once auth initialization settles
