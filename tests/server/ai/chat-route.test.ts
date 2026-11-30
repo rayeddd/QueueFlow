@@ -236,23 +236,127 @@ describe("Phase R3-A.1 — QueueFlow-Only AI Assistant Backend & Memory", () => 
     expect(QUEUEFLOW_SYSTEM_PROMPT).toContain("Never expose other users' tickets");
   });
 
-  it("2. verifies provider credentials strictly and rejects placeholder or mismatched keys", () => {
-    expect(resolveAiProviderConfig({}).configured).toBe(false);
+  it("2. verifies provider credentials strictly (AIza & AQ.) and rejects whitespace, quotes, placeholders, or mismatched keys", async () => {
+    const VALID_SYNTHETIC_AQ_KEY = "AQ.MockSyntheticGeminiCredential123456";
+
+    // Accepted Gemini formats
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: VALID_TEST_GEMINI_KEY })).toMatchObject({
+      configured: true,
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+    });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: VALID_SYNTHETIC_AQ_KEY })).toMatchObject({
+      configured: true,
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+    });
+
+    // Empty & whitespace-only
+    expect(resolveAiProviderConfig({})).toMatchObject({ configured: false, reason: "missing_key" });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: "" })).toMatchObject({ configured: false, reason: "missing_key" });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: "   \t\n  " })).toMatchObject({ configured: false, reason: "missing_key" });
+
+    // Leading, trailing, or internal whitespace/newlines
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: ` ${VALID_TEST_GEMINI_KEY}` })).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: `${VALID_SYNTHETIC_AQ_KEY}\n` })).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: "AQ.Mock Key WithSpaces123" })).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: "AIzaMock\nKey123456" })).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+
+    // Surrounding quotation marks
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: `"${VALID_TEST_GEMINI_KEY}"` })).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: `'${VALID_SYNTHETIC_AQ_KEY}'` })).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+
+    // Placeholders
     expect(resolveAiProviderConfig({ GEMINI_API_KEY: "your_gemini_api_key_here" })).toMatchObject({
       configured: false,
       reason: "placeholder_key",
     });
+    expect(resolveAiProviderConfig({ GEMINI_API_KEY: "AQ.placeholder_key_value" })).toMatchObject({
+      configured: false,
+      reason: "placeholder_key",
+    });
+
+    // OpenAI / OpenRouter sk-* in GEMINI_API_KEY & unsupported AI_PROVIDER
     expect(
       resolveAiProviderConfig({ AI_PROVIDER: "gemini", GEMINI_API_KEY: "sk-openai-secret-key-value" })
     ).toMatchObject({
       configured: false,
       reason: "invalid_provider_key_pair",
     });
-    expect(resolveAiProviderConfig({ GEMINI_API_KEY: VALID_TEST_GEMINI_KEY })).toMatchObject({
-      configured: true,
-      provider: "gemini",
-      model: "gemini-2.5-flash",
+    expect(
+      resolveAiProviderConfig({ GEMINI_API_KEY: "sk-or-v1-syntheticopenrouter12345" })
+    ).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
     });
+    expect(
+      resolveAiProviderConfig({ AI_PROVIDER: "openrouter", OPENAI_API_KEY: "sk-or-v1-synthetic12345" })
+    ).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+
+    // OpenAI key formats & Gemini keys rejected under openai
+    expect(
+      resolveAiProviderConfig({ AI_PROVIDER: "openai", OPENAI_API_KEY: VALID_TEST_GEMINI_KEY })
+    ).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(
+      resolveAiProviderConfig({ AI_PROVIDER: "openai", OPENAI_API_KEY: VALID_SYNTHETIC_AQ_KEY })
+    ).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(
+      resolveAiProviderConfig({ AI_PROVIDER: "openai", OPENAI_API_KEY: "bogus-non-sk-token-12345" })
+    ).toMatchObject({
+      configured: false,
+      reason: "invalid_provider_key_pair",
+    });
+    expect(
+      resolveAiProviderConfig({ AI_PROVIDER: "openai", OPENAI_API_KEY: "sk-proj-ValidKeyFormat123456" })
+    ).toMatchObject({
+      configured: true,
+      provider: "openai",
+      model: "gpt-4o-mini",
+    });
+
+    // Verify AQ. credential authenticates end-to-end via x-goog-api-key header without leaking into URL/body
+    process.env.GEMINI_API_KEY = VALID_SYNTHETIC_AQ_KEY;
+    const aqRes = await chatPost(
+      makeReq("https://queueflow.example/api/ai/chat", {
+        token: "token-user-a",
+        body: { message: "Is City Clinic busy?" },
+      })
+    );
+    expect(aqRes.status).toBe(200);
+    const aqJson = await aqRes.json();
+    expect(aqJson.provider).toBe("gemini");
+    expect(aqJson.model).toBe("gemini-2.5-flash");
+    expect(JSON.stringify(aqJson)).not.toContain(VALID_SYNTHETIC_AQ_KEY);
+    const [aqFetchUrl, aqFetchInit] = hoisted.fetchMock.mock.calls[0];
+    expect(String(aqFetchUrl)).not.toContain(VALID_SYNTHETIC_AQ_KEY);
+    expect((aqFetchInit.headers as Record<string, string>)["x-goog-api-key"]).toBe(VALID_SYNTHETIC_AQ_KEY);
   });
 
   it("3. grounds public active events + queue/appointment state, fences prompt injections, and excludes inactive events & PII", async () => {

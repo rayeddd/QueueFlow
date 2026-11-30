@@ -47,6 +47,31 @@ function isPlaceholderSecret(value: string): boolean {
   );
 }
 
+function validateProviderCredential(
+  provider: SupportedAiProvider,
+  rawKey: string
+): "missing_key" | "placeholder_key" | "invalid_provider_key_pair" | null {
+  if (!rawKey || !rawKey.trim()) return "missing_key";
+  // Reject leading, trailing, or internal whitespace/newlines explicitly.
+  if (/\s/.test(rawKey)) return "invalid_provider_key_pair";
+  if (/^["']|["']$/.test(rawKey)) return "invalid_provider_key_pair";
+  if (isPlaceholderSecret(rawKey)) return "placeholder_key";
+
+  if (provider === "gemini") {
+    const isGeminiKey = rawKey.startsWith("AIza") || rawKey.startsWith("AQ.");
+    if (rawKey.startsWith("sk-") || !isGeminiKey) {
+      return "invalid_provider_key_pair";
+    }
+    return null;
+  }
+
+  // OpenAI sk-* keys (e.g. sk-, sk-proj-, sk-svcacct-); reject Gemini AIza/AQ. keys & malformed tokens.
+  if (rawKey.startsWith("AIza") || rawKey.startsWith("AQ.") || !rawKey.startsWith("sk-")) {
+    return "invalid_provider_key_pair";
+  }
+  return null;
+}
+
 /**
  * Resolves and validates server-side LLM provider + credential pairing without assuming
  * an arbitrary key string belongs to Gemini.
@@ -55,18 +80,12 @@ export function resolveAiProviderConfig(
   env: Record<string, string | undefined> = process.env
 ): AiProviderConfig {
   const explicitProvider = env.AI_PROVIDER?.trim().toLowerCase();
-  const geminiKey = env.GEMINI_API_KEY?.trim() || "";
-  const openaiKey = env.OPENAI_API_KEY?.trim() || "";
+  const geminiKey = env.GEMINI_API_KEY ?? "";
+  const openaiKey = env.OPENAI_API_KEY ?? "";
 
   if (explicitProvider === "openai") {
-    if (!openaiKey) return { configured: false, reason: "missing_key" };
-    if (isPlaceholderSecret(openaiKey)) {
-      return { configured: false, reason: "placeholder_key" };
-    }
-    if (!openaiKey.startsWith("sk-") && !openaiKey.startsWith("AIza") === false) {
-      // If someone explicitly supplied a Gemini AIza key under AI_PROVIDER=openai, reject mismatch
-      return { configured: false, reason: "invalid_provider_key_pair" };
-    }
+    const err = validateProviderCredential("openai", openaiKey);
+    if (err) return { configured: false, reason: err };
     return {
       configured: true,
       provider: "openai",
@@ -79,14 +98,9 @@ export function resolveAiProviderConfig(
     return { configured: false, reason: "invalid_provider_key_pair" };
   }
 
-  if (geminiKey) {
-    if (isPlaceholderSecret(geminiKey)) {
-      return { configured: false, reason: "placeholder_key" };
-    }
-    // Reject obvious OpenAI/non-Gemini key formats paired with Gemini
-    if (geminiKey.startsWith("sk-") || !geminiKey.startsWith("AIza")) {
-      return { configured: false, reason: "invalid_provider_key_pair" };
-    }
+  if (geminiKey.trim()) {
+    const err = validateProviderCredential("gemini", geminiKey);
+    if (err) return { configured: false, reason: err };
     return {
       configured: true,
       provider: "gemini",
@@ -95,13 +109,9 @@ export function resolveAiProviderConfig(
     };
   }
 
-  if (!explicitProvider && openaiKey) {
-    if (isPlaceholderSecret(openaiKey)) {
-      return { configured: false, reason: "placeholder_key" };
-    }
-    if (!openaiKey.startsWith("sk-")) {
-      return { configured: false, reason: "invalid_provider_key_pair" };
-    }
+  if (!explicitProvider && openaiKey.trim()) {
+    const err = validateProviderCredential("openai", openaiKey);
+    if (err) return { configured: false, reason: err };
     return {
       configured: true,
       provider: "openai",
